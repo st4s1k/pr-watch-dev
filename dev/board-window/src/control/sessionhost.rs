@@ -186,15 +186,20 @@ impl HostSessions {
             dirs.push(dir);
         }
         if let Some(tools) = std::env::var_os("PR_WATCH_TOOLS").filter(|v| !v.is_empty()) {
-            if let Some(repo) = PathBuf::from(tools).parent() {
+            if let Some(repo) = crate::program::Program::repo_of_opt(&PathBuf::from(tools)) {
                 dirs.push(repo.join("target/release"));
                 dirs.push(repo.join("target/debug"));
             }
         }
         if let Ok(exe) = std::env::current_exe() {
-            for ancestor in exe.ancestors().skip(1).take(6) {
+            for (depth, ancestor) in exe.ancestors().skip(1).take(6).enumerate() {
                 dirs.push(ancestor.join("target/release"));
                 dirs.push(ancestor.join("target/debug"));
+                if depth < 5 && ancestor.join("board-window/Cargo.toml").is_file() {
+                    let repo = crate::program::Program::repo_of(ancestor);
+                    dirs.push(repo.join("target/release"));
+                    dirs.push(repo.join("target/debug"));
+                }
             }
         }
         dirs.into_iter()

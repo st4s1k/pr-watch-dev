@@ -6,7 +6,7 @@ use prw_core::cli::Cli;
 use prw_types::statedir::StateDir;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -170,10 +170,7 @@ fn load(file: &Path) -> Map<String, Value> {
 }
 
 fn check(tools: &Path, file: &Path) -> Health {
-    let repo = std::env::var_os("PR_WATCH_REPO").map_or_else(
-        || tools.parent().unwrap_or(tools).to_path_buf(),
-        PathBuf::from,
-    );
+    let repo = crate::program::Program::repo_of(tools);
     let state_dir = DevHome::of(tools).join("state");
     let _ = std::fs::create_dir_all(&state_dir);
     let logins = load(&state_dir.join(LOGINS));

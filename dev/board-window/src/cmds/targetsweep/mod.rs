@@ -84,7 +84,7 @@ impl TargetSweep {
     }
 
     pub fn places(tools: &Path) -> Vec<PathBuf> {
-        let clone = tools.parent().unwrap_or(tools);
+        let clone = crate::program::Program::repo_of(tools);
         let work = crate::reader::sessions::work_of(tools);
         let old = PathBuf::from(format!("{}.noindex", work.display()));
         let draining = fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir())
@@ -372,15 +372,15 @@ impl TargetSweep {
     }
 
     fn clone_candidates(w: &dyn World, tools: &Path, seen: &mut Option<Busy>) -> Vec<Candidate> {
-        let Some(clone) = tools.parent() else {
+        let Some(clone) = crate::program::Program::repo_of_opt(tools) else {
             return vec![];
         };
-        Self::clone_targets(clone)
+        Self::clone_targets(&clone)
             .into_iter()
             .filter(|target| !seen.get_or_insert_with(|| Busy::of(w)).holds(target))
             .map(|target| Candidate {
                 newest: Disk::newest(&target),
-                folder: clone.to_path_buf(),
+                folder: clone.clone(),
                 target,
                 why: String::new(),
                 need: Need::default(),

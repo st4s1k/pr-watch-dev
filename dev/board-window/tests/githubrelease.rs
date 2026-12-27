@@ -843,7 +843,7 @@ fn view_reports_draft_and_missing_files() {
     let s1 = String::from_utf8_lossy(&out1.stdout);
     assert!(
         s1.trim()
-            .starts_with("v1.426.0 draft (0 files), missing 16 files: "),
+            .starts_with("v1.426.0 draft (0 files), missing 12 files: "),
         "{s1}"
     );
 
@@ -856,7 +856,7 @@ fn view_reports_draft_and_missing_files() {
     let s2 = String::from_utf8_lossy(&out2.stdout);
     assert!(
         s2.trim()
-            .starts_with("v1.426.0 published (2 files), missing 14 files: "),
+            .starts_with("v1.426.0 published (2 files), missing 10 files: "),
         "{s2}"
     );
 
@@ -867,7 +867,7 @@ fn view_reports_draft_and_missing_files() {
     );
     assert!(out3.status.success());
     let s3 = String::from_utf8_lossy(&out3.stdout);
-    assert_eq!(s3.trim(), "v1.426.0 published (16 files)");
+    assert_eq!(s3.trim(), "v1.426.0 published (12 files)");
 
     server.join().unwrap();
     assert_eq!(seen.lock().unwrap().len(), 4);

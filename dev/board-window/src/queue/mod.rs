@@ -75,7 +75,7 @@ impl Queue {
             tools,
             env.repo
                 .clone()
-                .unwrap_or_else(|| tools.parent().unwrap_or(tools).to_path_buf()),
+                .unwrap_or_else(|| crate::program::Program::repo_of(tools)),
             env.git
                 .clone()
                 .unwrap_or_else(|| PathBuf::from("/usr/bin/git")),

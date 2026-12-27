@@ -195,7 +195,7 @@ impl Setup {
             eprintln!("setup: no tools folder {}", tools.display());
             return 1;
         };
-        let repo = t.parent().map(Path::to_path_buf).unwrap_or_default();
+        let repo = crate::program::Program::repo_of(&t);
         if !repo.join(".git").is_dir() {
             println!("setup: {} is not a clone's own folder (its .git is no folder): run it in the clone, not a worktree", repo.display());
             return 2;

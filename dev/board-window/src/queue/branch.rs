@@ -231,8 +231,22 @@ impl Branch {
         self.git_repo(&["branch", BRANCH, made.stdout.trim()]).ok()
     }
 
+    pub fn queue_git_dir(&self) -> &Path {
+        if self.root.join(".git").exists() {
+            &self.root
+        } else {
+            &self.repo
+        }
+    }
+
     pub fn queue_remote(&self) -> &'static str {
-        if self.git_repo(&["remote", "get-url", BRANCH]).ok() {
+        if self.root.join(".git").exists() {
+            if self.git(&["remote", "get-url", BRANCH]).ok() {
+                BRANCH
+            } else {
+                "origin"
+            }
+        } else if self.git_repo(&["remote", "get-url", BRANCH]).ok() {
             BRANCH
         } else {
             "origin"

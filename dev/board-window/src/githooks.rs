@@ -354,7 +354,7 @@ impl GitHooks {
     }
 
     fn sweep_main_target(tools: &Path, step: &str) {
-        let Some(repo) = tools.parent() else {
+        let Some(repo) = crate::program::Program::repo_of_opt(tools) else {
             return;
         };
         let folder = repo.display().to_string();
@@ -401,9 +401,9 @@ impl GitHooks {
             let built = build.output();
             match built {
                 Ok(out) if out.status.success() => {
-                    if let Some(repo) = tools.parent() {
+                    if let Some(repo) = crate::program::Program::repo_of_opt(tools) {
                         if let Err(why) =
-                            crate::cmds::devsetup::board::BoardTools::install_host(repo, tools)
+                            crate::cmds::devsetup::board::BoardTools::install_host(&repo, tools)
                         {
                             eprintln!("live-after: pr-watch-session not installed: {why}");
                         }

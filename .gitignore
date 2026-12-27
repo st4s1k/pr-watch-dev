@@ -1,0 +1,6 @@
+target/
+dev/*/target/
+dev/ticketboard/target/
+.DS_Store
+.claude/
+.idea/

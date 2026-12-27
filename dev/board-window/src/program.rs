@@ -75,4 +75,28 @@ impl Program {
         )?;
         Path::new(&common).parent().map(Path::to_path_buf)
     }
+
+    pub fn repo_of(tools: &Path) -> PathBuf {
+        Self::repo_of_opt(tools).unwrap_or_else(|| tools.to_path_buf())
+    }
+
+    pub fn repo_of_opt(tools: &Path) -> Option<PathBuf> {
+        if let Some(env) = std::env::var_os("PR_WATCH_REPO").filter(|p| !p.is_empty()) {
+            return Some(PathBuf::from(env));
+        }
+        let parent = tools.parent()?;
+        if Self::is_app_repo(parent) {
+            return Some(parent.to_path_buf());
+        }
+        if let Some(sibling) = parent.parent().map(|up| up.join("pr-watch")) {
+            if Self::is_app_repo(&sibling) {
+                return Some(sibling);
+            }
+        }
+        Some(parent.to_path_buf())
+    }
+
+    fn is_app_repo(dir: &Path) -> bool {
+        dir.join("Cargo.toml").is_file() && dir.join("crates").is_dir()
+    }
 }

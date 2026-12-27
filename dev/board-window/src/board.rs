@@ -494,7 +494,7 @@ impl Board {
         board.tools = Some(tools.to_path_buf());
         board.keep_seen(tools);
         board.keep_built(tools, BUILT);
-        board.web = crate::Links::web(tools.parent().unwrap_or(tools));
+        board.web = crate::Links::web(&crate::program::Program::repo_of(tools));
         let mut live = live::start(tools, Some(ctx.clone()));
         live.slow = Some(crate::slow::start(
             tools,
@@ -706,7 +706,7 @@ impl Board {
         BoardStore::restore(self, s);
     }
 
-    fn keep(&self, s: &mut dyn eframe::Storage) {
+    pub(crate) fn keep(&self, s: &mut dyn eframe::Storage) {
         BoardStore::keep(self, s);
     }
 

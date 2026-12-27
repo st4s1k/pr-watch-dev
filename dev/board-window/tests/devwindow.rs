@@ -125,7 +125,8 @@ impl DevTests {
     }
 
     fn of_the_window() -> Self {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/window/tests");
+        let folder =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../pr-watch/crates/window/tests");
         Self::of(&parsed(&folder.join("all.rs")), &folder)
     }
 }

@@ -69,7 +69,8 @@ impl Origin {
 
     pub fn read(&self) -> Seen {
         let remote = self.q.branch.queue_remote();
-        let git = |args: &[&str]| self.q.branch.run(&self.q.branch.repo, args, "");
+        let dir = self.q.branch.queue_git_dir();
+        let git = |args: &[&str]| self.q.branch.run(dir, args, "");
         let ls = git(&["ls-remote", remote, REF]);
         if !ls.ok() {
             return Seen::Unreached;
@@ -109,12 +110,13 @@ impl Origin {
 
     fn push(&self, old: &str, message: &str, at: i64) -> bool {
         let b = &self.q.branch;
-        let tree = b.run(&b.repo, &["mktree"], "").stdout.trim().to_string();
+        let dir = b.queue_git_dir();
+        let tree = b.run(dir, &["mktree"], "").stdout.trim().to_string();
         let time = format!("{at} +0000");
         let args = [&WHO[..], &["commit-tree", &tree, "-m", message]].concat();
         let commit = b
             .run_env(
-                &b.repo,
+                dir,
                 &args,
                 "",
                 &[("GIT_COMMITTER_DATE", &time), ("GIT_AUTHOR_DATE", &time)],
@@ -126,7 +128,7 @@ impl Origin {
         !tree.is_empty()
             && !commit.is_empty()
             && b.run(
-                &b.repo,
+                dir,
                 &[
                     "push",
                     "--quiet",
@@ -226,7 +228,7 @@ impl Origin {
             if host == self.host {
                 let remote = self.q.branch.queue_remote();
                 self.q.branch.run(
-                    &self.q.branch.repo,
+                    self.q.branch.queue_git_dir(),
                     &[
                         "push",
                         "--quiet",

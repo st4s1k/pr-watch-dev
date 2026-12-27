@@ -58,11 +58,11 @@ fn on_main(
     let Some(first) = titles.values().map(|o| o.taken).min() else {
         return Ok(found);
     };
-    let repo = tools.parent().unwrap_or(tools);
+    let repo = crate::program::Program::repo_of(tools);
     let since = jiff::Timestamp::from_second(first)?;
     let log = kept_git(
         kept,
-        repo,
+        &repo,
         MAIN,
         &[
             "log",
@@ -96,7 +96,7 @@ fn on_main(
             if key(subject) == *title || ids.iter().any(|re| re.is_match(&message)) {
                 found.insert(
                     title.clone(),
-                    first_tag(kept, repo, sha)?.map_or(Status::Unreleased, Status::Fixed),
+                    first_tag(kept, &repo, sha)?.map_or(Status::Unreleased, Status::Fixed),
                 );
             }
         }

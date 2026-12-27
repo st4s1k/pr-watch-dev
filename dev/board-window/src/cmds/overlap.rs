@@ -5,7 +5,7 @@ use crate::reader::{items, Kept};
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const USAGE: &str = "usage: prw-dev run overlap <item id | title start>";
 
@@ -104,9 +104,7 @@ pub fn run(tools: &Path, args: &[String]) -> Result<String, Error> {
     let [arg] = args else {
         return Err(Error::Usage(USAGE.into()));
     };
-    let repo = std::env::var_os("PR_WATCH_REPO")
-        .map(PathBuf::from)
-        .or_else(|| tools.parent().map(Path::to_path_buf));
+    let repo = crate::program::Program::repo_of_opt(tools);
     let repo =
         repo.ok_or_else(|| Error::Refused("overlap: no repo folder (set PR_WATCH_REPO)".into()))?;
     let tracked = tracked(&repo)?;

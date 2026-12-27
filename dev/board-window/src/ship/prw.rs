@@ -89,8 +89,9 @@ impl Prw {
     }
 
     fn built(tools: &Path) -> Option<PathBuf> {
-        tools.parent().filter(|top| top.join(".git").exists())?;
-        let dir = crate::program::Program::main_checkout(tools)?;
+        let repo =
+            crate::program::Program::repo_of_opt(tools).filter(|top| top.join(".git").exists())?;
+        let dir = crate::program::Program::main_checkout(&repo).unwrap_or(repo);
         ["bin/ticket-workflow", "bin/prw"]
             .into_iter()
             .map(|rel| dir.join(rel))

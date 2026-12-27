@@ -4,12 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
+    let tools = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    prw_dev::program::Program::repo_of(tools)
 }
 
 fn script_path() -> PathBuf {

@@ -70,9 +70,7 @@ impl World {
 }
 
 pub fn repo_of(tools: &Path) -> Option<PathBuf> {
-    std::env::var_os("PR_WATCH_REPO")
-        .map(PathBuf::from)
-        .or_else(|| tools.parent().map(Path::to_path_buf))
+    crate::program::Program::repo_of_opt(tools)
 }
 
 pub fn titles_of(text: &str) -> Vec<String> {

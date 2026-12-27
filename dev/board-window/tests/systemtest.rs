@@ -573,7 +573,8 @@ fn a_filter_branch_starts_no_workflow_by_its_push_and_each_lane_and_folder_has_i
 }
 
 pub fn no_push_trigger_hits(a: &str) {
-    let workflows = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows");
+    let workflows =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../pr-watch/.github/workflows");
     for file in std::fs::read_dir(workflows).unwrap().flatten() {
         let text = std::fs::read_to_string(file.path()).unwrap();
         let triggers = text.split("\njobs:").next().unwrap();

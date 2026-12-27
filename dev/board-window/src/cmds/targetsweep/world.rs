@@ -74,9 +74,9 @@ impl World for Real {
     }
 
     fn move_builds(&self, tools: &Path) -> Vec<String> {
-        let repo = tools.parent().unwrap_or(tools);
+        let repo = crate::program::Program::repo_of(tools);
         let work = crate::reader::sessions::work_of(tools);
-        let w = RealBuilds::of(tools, repo, &self.disk);
+        let w = RealBuilds::of(tools, &repo, &self.disk);
         BuildsPart { w: &w, work: &work }.moves().did
     }
 }

@@ -1,6 +1,6 @@
 use prw_dev::dockpath::DockPath;
 
-const USAGE: &str = "usage: prw-dev run <command> | tray | progress | settle | worker | topics  (the commands: prw-dev run help)";
+const USAGE: &str = "usage: prw-dev run <command> | board | tray | progress | settle | worker | topics  (the commands: prw-dev run help)";
 
 fn refuse_other(word: Option<&String>) {
     if let Some(word) = word.filter(|w| prw_dev::cmds::own_folder(w).is_none()) {
@@ -37,6 +37,7 @@ fn main() {
             prw_dev::workertab::main(&args[1..])
         }
         Some("run") => prw_dev::cmds::main(&args[1..]),
+        Some("board") => prw_dev::boardwindow::main(&args[1..]),
         Some("tray") => prw_dev::tray::main(),
         Some("topics") => {
             refuse_other(args.get(2));

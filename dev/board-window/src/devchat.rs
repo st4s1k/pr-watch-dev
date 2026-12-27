@@ -101,7 +101,7 @@ impl DevChat {
     }
 
     pub fn checkout(tools: &Path) -> PathBuf {
-        tools.parent().map(Path::to_path_buf).unwrap_or_default()
+        crate::program::Program::repo_of_opt(tools).unwrap_or_default()
     }
 
     pub fn args(checkout: &Path) -> Value {

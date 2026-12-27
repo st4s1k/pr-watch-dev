@@ -151,34 +151,34 @@ fn notes_from_release_drops_heading_and_leading_blank_lines() {
 }
 
 #[test]
-fn upload_files_with_all_eighteen_and_sixteen() {
+fn upload_files_with_all_fourteen_and_twelve() {
     let version = "v1.2.0";
-    let dir18 = temp_dir("all-18");
-    fill_expected(&dir18, version);
-    fs::write(dir18.join("pr-watch-v1.2.0.dSYM.zip"), "sym1").unwrap();
-    fs::write(dir18.join("ticket-workflow-v1.2.0.dSYM.zip"), "sym2").unwrap();
+    let dir14 = temp_dir("all-14");
+    fill_expected(&dir14, version);
+    fs::write(dir14.join("pr-watch-v1.2.0.dSYM.zip"), "sym1").unwrap();
+    fs::write(dir14.join("ticket-workflow-v1.2.0.dSYM.zip"), "sym2").unwrap();
 
-    let got18 = ReleaseCut::upload_files(&dir18, version).unwrap();
-    let names18: Vec<String> = got18
+    let got14 = ReleaseCut::upload_files(&dir14, version).unwrap();
+    let names14: Vec<String> = got14
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
-    let mut want18 = expected_assets(version);
-    want18.push("pr-watch-v1.2.0.dSYM.zip".to_string());
-    want18.push("ticket-workflow-v1.2.0.dSYM.zip".to_string());
-    assert_eq!(names18, want18);
-    assert_eq!(names18.len(), 18);
+    let mut want14 = expected_assets(version);
+    want14.push("pr-watch-v1.2.0.dSYM.zip".to_string());
+    want14.push("ticket-workflow-v1.2.0.dSYM.zip".to_string());
+    assert_eq!(names14, want14);
+    assert_eq!(names14.len(), 14);
 
-    let dir16 = temp_dir("only-16");
-    fill_expected(&dir16, version);
-    fs::write(dir16.join("pr-watch-v1.2.0.dSYM.zip"), "").unwrap();
-    let got16 = ReleaseCut::upload_files(&dir16, version).unwrap();
-    let names16: Vec<String> = got16
+    let dir12 = temp_dir("only-12");
+    fill_expected(&dir12, version);
+    fs::write(dir12.join("pr-watch-v1.2.0.dSYM.zip"), "").unwrap();
+    let got12 = ReleaseCut::upload_files(&dir12, version).unwrap();
+    let names12: Vec<String> = got12
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(names16, expected_assets(version));
-    assert_eq!(names16.len(), 16);
+    assert_eq!(names12, expected_assets(version));
+    assert_eq!(names12.len(), 12);
 }
 
 #[test]

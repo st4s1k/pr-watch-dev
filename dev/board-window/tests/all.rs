@@ -28,6 +28,7 @@ mod autoscale;
 mod badges;
 mod batch;
 mod board;
+mod boardwindow;
 mod brokentests;
 mod bugitems;
 mod buildcosts;

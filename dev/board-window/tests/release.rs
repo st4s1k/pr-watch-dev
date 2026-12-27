@@ -789,7 +789,7 @@ fn release_sh_exits_3_on_scan_stop_and_1_on_build_failure() {
         clone,
         q: _q,
     } = queueworld::world("release-sh-scan");
-    let script_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/release.sh");
+    let script_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../pr-watch/bin/release.sh");
     fs::create_dir_all(clone.join("bin")).unwrap();
     fs::copy(&script_src, clone.join("bin/release.sh")).unwrap();
     fs::set_permissions(
@@ -817,8 +817,7 @@ fn release_sh_exits_3_on_scan_stop_and_1_on_build_failure() {
         while [ $# -gt 0 ]; do case \"$1\" in --version) v=$2; shift ;; --out) out=$2; shift ;; esac; shift; done\n\
         for f in PR-Watch-$v.dmg PR-Watch-$v.dmg.sha256 PR-Watch-$v.zip PR-Watch-$v.zip.sha256 \
                  PR-Watch-Plus-$v.dmg PR-Watch-Plus-$v.dmg.sha256 PR-Watch-Plus-$v.zip PR-Watch-Plus-$v.zip.sha256 \
-                 pr-watch-$v pr-watch-$v.sha256 ticket-workflow-$v ticket-workflow-$v.sha256 \
-                 PR-Watch-Dev-$v.dmg PR-Watch-Dev-$v.dmg.sha256 PR-Watch-Dev-$v.zip PR-Watch-Dev-$v.zip.sha256; do\n\
+                 pr-watch-$v pr-watch-$v.sha256 ticket-workflow-$v ticket-workflow-$v.sha256; do\n\
           echo built > \"$out/$f\"\n\
         done\n";
     fs::write(&prw_bundle, build_app).unwrap();
@@ -882,7 +881,7 @@ fn release_sh_ignores_unpushed_local_tag_and_cleans_up_when_killed_during_build(
         clone,
         q: _q,
     } = queueworld::world("release-sh-kill");
-    let script_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/release.sh");
+    let script_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../pr-watch/bin/release.sh");
     fs::create_dir_all(clone.join("bin")).unwrap();
     fs::copy(&script_src, clone.join("bin/release.sh")).unwrap();
     fs::set_permissions(
@@ -901,8 +900,7 @@ fn release_sh_ignores_unpushed_local_tag_and_cleans_up_when_killed_during_build(
         while [ $# -gt 0 ]; do case \"$1\" in --version) v=$2; shift ;; --out) out=$2; shift ;; esac; shift; done\n\
         for f in PR-Watch-$v.dmg PR-Watch-$v.dmg.sha256 PR-Watch-$v.zip PR-Watch-$v.zip.sha256 \
                  PR-Watch-Plus-$v.dmg PR-Watch-Plus-$v.dmg.sha256 PR-Watch-Plus-$v.zip PR-Watch-Plus-$v.zip.sha256 \
-                 pr-watch-$v pr-watch-$v.sha256 ticket-workflow-$v ticket-workflow-$v.sha256 \
-                 PR-Watch-Dev-$v.dmg PR-Watch-Dev-$v.dmg.sha256 PR-Watch-Dev-$v.zip PR-Watch-Dev-$v.zip.sha256; do\n\
+                 pr-watch-$v pr-watch-$v.sha256 ticket-workflow-$v ticket-workflow-$v.sha256; do\n\
           echo built > \"$out/$f\"\n\
         done\n";
     fs::write(
@@ -1070,7 +1068,7 @@ fn release_sh_resume_uploads_and_publishes_existing_draft_without_retagging() {
         clone,
         q: _q,
     } = queueworld::world("release-sh-resume");
-    let script_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/release.sh");
+    let script_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../pr-watch/bin/release.sh");
     fs::create_dir_all(clone.join("bin")).unwrap();
     fs::copy(&script_src, clone.join("bin/release.sh")).unwrap();
     fs::set_permissions(
@@ -1083,8 +1081,7 @@ fn release_sh_resume_uploads_and_publishes_existing_draft_without_retagging() {
         while [ $# -gt 0 ]; do case \"$1\" in --version) v=$2; shift ;; --out) out=$2; shift ;; esac; shift; done\n\
         for f in PR-Watch-$v.dmg PR-Watch-$v.dmg.sha256 PR-Watch-$v.zip PR-Watch-$v.zip.sha256 \
                  PR-Watch-Plus-$v.dmg PR-Watch-Plus-$v.dmg.sha256 PR-Watch-Plus-$v.zip PR-Watch-Plus-$v.zip.sha256 \
-                 pr-watch-$v pr-watch-$v.sha256 ticket-workflow-$v ticket-workflow-$v.sha256 \
-                 PR-Watch-Dev-$v.dmg PR-Watch-Dev-$v.dmg.sha256 PR-Watch-Dev-$v.zip PR-Watch-Dev-$v.zip.sha256; do\n\
+                 pr-watch-$v pr-watch-$v.sha256 ticket-workflow-$v ticket-workflow-$v.sha256; do\n\
           echo built > \"$out/$f\"\n\
         done\n";
     fs::create_dir_all(clone.join("changelog")).unwrap();
@@ -1195,7 +1192,7 @@ fn release_sh_resume_does_not_create_on_view_error_creates_on_not_found_and_resp
         clone,
         q: _q,
     } = queueworld::world("release-sh-resume-err");
-    let script_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/release.sh");
+    let script_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../pr-watch/bin/release.sh");
     fs::create_dir_all(clone.join("bin")).unwrap();
     fs::copy(&script_src, clone.join("bin/release.sh")).unwrap();
     fs::set_permissions(
@@ -1208,8 +1205,7 @@ fn release_sh_resume_does_not_create_on_view_error_creates_on_not_found_and_resp
         while [ $# -gt 0 ]; do case \"$1\" in --version) v=$2; shift ;; --out) out=$2; shift ;; esac; shift; done\n\
         for f in PR-Watch-$v.dmg PR-Watch-$v.dmg.sha256 PR-Watch-$v.zip PR-Watch-$v.zip.sha256 \
                  PR-Watch-Plus-$v.dmg PR-Watch-Plus-$v.dmg.sha256 PR-Watch-Plus-$v.zip PR-Watch-Plus-$v.zip.sha256 \
-                 pr-watch-$v pr-watch-$v.sha256 ticket-workflow-$v ticket-workflow-$v.sha256 \
-                 PR-Watch-Dev-$v.dmg PR-Watch-Dev-$v.dmg.sha256 PR-Watch-Dev-$v.zip PR-Watch-Dev-$v.zip.sha256; do\n\
+                 pr-watch-$v pr-watch-$v.sha256 ticket-workflow-$v ticket-workflow-$v.sha256; do\n\
           echo built > \"$out/$f\"\n\
         done\n";
     fs::create_dir_all(clone.join("changelog")).unwrap();

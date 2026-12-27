@@ -1,8 +1,11 @@
 use crate::cmds::devhome::DevHome;
+use crate::program::Program;
 use crate::Error;
 use prw_adapters::github::GithubApi;
 use prw_core::releasefeed::ReleaseFeed;
-use prw_updates::{download_verified, Edition, Release};
+use prw_types::version::Version;
+use prw_updates::{download_verified, Release};
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -127,7 +130,54 @@ pub struct DevEdition;
 
 impl DevEdition {
     fn repo(tools: &Path) -> PathBuf {
-        tools.parent().unwrap_or(tools).to_path_buf()
+        Program::repo_of(tools)
+    }
+
+    fn dev_dmg(entries: &[Value]) -> Result<Release, Option<String>> {
+        let Some((tag, entry)) = entries
+            .iter()
+            .filter(|entry| {
+                entry["draft"] != true
+                    && entry["prerelease"] != true
+                    && entry["tag_name"].is_string()
+            })
+            .filter_map(|entry| {
+                let tag = entry["tag_name"]
+                    .as_str()
+                    .filter(|tag| Version::is_release(tag))?;
+                Some((tag, entry))
+            })
+            .max_by_key(|(tag, _)| Version::parse(tag))
+        else {
+            return Err(None);
+        };
+        let archive = format!("PR-Watch-Dev-{tag}.dmg");
+        let sha = format!("{archive}.sha256");
+        let has = |want: &str| {
+            entry["assets"].as_array().is_some_and(|assets| {
+                assets
+                    .iter()
+                    .any(|asset| asset["name"].as_str() == Some(want))
+            })
+        };
+        if has(&archive) && has(&sha) {
+            Ok(Release {
+                version: tag.into(),
+                date: entry["published_at"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(10)
+                    .collect(),
+                notes: entry["body"].as_str().unwrap_or_default().into(),
+                url: entry["html_url"].as_str().unwrap_or_default().into(),
+                archive,
+                sha,
+                beta: false,
+            })
+        } else {
+            Err(Some(tag.into()))
+        }
     }
 
     pub fn app_path(apps: &Path) -> PathBuf {
@@ -261,7 +311,7 @@ impl DevEdition {
         let (host, repo) = world.upstream(tools)?;
         let entries =
             Release::list(feed, &host, &repo).map_err(|why| Error::Failed(why.to_string()))?;
-        let release = match Release::dmg(&entries, Edition::Dev) {
+        let release = match Self::dev_dmg(&entries) {
             Ok(release) => release,
             Err(Some(tag)) => {
                 return Err(Error::Failed(format!(

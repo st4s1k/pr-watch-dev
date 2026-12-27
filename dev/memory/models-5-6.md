@@ -4,8 +4,6 @@ description: Opus 5.6 and Sonnet 5.6 (out 2026-12-21) are the models for all wor
 metadata:
   node_type: memory
   type: project
-  originSessionId: 787a1902-5e8c-4957-ad88-da01b630794e
-  modified: 2026-12-21T23:47:35.295Z
 ---
 
 Since 2026-12-22 01:4x the maintainer wants every model on Opus 5.6 (`claude-opus-5-6`); Sonnet 5.6 is `claude-sonnet-5-6`. CLI 2.1.354 (newest on npm that night) still mapped the alias "opus" to 5.5, so the aliases are pinned by env ANTHROPIC_DEFAULT_OPUS_MODEL / ANTHROPIC_DEFAULT_SONNET_MODEL in ~/.claude/settings.json (the maintainer's `!` line; Claude may not edit its own settings). The cloud launcher ~/.pr-watch-dev/cloud/launch.sh passes `--model claude-opus-5-6 --effort medium`.

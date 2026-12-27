@@ -887,7 +887,8 @@ fn a_kind_kept_without_the_apps_programs_asks_only_for_the_small_test_programs()
 
 #[test]
 fn workflows_use_public_github_runners_and_the_check_starts_only_on_its_branches() {
-    let workflows = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows");
+    let workflows =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../pr-watch/.github/workflows");
     let linux = std::fs::read_to_string(workflows.join("linux-check.yml")).unwrap();
     let rust = std::fs::read_to_string(workflows.join("rust.yml")).unwrap();
     assert!(
@@ -926,8 +927,8 @@ fn job<'a>(workflow: &'a str, name: &str) -> &'a str {
 
 #[test]
 fn the_jobs_of_the_check_run_every_cloud_step_and_every_part_of_the_tests() {
-    let file =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/linux-check.yml");
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../pr-watch/.github/workflows/linux-check.yml");
     let linux = std::fs::read_to_string(file).unwrap();
     let steps = Cargo::cloud_steps();
     for dir in ["dev/cargo-slot", "dev/ticketboard/crates/ticketboard"] {
@@ -1180,8 +1181,8 @@ fn a_change_of_the_nextest_settings_starts_linux_beside_the_checks_of_the_other_
 
 #[test]
 fn every_test_step_keeps_its_files_in_memory() {
-    let file =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/linux-check.yml");
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../pr-watch/.github/workflows/linux-check.yml");
     let linux = std::fs::read_to_string(file).unwrap();
     for (name, count) in [("dev", 3), ("linux", 1), ("board", 1)] {
         let steps: Vec<&str> = job(&linux, name)
@@ -1743,7 +1744,7 @@ const KEPT_BUILD_FILE: &str = ".github/actions/kept-build/action.yml";
 
 fn workflow(name: &str) -> String {
     let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.github/workflows")
+        .join("../../../pr-watch/.github/workflows")
         .join(name);
     std::fs::read_to_string(file).unwrap()
 }
@@ -1782,7 +1783,7 @@ fn step(text: &str, name: &str) -> String {
 #[test]
 fn the_windows_tests_end_after_sixty_seconds_but_the_three_long_tests_keep_their_own_limit() {
     let text = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.config/nextest.toml"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../pr-watch/.config/nextest.toml"),
     )
     .unwrap();
     let windows = text

@@ -19,13 +19,11 @@ use std::thread;
 const SHA: &str = "a1b2c3d4e5f6a7b8";
 const VERSION: &str = "v1.2.3";
 const RUN: &str = "https://github.com/st4s1k/pr-watch/actions/runs/901";
-const MADE: [&str; 8] = [
+const MADE: [&str; 6] = [
     "PR-Watch-v1.2.3.dmg",
     "PR-Watch-v1.2.3.zip",
     "PR-Watch-Plus-v1.2.3.dmg",
     "PR-Watch-Plus-v1.2.3.zip",
-    "PR-Watch-Dev-v1.2.3.dmg",
-    "PR-Watch-Dev-v1.2.3.zip",
     "pr-watch-v1.2.3",
     "ticket-workflow-v1.2.3",
 ];
@@ -331,7 +329,7 @@ fn without_the_switch_nothing_is_sent_and_the_line_says_why() {
 }
 
 #[test]
-fn a_good_run_leaves_the_18_files_and_drops_the_branch() {
+fn a_good_run_leaves_the_14_files_and_drops_the_branch() {
     let mut w = made("good");
     fs::write(w.out.join("build.log"), "kept").unwrap();
     let outcome = w.run(Purpose::Cut);
@@ -347,7 +345,7 @@ fn a_good_run_leaves_the_18_files_and_drops_the_branch() {
         ]
     );
     let mut want: Vec<String> = w.files.iter().map(|(name, _)| name.clone()).collect();
-    assert_eq!(want.len(), 18);
+    assert_eq!(want.len(), 14);
     want.push("build.log".to_string());
     want.sort();
     assert_eq!(names_in(&w.out), want);
@@ -451,7 +449,7 @@ fn a_missing_file_an_empty_one_and_a_wrong_hash_leave_no_file() {
     for (name, text, why) in [
         ("PR-Watch-Plus-v1.2.3.zip", None, "is missing"),
         ("ticket-workflow-v1.2.3.sha256", None, "is missing"),
-        ("PR-Watch-Dev-v1.2.3.dmg", Some(""), "is empty"),
+        ("PR-Watch-v1.2.3.dmg", Some(""), "is empty"),
         ("pr-watch-v1.2.3", Some("another build"), "has not the hash"),
     ] {
         let mut w = made("bad-file");
@@ -492,7 +490,7 @@ fn without_a_symbol_table_the_files_count_and_the_older_table_is_gone() {
         older_table(&w.checkout);
         let outcome = w.run(Purpose::Cut);
         assert_eq!(outcome.exit_code(), 0, "{outcome:?}");
-        assert_eq!(names_in(&w.out).len(), 18);
+        assert_eq!(names_in(&w.out).len(), 14);
         assert!(fs::symlink_metadata(w.table()).is_err());
         assert_eq!(names_in(w.table().parent().unwrap()), ["deps"]);
         let told = w.said.last().unwrap();
@@ -650,7 +648,7 @@ fn the_command_asks_github_for_the_workflow_and_unpacks_its_artifact() {
     });
     let out = command(&dir, &base);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert_eq!(names_in(&dir.join("out")).len(), 18);
+    assert_eq!(names_in(&dir.join("out")).len(), 14);
     assert_eq!(git(&remote, &["branch", "--list"]), "");
     let asked = served.join().unwrap();
     let lines: Vec<&str> = asked.iter().map(|ask| ask.line.as_str()).collect();

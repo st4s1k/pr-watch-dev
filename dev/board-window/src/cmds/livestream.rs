@@ -252,11 +252,7 @@ pub fn main(tools: &Path, args: &[String]) -> i32 {
         return 1;
     };
     let label = args.get(1).map_or("session", String::as_str);
-    let repo = std::env::var_os("PR_WATCH_REPO")
-        .filter(|r| !r.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| tools.parent().map(Path::to_path_buf))
-        .unwrap_or_default();
+    let repo = crate::program::Program::repo_of_opt(tools).unwrap_or_default();
     let parent = repo
         .parent()
         .map(|p| p.display().to_string())

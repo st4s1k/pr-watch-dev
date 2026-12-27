@@ -36,10 +36,10 @@ pub struct Pass {
 
 impl Pass {
     fn head_sha(tools: &Path) -> String {
-        let repo = tools.parent().unwrap_or(tools);
+        let repo = crate::program::Program::repo_of(tools);
         Command::new("git")
             .arg("-C")
-            .arg(repo)
+            .arg(&repo)
             .args(["rev-parse", "HEAD"])
             .output()
             .ok()

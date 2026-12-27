@@ -44,10 +44,6 @@ pub fn expected_assets(tag: &str) -> Vec<String> {
         format!("pr-watch-{tag}.sha256"),
         format!("ticket-workflow-{tag}"),
         format!("ticket-workflow-{tag}.sha256"),
-        format!("PR-Watch-Dev-{tag}.dmg"),
-        format!("PR-Watch-Dev-{tag}.dmg.sha256"),
-        format!("PR-Watch-Dev-{tag}.zip"),
-        format!("PR-Watch-Dev-{tag}.zip.sha256"),
     ]
 }
 

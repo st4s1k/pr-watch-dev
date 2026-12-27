@@ -4,8 +4,6 @@ description: "Rules only memory enforces (no check/hook/skill/agent file, no oth
 metadata:
   node_type: memory
   type: feedback
-  originSessionId: 4b2b9391-1a3a-4f19-b790-2391b49413b7
-  modified: 2026-12-21T16:17:31.194Z
 ---
 
 Rules w/ a code enforcer (dev-guard, git hooks, tests, queue-add, skill/agent file) live there. Rules w/ a topic note live in that note. This table = memory-only rules. Row format `| rule | enforced by | past mistake |` (`prw-dev run settle save` appends it; settle.rs `cell()` escapes `|`; toolsland/notes.rs merges this file w/ `--union`). A row follows [[notes-in-my-words]]. Limit 45 KiB = 46,080 B (agy reads 1 file up to 45 KiB, dev/specs/agy-compat.md §4.5).

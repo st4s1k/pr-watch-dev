@@ -176,9 +176,10 @@ fn app(
     lines.drain(..lines.len().saturating_sub(SHOWN.max(today)));
     let file = DevHome::of(tools).join("state/.progress-releases-2.json");
     let held = kept.parsed(&file).unwrap_or_default();
+    let repo = crate::program::Program::repo_of(tools);
     let mut subjects = Subjects {
         git: kept,
-        repo: tools.parent().unwrap_or(tools),
+        repo: &repo,
         file,
         kept: held,
         tags: None,
@@ -240,9 +241,10 @@ pub fn since(
     let file = DevHome::of(tools).join("state/.progress-releases-2.json");
     let mut own = Kept::default();
     let held = own.parsed(&file).unwrap_or_default();
+    let repo = crate::program::Program::repo_of(tools);
     let mut subjects = Subjects {
         git: &mut own,
-        repo: tools.parent().unwrap_or(tools),
+        repo: &repo,
         file,
         kept: held,
         tags: None,
@@ -598,9 +600,9 @@ fn suite_status(
 }
 
 pub fn read_next(kept: &mut Kept, inputs: &NextInputs<'_>) -> NextRelease {
-    let repo = inputs.tools.parent().unwrap_or(inputs.tools);
+    let repo = crate::program::Program::repo_of(inputs.tools);
     let state = DevHome::of(inputs.tools).join("state");
-    let latest_tag = newest_release(kept, repo);
+    let latest_tag = newest_release(kept, &repo);
     let changelog = kept.read(&repo.join("CHANGELOG.md")).unwrap_or_default();
     let changes = NextRelease::unreleased_titles(&changelog);
     let kind_left = kept
@@ -618,7 +620,7 @@ pub fn read_next(kept: &mut Kept, inputs: &NextInputs<'_>) -> NextRelease {
     let goes_out_by = if bugs.is_empty() {
         None
     } else {
-        tag_at(kept, repo, &latest_tag).map(|at| Freeze::wait_end(at, inputs.gate_holds))
+        tag_at(kept, &repo, &latest_tag).map(|at| Freeze::wait_end(at, inputs.gate_holds))
     };
     let suite_ids = freeze_ids(kept, &state, "tests", Some("lane-suite.json"));
     let suite_blockers = resolve_blockers(&suite_ids, "testfix", inputs.queues, inputs.parked);

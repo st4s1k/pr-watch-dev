@@ -1,5 +1,6 @@
 mod board;
 mod boardstore;
+pub mod boardwindow;
 pub use prw_ui::area;
 pub mod actionsapi;
 pub mod away;

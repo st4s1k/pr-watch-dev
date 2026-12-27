@@ -1,9 +1,9 @@
 # Building pr-watch: the rules
 
-The rules for every builder, Claude or not. Items live in `~/.pr-watch-dev/queue/<lane>/` on the `queue` branch; the open topics are
+The rules for every builder, Claude or not. This repo (`pr-watch-dev`) lives beside the sibling `../pr-watch` app repo (`PR_WATCH_REPO` overrides it). Items live in `~/.pr-watch-dev/queue/<lane>/` (a standalone clone of the private `pr-watch-queue` repo); the open topics are
 `~/.pr-watch-dev/topics/<name>.md`. Why things are the way they are: `DECISIONS.md` lists them and `decisions/<name>.md` holds each (add a
 decision the day the maintainer settles it, with its reason, when it passes the bar at the top of that file: a new file
-and its line in the list, in one commit). What shipped: `CHANGELOG.md` and
+and its line in the list, in one commit). What shipped: `../pr-watch/CHANGELOG.md` and
 `git log`.
 
 ## Rules for building

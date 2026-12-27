@@ -9,8 +9,7 @@ maintainer opened by hand.
 
 ## A session the maintainer opened
 
-PR Watch is a macOS app that watches GitHub pull requests and runs Claude reviews. `dev/` holds its development tools
-(the queue runners, the dev board, specs, notes); it never ships.
+PR Watch is a macOS app that watches GitHub pull requests and runs Claude reviews. This repo (`pr-watch-dev`) sits beside `../pr-watch` and holds its development tools (`dev/`: the queue runners, the standalone `prw-dev board` window, specs, notes, and `decisions/`); none of it ships. The queue lives in `~/.pr-watch-dev/queue` as a standalone clone of the private `pr-watch-queue` repo.
 
 Claude Code sessions ("runners") build the queues day and night. You work beside them, by hand, so the first rule is:
 never build what a runner is building, and never push while one ships.

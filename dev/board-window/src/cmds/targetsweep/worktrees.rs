@@ -124,7 +124,7 @@ impl Worktrees {
         now: SystemTime,
         seen: &mut Option<Busy>,
     ) -> Vec<String> {
-        let Some(clone) = tools.parent() else {
+        let Some(clone) = crate::program::Program::repo_of_opt(tools) else {
             return vec![];
         };
         if !clone.join(".git").exists() {
@@ -144,7 +144,7 @@ impl Worktrees {
             }
             if Lane::hand_pid(name).is_some() {
                 if !Busy::state_holds(&state, &folder) && !Busy::in_use(w, &folder) {
-                    pruned.extend(Self::drop_hand(tools, clone, &folder));
+                    pruned.extend(Self::drop_hand(tools, &clone, &folder));
                 }
                 continue;
             }
@@ -160,14 +160,14 @@ impl Worktrees {
             {
                 continue;
             }
-            if !Self::is_safe_to_prune(clone, &folder) {
+            if !Self::is_safe_to_prune(&clone, &folder) {
                 continue;
             }
             if Busy::state_holds(&state, &folder) || Busy::in_use(w, &folder) {
                 continue;
             }
             TargetSweep::drop_at(w, tools, &folder);
-            pruned.extend(Self::removed(tools, clone, &folder, &[]));
+            pruned.extend(Self::removed(tools, &clone, &folder, &[]));
         }
         pruned
     }

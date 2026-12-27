@@ -4,8 +4,6 @@ description: "Commits + repos: origin = github.com/st4s1k/pr-watch, PUBLIC since
 metadata:
   node_type: memory
   type: feedback
-  originSessionId: 0f6f059f-b4e2-48d8-9570-a51e876c5f58
-  modified: 2026-12-21T19:35:13.985Z
 ---
 
 ## origin is public

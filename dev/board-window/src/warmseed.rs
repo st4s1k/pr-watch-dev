@@ -278,8 +278,8 @@ impl WarmSeed {
             .parent()
             .map(|work| Self::candidates_in(work, rel, exclude, None))
             .unwrap_or_default();
-        if let Some(clone) = tools.parent() {
-            let same = fs::canonicalize(clone).ok() == fs::canonicalize(folder).ok();
+        if let Some(clone) = crate::program::Program::repo_of_opt(tools) {
+            let same = fs::canonicalize(&clone).ok() == fs::canonicalize(folder).ok();
             if !same {
                 let target = clone.join(rel);
                 let name = clone.file_name().and_then(|n| n.to_str()).unwrap_or("main");
