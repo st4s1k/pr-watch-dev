@@ -1,5 +1,6 @@
 use super::week::Reading;
 use super::{World, MINUTE, WEEK};
+use prw_types::quotaseries::QuotaSeries;
 use serde_json::{json, Map, Value};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,7 +26,7 @@ const SAME: i64 = 5 * MINUTE;
 
 impl Falls {
     pub fn fell(was: f64, week: f64) -> bool {
-        week < was - 1.0
+        QuotaSeries::fell(was, week)
     }
 
     pub fn read(w: &World, week_reset: i64) -> Falls {
