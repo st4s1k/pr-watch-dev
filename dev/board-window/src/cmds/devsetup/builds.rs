@@ -388,6 +388,18 @@ impl<'a> RealBuilds<'a> {
             ))
         }
     }
+
+    fn repo_for(&self, at: &Path) -> PathBuf {
+        let is_tools = at
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "tools" || n.starts_with("tools-"));
+        if is_tools {
+            crate::program::Program::dev_repo_of(&self.tools)
+        } else {
+            self.repo.clone()
+        }
+    }
 }
 
 impl BuildsWorld for RealBuilds<'_> {
@@ -429,10 +441,11 @@ impl BuildsWorld for RealBuilds<'_> {
     }
 
     fn add_worktree(&self, at: &Path) -> bool {
+        let repo = self.repo_for(at);
         Setup::quiet(
             Command::new("git")
                 .arg("-C")
-                .arg(&self.repo)
+                .arg(&repo)
                 .args(["worktree", "add", "-q", "--detach"])
                 .arg(at)
                 .arg("origin/main"),
@@ -440,10 +453,11 @@ impl BuildsWorld for RealBuilds<'_> {
     }
 
     fn remove_worktree(&self, at: &Path) -> Result<(), Error> {
+        let repo = self.repo_for(at);
         Self::told(
             Command::new("git")
                 .arg("-C")
-                .arg(&self.repo)
+                .arg(&repo)
                 .args(["worktree", "remove"])
                 .arg(at),
         )
@@ -451,13 +465,26 @@ impl BuildsWorld for RealBuilds<'_> {
     }
 
     fn worktrees(&self) -> Vec<PathBuf> {
-        Setup::git(&self.repo, &["worktree", "list", "--porcelain"])
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| line.strip_prefix("worktree "))
-            .map(PathBuf::from)
-            .filter(|tree| tree.is_dir())
-            .collect()
+        let dev = crate::program::Program::dev_repo_of(&self.tools);
+        let mut repos = vec![self.repo.clone()];
+        if dev != self.repo {
+            repos.push(dev);
+        }
+        let mut all = vec![];
+        for repo in repos {
+            for tree in Setup::git(&repo, &["worktree", "list", "--porcelain"])
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| line.strip_prefix("worktree "))
+                .map(PathBuf::from)
+                .filter(|tree| tree.is_dir())
+            {
+                if !all.contains(&tree) {
+                    all.push(tree);
+                }
+            }
+        }
+        all
     }
 
     fn move_into(&self, from: &Path, to: &Path) -> bool {

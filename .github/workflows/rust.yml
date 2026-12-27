@@ -92,5 +92,5 @@ jobs:
           NEXTEST_TEST_THREADS: "8"
         run: |
           cargo nextest run --no-fail-fast --manifest-path dev/cargo-slot/Cargo.toml
-          cargo nextest run --no-fail-fast --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml
+          TZ=Etc/GMT-3 cargo nextest run --no-fail-fast --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml
           cargo nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml
