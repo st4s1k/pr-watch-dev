@@ -276,11 +276,11 @@ fn run_guard(
         .stderr(Stdio::piped())
         .spawn()
         .ok()?;
-    child
-        .stdin
-        .take()?
-        .write_all(call.to_string().as_bytes())
-        .ok()?;
+    if let Err(err) = child.stdin.take()?.write_all(call.to_string().as_bytes()) {
+        if err.kind() != std::io::ErrorKind::BrokenPipe {
+            return None;
+        }
+    }
     child.wait_with_output().ok()
 }
 

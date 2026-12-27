@@ -149,16 +149,24 @@ impl DevChecks<'_> {
         let Ok((out, err)) = out.and_then(|out| Ok((out.try_clone()?, out))) else {
             return -1;
         };
+        let repo = self.dev.parent().unwrap_or(self.dev);
+        let dir = if self.dev.is_dir() { self.dev } else { repo };
+        let tools = if self.dev.is_dir() {
+            self.dev
+        } else {
+            &self.ship.q.tools
+        };
         let mut check = (self.program)();
         check
             .args(["check", "--no-update"])
             .args(parts)
-            .current_dir(self.dev)
+            .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err);
         Process::own_env(&mut check);
-        check.env("PR_WATCH_TOOLS", self.dev);
+        check.env("PR_WATCH_TOOLS", tools);
+        check.env("PR_WATCH_REPO", repo);
         check
             .status()
             .ok()

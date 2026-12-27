@@ -275,7 +275,12 @@ impl Check {
                 let _slot = Self::slot();
                 WindowTests::run(tools, tmp)
             }
-            _ => Strings::here().check(&tools.join(".."), false),
+            _ => {
+                let root = std::env::var_os("PR_WATCH_REPO")
+                    .filter(|p| !p.is_empty())
+                    .map_or_else(|| tools.join(".."), PathBuf::from);
+                Strings::here().check(&root, false)
+            }
         }
     }
 
