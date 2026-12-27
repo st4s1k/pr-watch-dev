@@ -2459,7 +2459,12 @@ impl StandInRunner {
                 "echo \"$* suspend=$NEEDRESTART_SUSPEND frontend=$DEBIAN_FRONTEND\" >> '{here}/apt'\n[ \"$1\" = install ] || exit 0\n{install}"
             ),
         );
-        runner.program("bin/curl", "tar czf - -T /dev/null");
+        runner.program(
+            "bin/curl",
+            "out=\"\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then out=\"$2\"; shift 2; else shift; fi\ndone\nif [ -n \"$out\" ]; then tar czf \"$out\" -T /dev/null; else tar czf - -T /dev/null; fi",
+        );
+        runner.program("bin/sha256sum", "exit 0");
+        runner.program("bin/shasum", "exit 0");
         runner.program(".cargo/bin/cargo", "exit 0");
         runner.program(
             ".cargo/bin/rustup",
@@ -2483,6 +2488,7 @@ impl StandInRunner {
         );
         kept_build_step("Toolchain", &self.folder)
             .env("PATH", path)
+            .env("RUNNER_ARCH", "X64")
             .env("TARGET", target)
             .env("RUST_VERSION", Cargo::RUST_VERSION)
             .env("GITHUB_PATH", self.folder.join("path"))
