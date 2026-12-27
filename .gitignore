@@ -1,6 +1,8 @@
 target/
 target.gone/
 **/target.gone/
+target.seeding.lock
+target.seeding-*/
 dev/*/target/
 dev/ticketboard/target/
 .DS_Store

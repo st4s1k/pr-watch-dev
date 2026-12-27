@@ -410,9 +410,13 @@ impl Cargo<'_> {
     pub fn rust_root(folder: &Path) -> PathBuf {
         let toml = fs::read_to_string(folder.join("Cargo.toml")).unwrap_or_default();
         if toml.lines().any(|line| line.starts_with("[workspace]")) {
-            folder.to_path_buf()
+            return folder.to_path_buf();
+        }
+        let legacy = folder.join("rust");
+        if legacy.join("Cargo.toml").is_file() {
+            legacy
         } else {
-            folder.join("rust")
+            folder.to_path_buf()
         }
     }
 

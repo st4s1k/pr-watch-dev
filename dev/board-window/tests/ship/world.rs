@@ -628,3 +628,38 @@ fn release_cut_skips_cargo_slot_when_built_on_github_and_holds_it_otherwise() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rust_root_keeps_split_repo_at_folder_root() {
+    let dir = std::env::temp_dir().join(format!("prw-rust-root-split-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("dev/board-window")).unwrap();
+    fs::write(
+        dir.join("dev/board-window/Cargo.toml"),
+        "[package]\nname = \"prw-dev\"\n",
+    )
+    .unwrap();
+    assert_eq!(Cargo::rust_root(&dir), dir);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rust_root_prefers_workspace_and_legacy_rust_subdir() {
+    let ws = std::env::temp_dir().join(format!("prw-rust-root-ws-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&ws);
+    fs::create_dir_all(&ws).unwrap();
+    fs::write(ws.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+    assert_eq!(Cargo::rust_root(&ws), ws);
+    let _ = fs::remove_dir_all(&ws);
+
+    let legacy = std::env::temp_dir().join(format!("prw-rust-root-legacy-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&legacy);
+    fs::create_dir_all(legacy.join("rust")).unwrap();
+    fs::write(
+        legacy.join("rust/Cargo.toml"),
+        "[workspace]\nmembers = []\n",
+    )
+    .unwrap();
+    assert_eq!(Cargo::rust_root(&legacy), legacy.join("rust"));
+    let _ = fs::remove_dir_all(&legacy);
+}
