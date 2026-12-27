@@ -91,6 +91,9 @@ jobs:
           TMPDIR: /dev/shm
           NEXTEST_TEST_THREADS: "8"
         run: |
+          cargo build --manifest-path ../pr-watch/Cargo.toml -p prw-host --bin pr-watch-session
+          mkdir -p "$HOME/.pr-watch-dev/bin"
+          install -m 755 ../pr-watch/target/debug/pr-watch-session "$HOME/.pr-watch-dev/bin/pr-watch-session"
           cargo nextest run --no-fail-fast --manifest-path dev/cargo-slot/Cargo.toml
           TZ=Etc/GMT-3 cargo nextest run --no-fail-fast --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml
           cargo nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml

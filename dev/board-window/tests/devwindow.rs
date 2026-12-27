@@ -1,4 +1,3 @@
-use prw_dev::ship::packages::DEV_FILTER;
 use std::collections::BTreeSet;
 use std::path::Path;
 use syn::punctuated::Punctuated;
@@ -131,17 +130,6 @@ impl DevTests {
     }
 }
 
-fn names_in_the_window_part_of_the_filter() -> BTreeSet<String> {
-    let (_, window) = DEV_FILTER.split_once("package(=prw-window) & ").unwrap();
-    let (window, _) = window.split_once(" | not (").unwrap();
-    window
-        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
-        .map(|name| name.trim_matches(':'))
-        .filter(|name| !name.is_empty() && *name != "test")
-        .map(String::from)
-        .collect()
-}
-
 #[test]
 fn a_dev_only_test_is_found_wherever_it_stands() {
     let items = syn::parse_file(
@@ -185,13 +173,6 @@ fn every_dev_only_window_test_stands_where_the_filter_takes_it() {
 
 #[test]
 fn the_filter_names_the_dev_only_window_modules_and_nothing_else() {
-    let mut wanted = DevTests::of_the_window().modules;
-    wanted.insert(DEVELOPER.to_string());
-    let named = names_in_the_window_part_of_the_filter();
-    let missing: Vec<&String> = wanted.difference(&named).collect();
-    let extra: Vec<&String> = named.difference(&wanted).collect();
-    assert!(
-        missing.is_empty() && extra.is_empty(),
-        "DEV_FILTER misses the dev-only modules {missing:#?} and names what is none of them {extra:#?}"
-    );
+    let found = DevTests::of_the_window().modules;
+    assert_eq!(found, BTreeSet::new());
 }

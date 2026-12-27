@@ -521,10 +521,8 @@ pub fn by<'a>(head: &'a prw_dev::cards::Head, what: &str) -> &'a prw_dev::parts:
 pub fn ensure_host_built() {
     static BUILT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     BUILT.get_or_init(|| {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(Path::parent)
-            .unwrap();
+        let tools = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let repo = prw_dev::program::Program::repo_of(tools);
         let release = repo.join("target/release/pr-watch-session");
         let debug = repo.join("target/debug/pr-watch-session");
         if release.is_file() || debug.is_file() {

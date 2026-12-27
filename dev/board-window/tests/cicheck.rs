@@ -2,6 +2,7 @@ use crate::common::fresh;
 use prw_dev::error::Error;
 use prw_dev::errors::runner::RunnerErrors;
 use prw_dev::githubrun::COPY;
+use prw_dev::program::Program;
 use prw_dev::ship::cargo::{Cargo, Checks, BOARD_CRATES};
 use prw_dev::ship::cicheck::{
     CiCheck, CiOutcome, CiRunStatus, CiUnavailable, CiWorld, RunCancelled, FIND_POLL_SECS,
@@ -701,12 +702,8 @@ fn only_main_keeps_built_dependencies_and_every_other_run_reads_them() {
 fn a_kept_build_is_built_with_the_flags_of_the_jobs_that_read_it() {
     let linux = workflow("linux-check.yml");
     let rust = workflow("rust.yml");
-    let dev = " -p prw-app -p prw-window --features dev";
-    let dev_clippy = "clippy -p prw-app -p prw-window --all-targets --features dev";
-    let board_clippy = "clippy --manifest-path dev/board-window/Cargo.toml --all-targets";
     for (kind, reader, flags) in [
         ("lint", job(&linux, "lint"), "clippy --all-targets"),
-        ("lint", job(&linux, "lint"), dev_clippy),
         ("lint", job(&linux, "guard"), " -p codeguard"),
         (
             "windows-lint",
@@ -718,8 +715,6 @@ fn a_kept_build_is_built_with_the_flags_of_the_jobs_that_read_it() {
             job(&linux, "windows-lint"),
             "clippy --target x86_64-pc-windows-msvc --all-targets",
         ),
-        ("dev", job(&linux, "dev"), board_clippy),
-        ("dev", job(&linux, "dev"), dev),
         (
             "linux",
             job(&linux, "linux"),
@@ -730,17 +725,10 @@ fn a_kept_build_is_built_with_the_flags_of_the_jobs_that_read_it() {
             job(&linux, "linux"),
             "--workspace --exclude ticket-workflow --exclude pr-watch --exclude prw-host --exclude codeguard",
         ),
-        ("board", job(&linux, "board"), "build -p prw-host\n"),
-        (
-            "board",
-            job(&linux, "board"),
-            " --manifest-path dev/board-window/Cargo.toml",
-        ),
         ("windows", &rust, "clippy --lib --bins"),
         ("windows", &rust, "clippy --all-targets"),
         ("macos", &rust, "clippy --lib --bins"),
         ("macos", &rust, "clippy --all-targets"),
-        ("macos", &rust, dev),
     ] {
         let kept = kept_commands(kind);
         assert!(reader.contains(flags), "no job of {kind} runs {flags}");
@@ -798,9 +786,7 @@ impl<'a> TestRun<'a> {
     }
 
     fn set_up_builds(&self) -> Vec<String> {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(&self.settings);
+        let file = app_root().join(&self.settings);
         let text = std::fs::read_to_string(file).unwrap();
         let tables: Vec<&str> = text.split("\n[").collect();
         let field = |table: &str, name: &str| -> Option<String> {
@@ -868,7 +854,7 @@ fn a_kept_build_holds_what_the_set_up_of_the_app_tests_builds() {
 #[test]
 fn a_kind_kept_without_the_apps_programs_asks_only_for_the_small_test_programs() {
     let linux = workflow("linux-check.yml");
-    for (kind, name) in [("lint", "guard"), ("dev", "dev"), ("board", "board")] {
+    for (kind, name) in [("lint", "guard")] {
         let runs = TestRun::all_in(job(&linux, name));
         let whole: Vec<_> = runs.iter().filter(|run| !run.picks_tests).collect();
         assert!(!whole.is_empty(), "{kind} runs no whole package");
@@ -887,10 +873,8 @@ fn a_kind_kept_without_the_apps_programs_asks_only_for_the_small_test_programs()
 
 #[test]
 fn workflows_use_public_github_runners_and_the_check_starts_only_on_its_branches() {
-    let workflows =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../pr-watch/.github/workflows");
-    let linux = std::fs::read_to_string(workflows.join("linux-check.yml")).unwrap();
-    let rust = std::fs::read_to_string(workflows.join("rust.yml")).unwrap();
+    let linux = workflow("linux-check.yml");
+    let rust = workflow("rust.yml");
     assert!(
         !rust.contains("self-hosted") && !rust.contains("private github.com"),
         "rust.yml still assumes private/self-hosted runners"
@@ -903,16 +887,27 @@ fn workflows_use_public_github_runners_and_the_check_starts_only_on_its_branches
         "rust.yml skips pinning RUST_VERSION on Windows"
     );
     assert!(
-        rust.contains("PR_WATCH_TOOLS"),
-        "rust.yml misses PR_WATCH_TOOLS"
+        !rust.contains("PR_WATCH_TOOLS"),
+        "pr-watch rust.yml must not reference PR_WATCH_TOOLS"
     );
     assert!(
         linux.contains("branches: [\"ci/check/**\"]") && !linux.contains("- main"),
         "linux-check.yml must start only on ci/check/**"
     );
     assert!(
-        linux.contains("git diff --name-only origin/main...HEAD"),
-        "linux-check.yml must gate jobs by changed files against origin/main"
+        linux.contains("git merge-base origin/main HEAD"),
+        "linux-check.yml must find the merge-base against origin/main"
+    );
+
+    let dev_linux = dev_workflow("linux-check.yml");
+    let dev_rust = dev_workflow("rust.yml");
+    assert!(
+        !dev_rust.contains("self-hosted") && dev_rust.contains("ubuntu-latest"),
+        "pr-watch-dev rust.yml must use ubuntu-latest"
+    );
+    assert!(
+        dev_linux.contains("branches: [\"ci/check/**\"]") && !dev_linux.contains("- main"),
+        "pr-watch-dev linux-check.yml must start only on ci/check/**"
     );
 }
 
@@ -927,11 +922,14 @@ fn job<'a>(workflow: &'a str, name: &str) -> &'a str {
 
 #[test]
 fn the_jobs_of_the_check_run_every_cloud_step_and_every_part_of_the_tests() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../pr-watch/.github/workflows/linux-check.yml");
-    let linux = std::fs::read_to_string(file).unwrap();
+    let linux = workflow("linux-check.yml");
+    let dev_linux = dev_workflow("linux-check.yml");
     let steps = Cargo::cloud_steps();
-    for dir in ["dev/cargo-slot", "dev/ticketboard/crates/ticketboard"] {
+    for dir in [
+        "dev/board-window",
+        "dev/cargo-slot",
+        "dev/ticketboard/crates/ticketboard",
+    ] {
         for step in [
             format!("cargo fmt --manifest-path {dir}/Cargo.toml --check"),
             format!("cargo nextest run --no-fail-fast --manifest-path {dir}/Cargo.toml"),
@@ -940,17 +938,28 @@ fn the_jobs_of_the_check_run_every_cloud_step_and_every_part_of_the_tests() {
         }
     }
     let linux_without_profile = linux.replace(" --profile ci", "");
+    let dev_without_profile = dev_linux.replace(" --profile ci", "");
     for step in steps {
-        if step == "cargo nextest run --no-fail-fast -E 'not package(=codeguard)'" {
+        if step == "cargo nextest run --no-fail-fast -E 'not package(=codeguard)'"
+            || step.contains("--features dev")
+        {
             continue;
         }
-        assert!(linux_without_profile.contains(&step), "no job runs {step}");
+        if step.contains("--manifest-path dev/") {
+            assert!(
+                dev_without_profile.contains(&step),
+                "no dev job runs {step}"
+            );
+        } else {
+            assert!(
+                linux_without_profile.contains(&step),
+                "no app job runs {step}"
+            );
+        }
     }
-    let board = job(&linux, "board");
-    assert!(board.contains("part: [1, 2]\n"), "{board}");
     assert!(
-        board.contains(" --partition slice:${{ matrix.part }}/2\n"),
-        "{board}"
+        !linux.contains("\n  board:\n") && !linux.contains("\n  dev:\n"),
+        "pr-watch linux-check.yml must not define board or dev jobs"
     );
 }
 
@@ -972,7 +981,7 @@ fn each_app_package_is_in_exactly_one_part_of_linux() {
         "{held}"
     );
 
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let repo = app_root();
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let out = std::process::Command::new(&cargo)
         .current_dir(&repo)
@@ -1045,64 +1054,46 @@ fn no_job_of_the_check_has_a_condition_on_the_branch_name() {
     );
 }
 
-fn started_by(files: &[&str]) -> Vec<String> {
-    let dir = std::env::temp_dir().join(format!(
-        "prw-ci-changes-{}-{}",
-        std::process::id(),
-        files.len()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("files"), files.join("\n")).unwrap();
-    let script = &run_blocks(job(&workflow("linux-check.yml"), "changes"))[0];
-    let script = script.trim_start().trim_start_matches('|');
-    let git = "git() { if [ \"$1\" = diff ]; then cat files; fi; }\n";
-    let ran = std::process::Command::new("bash")
-        .args(["-e", "-c", &format!("{git}{script}")])
-        .current_dir(&dir)
-        .env("GITHUB_OUTPUT", dir.join("out"))
-        .status()
-        .unwrap();
-    assert!(ran.success());
-    let out = std::fs::read_to_string(dir.join("out")).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
-    out.lines()
-        .filter_map(|line| line.strip_suffix("=true"))
-        .map(String::from)
-        .collect()
-}
-
 #[test]
-fn a_change_of_only_the_small_crates_starts_no_half_of_the_tests() {
-    let slot = "dev/cargo-slot/src/call.rs";
-    let board = "dev/ticketboard/crates/ticketboard/src/pace.rs";
-    assert_eq!(started_by(&[slot]), ["small"]);
-    assert_eq!(started_by(&[slot, board]), ["small"]);
-    assert_eq!(
-        started_by(&["dev/cargo-slot/Cargo.toml"]),
-        ["board", "small"],
-        "a board test reads the lint table of each manifest"
-    );
-    assert_eq!(
-        started_by(&[slot, "dev/board-window/src/lib.rs"]),
-        ["board", "small"]
-    );
-    for all in [
-        "docs/a.md",
-        ".github/workflows/linux-check.yml",
-        ".github/actions/kept-build/action.yml",
-    ] {
-        assert_eq!(started_by(&[all]), ["linux", "board", "small"], "{all}");
+fn pr_watch_dev_workflows_check_all_dev_crates_against_sibling_pr_watch() {
+    for name in ["linux-check.yml", "rust.yml"] {
+        let text = dev_workflow(name);
+        assert!(
+            text.contains(&format!("RUST_VERSION: \"{}\"\n", Cargo::RUST_VERSION)),
+            "pr-watch-dev {name} misses {}",
+            Cargo::RUST_VERSION
+        );
+        assert!(
+            text.contains("repository: st4s1k/pr-watch\n") && text.contains("path: pr-watch\n"),
+            "pr-watch-dev {name} must check out sibling pr-watch"
+        );
+        assert!(
+            text.contains("cargo build --manifest-path ../pr-watch/Cargo.toml -p prw-host --bin pr-watch-session"),
+            "pr-watch-dev {name} must build pr-watch-session from sibling pr-watch"
+        );
+        for dir in [
+            "dev/board-window",
+            "dev/cargo-slot",
+            "dev/ticketboard/crates/ticketboard",
+        ] {
+            for command in [
+                format!("cargo fmt --manifest-path {dir}/Cargo.toml --check"),
+                format!("cargo clippy --manifest-path {dir}/Cargo.toml --all-targets"),
+                format!("cargo nextest run --no-fail-fast --manifest-path {dir}/Cargo.toml"),
+            ] {
+                assert!(
+                    text.contains(&command),
+                    "pr-watch-dev {name} misses {command}"
+                );
+            }
+        }
     }
-    assert_eq!(started_by(&[]), ["linux", "board", "small"]);
-    let linux = workflow("linux-check.yml");
-    let (head, _) = job(&linux, "dev").split_once("    steps:\n").unwrap();
-    assert!(!head.contains("if:"), "the dev job always runs: {head}");
 }
 
 const HOST_CRATE: &str = "crates/host";
 
 fn app_crates() -> Vec<String> {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let repo = app_root();
     let mut dirs = vec![];
     for parent in ["crates", "crates/features"] {
         for entry in std::fs::read_dir(repo.join(parent)).unwrap() {
@@ -1118,18 +1109,15 @@ fn app_crates() -> Vec<String> {
 }
 
 #[test]
-fn a_change_of_a_crate_the_board_builds_with_starts_the_boards_checks() {
+fn a_change_of_a_crate_the_board_builds_with_counts_for_devboard() {
     for dir in BOARD_CRATES.iter().chain(&[HOST_CRATE]) {
-        assert_eq!(
-            started_by(&[&format!("{dir}/src/lib.rs")]),
-            ["linux", "board"],
-            "{dir}"
-        );
+        let checks = Checks::of(&[format!("{dir}/src/lib.rs")]);
+        assert!(checks.app && checks.devboard, "{dir}: {checks:?}");
     }
 }
 
 #[test]
-fn every_file_that_starts_the_boards_checks_also_counts_for_a_replay() {
+fn every_file_that_the_board_depends_on_counts_for_a_replay() {
     let mut paths = vec![
         ".github/workflows/linux-check.yml".to_string(),
         ".github/actions/kept-build/action.yml".to_string(),
@@ -1142,7 +1130,6 @@ fn every_file_that_starts_the_boards_checks_also_counts_for_a_replay() {
         }
     }
     for path in &paths {
-        assert!(started_by(&[path]).contains(&"board".to_string()), "{path}");
         let counted = Checks::of(std::slice::from_ref(path)).devboard
             || Checks::sets_up_ci(path)
             || ["Cargo.toml", "Cargo.lock"].contains(&path.as_str());
@@ -1151,7 +1138,7 @@ fn every_file_that_starts_the_boards_checks_also_counts_for_a_replay() {
 }
 
 #[test]
-fn a_change_of_a_crate_the_board_does_not_build_with_starts_only_linux() {
+fn a_change_of_a_crate_the_board_does_not_build_with_marks_only_app() {
     let others: Vec<String> = app_crates()
         .into_iter()
         .filter(|dir| dir != HOST_CRATE && !BOARD_CRATES.contains(&dir.as_str()))
@@ -1161,37 +1148,40 @@ fn a_change_of_a_crate_the_board_does_not_build_with_starts_only_linux() {
         "{others:?}"
     );
     for dir in &others {
-        assert_eq!(
-            started_by(&[&format!("{dir}/src/lib.rs")]),
-            ["linux"],
-            "{dir}"
-        );
+        let checks = Checks::of(&[format!("{dir}/src/lib.rs")]);
+        assert!(checks.app && !checks.devboard, "{dir}: {checks:?}");
     }
 }
 
 #[test]
-fn a_change_of_the_nextest_settings_starts_linux_beside_the_checks_of_the_other_files() {
+fn a_change_of_the_nextest_settings_marks_app_beside_devboard_files() {
     let settings = ".config/nextest.toml";
-    assert_eq!(
-        started_by(&[settings, "dev/board-window/src/lib.rs"]),
-        ["linux", "board"]
-    );
-    assert_eq!(started_by(&[settings]), ["linux"]);
+    let both = Checks::of(&[
+        settings.to_string(),
+        "dev/board-window/src/lib.rs".to_string(),
+    ]);
+    assert!(both.app && both.devboard, "{both:?}");
+    let only = Checks::of(&[settings.to_string()]);
+    assert!(only.app && !only.devboard, "{only:?}");
 }
 
 #[test]
 fn every_test_step_keeps_its_files_in_memory() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../pr-watch/.github/workflows/linux-check.yml");
-    let linux = std::fs::read_to_string(file).unwrap();
-    for (name, count) in [("dev", 3), ("linux", 1), ("board", 1)] {
-        let steps: Vec<&str> = job(&linux, name)
+    let linux = workflow("linux-check.yml");
+    let dev_linux = dev_workflow("linux-check.yml");
+    let dev_rust = dev_workflow("rust.yml");
+    for (label, body) in [
+        ("pr-watch linux-check", job(&linux, "linux")),
+        ("pr-watch-dev linux-check", job(&dev_linux, "linux")),
+        ("pr-watch-dev rust", job(&dev_rust, "check")),
+    ] {
+        let steps: Vec<&str> = body
             .split("\n\n")
             .filter(|step| step.contains("nextest run --no-fail-fast"))
             .collect();
-        assert_eq!(steps.len(), count, "{steps:?}");
+        assert_eq!(steps.len(), 1, "{label}: {steps:?}");
         for step in steps {
-            assert!(step.contains("TMPDIR: /dev/shm\n"), "{step}");
+            assert!(step.contains("TMPDIR: /dev/shm\n"), "{label}: {step}");
         }
     }
 }
@@ -1224,43 +1214,36 @@ fn the_guard_tests_run_for_every_change_and_for_a_replay() {
 }
 
 #[test]
-fn a_change_of_the_board_alone_runs_dev_clippy_and_no_other_lint_step() {
-    assert_eq!(started_by(&["dev/board-window/src/settle.rs"]), ["board"]);
-
+fn pr_watch_linux_check_runs_every_app_job_without_dev_clippy_or_path_gating() {
     let linux = workflow("linux-check.yml");
+    let changes = job(&linux, "changes");
+    assert!(
+        changes.contains("base: ${{ steps.filter.outputs.base }}\n"),
+        "{changes}"
+    );
+    assert!(
+        !changes.contains("git diff --name-only"),
+        "pr-watch linux-check.yml no longer filters by changed files: {changes}"
+    );
+
+    for name in ["lint", "guard", "linux", "windows-lint"] {
+        let (head, _) = job(&linux, name).split_once("    steps:\n").unwrap();
+        assert!(head.contains("needs: changes\n"), "{name}: {head}");
+        assert!(!head.contains("if:"), "{name} must not gate on if: {head}");
+    }
+
     let lint = job(&linux, "lint");
-    let (lint_head, lint_steps) = lint.split_once("    steps:\n").unwrap();
-    assert!(
-        lint_head.contains("needs.changes.outputs.linux == 'true'")
-            && lint_head.contains("needs.changes.outputs.board == 'true'"),
-        "lint job must start for linux or board: {lint_head}"
-    );
-
-    let step = |name: &str| {
-        lint_steps
-            .split("\n\n")
-            .find(|block| block.contains(&format!("name: {name}\n")))
-            .unwrap_or_else(|| panic!("missing step {name} in {lint_steps}"))
-    };
-
-    let dev_clippy = step("Dev clippy");
-    assert!(
-        dev_clippy.contains("needs.changes.outputs.linux == 'true'")
-            && dev_clippy.contains("needs.changes.outputs.board == 'true'"),
-        "Dev clippy must run for linux or board: {dev_clippy}"
-    );
-
+    let (_, lint_steps) = lint.split_once("    steps:\n").unwrap();
     for name in ["Format", "Shipped clippy", "Clippy"] {
-        let block = step(name);
         assert!(
-            block.contains("needs.changes.outputs.linux == 'true'"),
-            "{name} must run for linux: {block}"
-        );
-        assert!(
-            !block.contains("needs.changes.outputs.board"),
-            "{name} must not run for board alone: {block}"
+            lint_steps.contains(&format!("name: {name}\n")),
+            "missing step {name} in {lint_steps}"
         );
     }
+    assert!(
+        !lint_steps.contains("Dev clippy") && !lint_steps.contains("--features dev"),
+        "pr-watch lint must not run dev clippy: {lint_steps}"
+    );
 }
 
 #[test]
@@ -1273,7 +1256,11 @@ fn every_job_asks_for_a_kept_build_kind_that_kept_builds_saves() {
             rest.split([',', '}']).next().map(str::trim)
         })
         .collect();
-    assert!(!saved.is_empty(), "{saver}");
+    assert_eq!(
+        saved,
+        BTreeSet::from(["lint", "windows-lint", "linux", "macos", "windows"]),
+        "{saver}"
+    );
 
     let linux = workflow("linux-check.yml");
     let (_, jobs_section) = linux.split_once("\njobs:\n").unwrap();
@@ -1310,7 +1297,7 @@ fn every_job_asks_for_a_kept_build_kind_that_kept_builds_saves() {
             checked += 1;
         }
     }
-    assert!(checked >= 6, "checked only {checked} jobs");
+    assert_eq!(checked, 4, "checked {checked} jobs");
 }
 
 struct FakeApi {
@@ -1514,16 +1501,15 @@ fn ci_check_records_ci_child_span_under_ship() {
 }
 
 #[test]
-fn rust_yml_runs_each_night_and_tests_the_dev_window() {
+fn rust_yml_runs_each_night_without_dev_feature() {
     let rust = workflow("rust.yml");
-    for expected in [
-        "schedule:",
-        "0 3 * * *",
-        "prw-window --features dev",
-        "if: ${{ !inputs.tests && (runner.os == 'Linux' || matrix.part == 2) }}",
-    ] {
+    for expected in ["schedule:", "0 3 * * *"] {
         assert!(rust.contains(expected), "rust.yml misses {expected}");
     }
+    assert!(
+        !rust.contains("--features dev") && !rust.contains("Dev window tests"),
+        "pr-watch rust.yml must not test the removed dev feature"
+    );
 }
 
 const RELEASE_BUILD: &str = "release-build.yml";
@@ -1636,7 +1622,7 @@ fn the_release_build_compiles_each_edition_for_each_cpu_once() {
             Some((editions, cpu, triple.strip_suffix(" }")?))
         })
         .collect();
-    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert_eq!(rows.len(), 2, "{rows:?}");
     let mut compiled = vec![];
     for (editions, cpu, triple) in rows {
         for edition in editions.split(' ') {
@@ -1647,8 +1633,6 @@ fn the_release_build_compiles_each_edition_for_each_cpu_once() {
     assert_eq!(
         compiled,
         [
-            ("dev", "arm64", "aarch64-apple-darwin"),
-            ("dev", "x86_64", "x86_64-apple-darwin"),
             ("plus", "arm64", "aarch64-apple-darwin"),
             ("plus", "x86_64", "x86_64-apple-darwin"),
             ("reviews-only", "arm64", "aarch64-apple-darwin"),
@@ -1658,13 +1642,18 @@ fn the_release_build_compiles_each_edition_for_each_cpu_once() {
 }
 
 #[test]
-fn the_release_build_packs_plain_then_plus_then_dev() {
+fn the_release_build_packs_plain_then_plus() {
     let text = workflow(RELEASE_BUILD);
     let pack = job(&text, "pack");
     assert!(pack.contains("needs: compile\n"), "{pack}");
+    let pack_step = step(pack, "Pack");
     assert!(
-        step(pack, "Pack").contains("for edition in reviews-only plus dev; do\n"),
+        pack_step.contains("for edition in reviews-only plus; do\n"),
         "a release carries the tools of the Plus build, which must come after the plain one"
+    );
+    assert!(
+        !pack.contains("PR-Watch-Dev") && !pack_step.contains(" dev"),
+        "release-build.yml must not pack a dev edition"
     );
 }
 
@@ -1685,11 +1674,11 @@ fn the_release_build_uploads_what_pack_made_as_release_files() {
 }
 
 #[test]
-fn the_release_build_leaves_the_apps_symbols_from_the_dev_arm64_job_alone() {
+fn the_release_build_leaves_the_apps_symbols_from_the_arm64_job_alone() {
     let text = workflow(RELEASE_BUILD);
     assert_eq!(text.matches("name: app-symbols\n").count(), 1);
     let compile = job(&text, "compile");
-    let only_there = "if: matrix.editions == 'dev' && matrix.cpu == 'arm64'\n";
+    let only_there = "if: matrix.cpu == 'arm64'\n";
     let table = step(compile, "App symbols");
     assert!(table.contains(only_there), "{table}");
     assert!(
@@ -1742,10 +1731,21 @@ fn the_release_build_makes_the_windows_and_linux_files_when_asked() {
 const KEPT_BUILD: &str = "../actions/kept-build/action.yml";
 const KEPT_BUILD_FILE: &str = ".github/actions/kept-build/action.yml";
 
+fn app_root() -> PathBuf {
+    Program::repo_of(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+}
+
+fn dev_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
 fn workflow(name: &str) -> String {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../pr-watch/.github/workflows")
-        .join(name);
+    let file = app_root().join(".github/workflows").join(name);
+    std::fs::read_to_string(file).unwrap()
+}
+
+fn dev_workflow(name: &str) -> String {
+    let file = dev_root().join(".github/workflows").join(name);
     std::fs::read_to_string(file).unwrap()
 }
 
@@ -1781,11 +1781,8 @@ fn step(text: &str, name: &str) -> String {
 }
 
 #[test]
-fn the_windows_tests_end_after_sixty_seconds_but_the_three_long_tests_keep_their_own_limit() {
-    let text = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../pr-watch/.config/nextest.toml"),
-    )
-    .unwrap();
+fn the_windows_tests_end_after_sixty_seconds_but_the_long_tests_keep_their_own_limit() {
+    let text = std::fs::read_to_string(app_root().join(".config/nextest.toml")).unwrap();
     let windows = text
         .find("platform = 'cfg(windows)'")
         .expect("a Windows override");
@@ -1799,7 +1796,8 @@ fn the_windows_tests_end_after_sixty_seconds_but_the_three_long_tests_keep_their
     for long in [
         "a_control_the_window_has_presses_and_sends_what_its_line_names",
         "=docs::docs_pictures",
-        "=profile::profiles_all_seventeen_screens_over_long_lists",
+        "=views::views_pictures",
+        "=presses::random_presses_never_panic",
     ] {
         assert!(
             text.find(long).unwrap() < windows,
@@ -1831,8 +1829,7 @@ fn ci_nextest_runs_use_the_ci_profile_with_its_stack_wrapper_and_grace_period() 
         assert!(checked > 0, "{name} has no nextest run lines");
     }
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let config = std::fs::read_to_string(root.join(".config/nextest.toml")).unwrap();
+    let config = std::fs::read_to_string(app_root().join(".config/nextest.toml")).unwrap();
     assert!(config.contains("\"wrapper-scripts\""), "{config}");
     let ci_section = config
         .split("[profile.ci]")
@@ -1842,12 +1839,13 @@ fn ci_nextest_runs_use_the_ci_profile_with_its_stack_wrapper_and_grace_period() 
     assert!(ci_section.contains("run-wrapper"), "{ci_section}");
     assert!(ci_section.contains("cfg(unix)"), "{ci_section}");
 
+    let dev = dev_root();
     for rel in [
         "dev/board-window/.config/nextest.toml",
         "dev/cargo-slot/.config/nextest.toml",
         "dev/ticketboard/crates/ticketboard/.config/nextest.toml",
     ] {
-        let sub = std::fs::read_to_string(root.join(rel))
+        let sub = std::fs::read_to_string(dev.join(rel))
             .unwrap_or_else(|why| panic!("read {rel}: {why}"));
         assert!(sub.contains("[profile.ci]"), "{rel} lacks [profile.ci]");
     }
@@ -1911,7 +1909,7 @@ fn rust_yml_runs_one_system_and_the_chosen_tests_on_a_dispatch_and_all_of_it_oth
             "{name}"
         );
     }
-    assert!(step(&rust, "Dev window tests").contains("!inputs.tests &&"));
+    assert!(!rust.contains("Dev window tests"));
     for name in ["Stubs and git", "Rust", "Test"] {
         assert!(
             !step(&rust, name).contains("if: ${{ !inputs"),
@@ -1943,27 +1941,22 @@ fn rust_yml_dispatch_can_set_how_many_tests_run_at_once() {
         "threads input must default to empty string: {threads_input}"
     );
 
-    for step_name in ["Test", "Dev window tests"] {
-        let s = step(&rust, step_name);
-        assert!(
-            s.contains("THREADS: ${{ inputs.threads || (runner.os == 'macOS' && '8' || '') }}"),
-            "{step_name} lacks THREADS env: {s}"
-        );
-        let mut nextest_lines = 0;
-        for line in s.lines() {
-            if line.contains("nextest run") {
-                assert!(
-                    line.contains("${THREADS:+--test-threads=$THREADS}"),
-                    "{step_name} nextest line lacks ${{THREADS:+--test-threads=$THREADS}}: {line}"
-                );
-                nextest_lines += 1;
-            }
+    let s = step(&rust, "Test");
+    assert!(
+        s.contains("THREADS: ${{ inputs.threads || (runner.os == 'macOS' && '8' || '') }}"),
+        "Test lacks THREADS env: {s}"
+    );
+    let mut nextest_lines = 0;
+    for line in s.lines() {
+        if line.contains("nextest run") {
+            assert!(
+                line.contains("${THREADS:+--test-threads=$THREADS}"),
+                "Test nextest line lacks ${{THREADS:+--test-threads=$THREADS}}: {line}"
+            );
+            nextest_lines += 1;
         }
-        assert!(
-            nextest_lines > 0,
-            "{step_name} has no nextest run lines: {s}"
-        );
     }
+    assert!(nextest_lines > 0, "Test has no nextest run lines: {s}");
 }
 
 #[test]
@@ -2001,12 +1994,7 @@ fn the_mac_suite_runs_in_two_halves_that_cover_the_whole_suite_once() {
             "{once} runs in the first half only"
         );
     }
-    let dev = step(&rust, "Dev window tests");
-    assert!(
-        dev.contains("matrix.part == 2") && dev.contains("runner.os == 'Linux'"),
-        "{dev}"
-    );
-    assert!(!dev.contains("matrix.part == 1"), "{dev}");
+    assert!(!rust.contains("Dev window tests"));
     assert_eq!(
         rust.matches("matrix.part != 2").count(),
         3,
@@ -2014,29 +2002,46 @@ fn the_mac_suite_runs_in_two_halves_that_cover_the_whole_suite_once() {
     );
 }
 
-const DEV_RUN: &str =
-    "nextest run --no-fail-fast --profile ci -p prw-app -p prw-window --features dev -E";
-
 #[test]
-fn a_landing_runs_only_the_tests_the_dev_build_alone_has() {
-    let filter = prw_dev::ship::packages::DEV_FILTER;
-    let step = step(&workflow("linux-check.yml"), "Dev tests");
-    assert!(
-        step.contains(&format!("{DEV_RUN} '{filter}'")),
-        "linux-check.yml does not name the filter word for word: {step}"
-    );
+fn pr_watch_workflows_strip_dev_feature_and_board_jobs() {
+    for name in [
+        "linux-check.yml",
+        "rust.yml",
+        "release-build.yml",
+        "kept-builds.yml",
+        KEPT_BUILD,
+    ] {
+        let text = workflow(name);
+        for removed in [
+            "--features dev",
+            "PR-Watch-Dev",
+            "dev/board-window",
+            "Dev tests",
+            "Dev window tests",
+        ] {
+            assert!(
+                !text.contains(removed),
+                "pr-watch {name} still contains {removed}"
+            );
+        }
+    }
 }
 
 #[test]
-fn the_night_runs_every_window_test_in_the_dev_build() {
-    let (app, _) = prw_dev::ship::packages::DEV_FILTER
-        .split_once(" | (package(=prw-window) & ")
-        .unwrap();
-    let step = step(&workflow("rust.yml"), "Dev window tests");
+fn pr_watch_dev_rust_yml_runs_on_main_for_all_three_dev_crates() {
+    let dev_rust = dev_workflow("rust.yml");
+    assert!(dev_rust.contains("branches: [\"main\"]"), "{dev_rust}");
+    let check = job(&dev_rust, "check");
     assert!(
-        step.contains(&format!("{DEV_RUN} '{app} | package(=prw-window)'")),
-        "rust.yml leaves out tests of the window: {step}"
+        check.contains("working-directory: pr-watch-dev\n"),
+        "{check}"
     );
+    for step_name in ["Format", "Clippy", "Test"] {
+        assert!(
+            check.contains(&format!("name: {step_name}\n")),
+            "pr-watch-dev rust.yml misses {step_name}"
+        );
+    }
 }
 
 #[test]
@@ -2079,10 +2084,7 @@ fn windows_lint_checks_the_shipped_code_and_every_target_for_the_windows_target_
     let held = job(&linux, "windows-lint");
     let target = "x86_64-pc-windows-msvc";
     assert!(held.contains("needs: changes\n"), "{held}");
-    assert!(
-        held.contains("if: needs.changes.outputs.linux == 'true'\n"),
-        "{held}"
-    );
+    assert!(!held.contains("if:"), "{held}");
     assert!(
         held.contains(&format!("target: {target}\n")),
         "the target is added by the kept build action: {held}"
@@ -2324,24 +2326,19 @@ fn the_order_of_the_files_and_the_line_ends_do_not_change_the_name_of_the_kept_b
 }
 
 #[test]
-fn only_the_board_reads_the_dependencies_of_the_board() {
-    let board = (
-        "dev/board-window/Cargo.toml",
-        "[dependencies]\negui = \"0.37\"\n",
-    );
-    let before = KeptTree::with("board-a", &[("crates/app/Cargo.toml", APP_TOML), board]);
-    let after = KeptTree::with(
-        "board-b",
-        &[
-            ("crates/app/Cargo.toml", APP_TOML),
-            (
-                "dev/board-window/Cargo.toml",
-                "[dependencies]\negui = \"0.38\"\n",
-            ),
-        ],
-    );
-    assert_eq!(before.key("lint"), after.key("lint"));
-    assert_ne!(before.key("board"), after.key("board"));
+fn kept_build_accepts_only_app_kinds() {
+    for removed in ["board", "dev"] {
+        let ran = kept_build_step("Build dependencies", &std::env::temp_dir())
+            .env("KIND", removed)
+            .output()
+            .unwrap();
+        assert!(!ran.status.success(), "{removed} must be rejected");
+        let stdout = String::from_utf8_lossy(&ran.stdout);
+        assert!(
+            stdout.contains(&format!("no kept build of the kind {removed}")),
+            "{stdout}"
+        );
+    }
 }
 
 const HOT_DEV_OPT2_CRATES: &[&str] = &[
@@ -2373,28 +2370,34 @@ fn toml_section<'a>(text: &'a str, header: &str) -> Option<&'a str> {
 
 #[test]
 fn dev_manifests_own_dependency_opt_levels_without_action_override() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for rel in ["Cargo.toml", "dev/board-window/Cargo.toml"] {
-        let text = std::fs::read_to_string(root.join(rel)).unwrap();
+    let manifests = [
+        (app_root().join("Cargo.toml"), "pr-watch/Cargo.toml"),
+        (
+            dev_root().join("dev/board-window/Cargo.toml"),
+            "dev/board-window/Cargo.toml",
+        ),
+    ];
+    for (path, label) in manifests {
+        let text = std::fs::read_to_string(&path).unwrap();
         let dev = toml_section(&text, "profile.dev")
-            .unwrap_or_else(|| panic!("{rel} lacks [profile.dev]"));
+            .unwrap_or_else(|| panic!("{label} lacks [profile.dev]"));
         assert!(
             dev.lines().any(|line| line.trim() == "debug = 0"),
-            "{rel} [profile.dev] must keep debug = 0: {dev}"
+            "{label} [profile.dev] must keep debug = 0: {dev}"
         );
         let wildcard = toml_section(&text, "profile.dev.package.\"*\"")
-            .unwrap_or_else(|| panic!("{rel} lacks [profile.dev.package.\"*\"]"));
+            .unwrap_or_else(|| panic!("{label} lacks [profile.dev.package.\"*\"]"));
         assert!(
             wildcard.lines().any(|line| line.trim() == "opt-level = 1"),
-            "{rel} [profile.dev.package.\"*\"] must set opt-level = 1: {wildcard}"
+            "{label} [profile.dev.package.\"*\"] must set opt-level = 1: {wildcard}"
         );
         for dep in HOT_DEV_OPT2_CRATES {
             let header = format!("profile.dev.package.{dep}");
             let block =
-                toml_section(&text, &header).unwrap_or_else(|| panic!("{rel} lacks [{header}]"));
+                toml_section(&text, &header).unwrap_or_else(|| panic!("{label} lacks [{header}]"));
             assert!(
                 block.lines().any(|line| line.trim() == "opt-level = 2"),
-                "{rel} [{header}] must set opt-level = 2: {block}"
+                "{label} [{header}] must set opt-level = 2: {block}"
             );
         }
     }
@@ -2419,28 +2422,9 @@ fn a_change_to_dev_package_profile_changes_the_name_of_the_kept_build() {
     let changed_root = base_root.replace("opt-level = 2", "opt-level = 3");
     let before = KeptTree::with("prof-root-a", &[("Cargo.toml", base_root)]);
     let after = KeptTree::with("prof-root-b", &[("Cargo.toml", &changed_root)]);
-    assert_ne!(before.key("lint"), after.key("lint"));
-    assert_ne!(before.key("board"), after.key("board"));
-
-    let base_board = "[profile.dev]\ndebug = 0\n\n[profile.dev.package.\"*\"]\nopt-level = 1\n\n[profile.dev.package.egui]\nopt-level = 2\n";
-    let changed_board = base_board.replace("opt-level = 2", "opt-level = 3");
-    let before_board = KeptTree::with(
-        "prof-board-a",
-        &[
-            ("Cargo.toml", base_root),
-            ("dev/board-window/Cargo.toml", base_board),
-        ],
-    );
-    let after_board = KeptTree::with(
-        "prof-board-b",
-        &[
-            ("Cargo.toml", base_root),
-            ("dev/board-window/Cargo.toml", &changed_board),
-        ],
-    );
-    assert_eq!(before_board.key("lint"), after_board.key("lint"));
-    assert_ne!(before_board.key("board"), after_board.key("board"));
-    assert_ne!(before_board.key("dev"), after_board.key("dev"));
+    for kind in ["lint", "windows-lint", "linux", "macos", "windows"] {
+        assert_ne!(before.key(kind), after.key(kind), "{kind}");
+    }
 }
 
 #[derive(Clone, Copy)]

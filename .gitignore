@@ -1,4 +1,6 @@
 target/
+target.gone/
+**/target.gone/
 dev/*/target/
 dev/ticketboard/target/
 .DS_Store

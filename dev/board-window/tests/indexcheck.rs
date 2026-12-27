@@ -171,8 +171,9 @@ fn the_repos_own_decisions_index_and_files_agree() {
 
 #[test]
 fn the_repos_own_changelog_index_and_files_agree() {
-    assert!(the_repo().join("changelog").is_dir());
-    assert_eq!(changelog_problems(the_repo()), Vec::<String>::new());
+    let app = prw_dev::program::Program::repo_of(&the_repo().join("dev"));
+    assert!(app.join("changelog").is_dir());
+    assert_eq!(changelog_problems(&app), Vec::<String>::new());
 }
 
 #[test]

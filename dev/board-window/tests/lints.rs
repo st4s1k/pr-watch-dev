@@ -129,8 +129,7 @@ fn the_ships_clippy_step_keeps_no_copy_of_clippys_json_when_it_fails_or_passes()
     assert!(!copy.exists(), "kept after a passing step");
 }
 
-fn manifest(path: &str) -> String {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+fn manifest(root: &Path, path: &str) -> String {
     fs::read_to_string(root.join(path)).unwrap()
 }
 
@@ -147,7 +146,12 @@ fn table(manifest: &str, name: &str) -> Vec<String> {
 
 #[test]
 fn every_crate_takes_the_one_lint_table() {
-    let root = manifest("Cargo.toml");
+    let dev_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
+    let app_root = prw_dev::program::Program::repo_of(&dev_root.join("dev"));
+    let root = manifest(&app_root, "Cargo.toml");
     for name in ["lints.clippy]", "lints.rust]"] {
         let lines = table(&root, name);
         assert!(!lines.is_empty(), "the root has no {name} table");
@@ -156,7 +160,7 @@ fn every_crate_takes_the_one_lint_table() {
             "dev/ticketboard/crates/ticketboard/Cargo.toml",
             "dev/cargo-slot/Cargo.toml",
         ] {
-            assert_eq!(table(&manifest(own), name), lines, "{own} {name}");
+            assert_eq!(table(&manifest(dev_root, own), name), lines, "{own} {name}");
         }
     }
     let members = root
@@ -168,7 +172,7 @@ fn every_crate_takes_the_one_lint_table() {
     for member in members {
         let own = format!("{member}/Cargo.toml");
         assert!(
-            manifest(&own).contains("[lints]\nworkspace = true\n"),
+            manifest(&app_root, &own).contains("[lints]\nworkspace = true\n"),
             "{own} does not take the workspace lints"
         );
     }
@@ -198,7 +202,10 @@ fn the_ships_free_steps_also_run_clippy_with_the_dev_feature_and_a_failure_names
     let line = warning("clippy::needless_return", "src/a.rs", 12);
     program(
         &cargo,
-        &format!("#!/bin/sh\necho \"$*\" >> '{0}/said'\n[ \"$1\" = clippy ] && [ \"$7\" = --features ] && echo '{line}'\nexit 0\n", dir.display()),
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> '{0}/said'\n[ \"$1\" = clippy ] && echo '{line}'\nexit 0\n",
+            dir.display()
+        ),
     );
     let log = dir.join("sessions/cargo-abc1234.log");
     let bad = Cargo {
@@ -214,12 +221,10 @@ fn the_ships_free_steps_also_run_clippy_with_the_dev_feature_and_a_failure_names
         &mut |run| run(),
         &mut |_| {},
     );
-    assert_eq!(bad, ["dev clippy"]);
+    assert_eq!(bad, ["clippy"]);
     let said = fs::read_to_string(dir.join("said")).unwrap();
     assert!(
-        said.contains(
-            "clippy -p prw-app -p prw-window --all-targets --features dev --message-format=json\n"
-        ),
+        said.contains("clippy --all-targets --message-format=json\n"),
         "{said}"
     );
 }

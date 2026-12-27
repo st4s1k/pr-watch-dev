@@ -911,7 +911,7 @@ fn the_prompts_are_nodes_word_for_word() {
         TREE.build_prompt("PROMPT\n", ITEM, &Tree::item_note(T, "x.json", PART)),
         format!("PROMPT\n\nRUNNER NOTE: your folder is /c/pr-watch-work/tools, on branch tools/first-item, made from main at wthead0. Your item: First item.{pair}; to change it (a part built, a new title) write its whole new text to /t/state/items/tools-x.item.")
     );
-    let plan = "PLANPROMPT\n\nRUNNER NOTE: you plan for the tools runner: the tools are the pr-watch repo's dev/ folder; your folder is /c/pr-watch-work/tools, on branch tools/first-item, made from main at wthead0 (read in it; edit and commit nothing). In place of BUILDING.md and DECISIONS.md read docs/development/dev-tools.md and dev/specs/ for your item; the item's own text is in its file in the queue folder (named below; read it, never change it). Never touch the live folder, its state/ or sessions/ (the plan file below is the one thing you write there). Write the plan to /t/state/plans/tools-first-item.md.";
+    let plan = "PLANPROMPT\n\nRUNNER NOTE: you plan for the tools runner: the tools live in the pr-watch-dev repo's dev/ folder; your folder is /c/pr-watch-work/tools, on branch tools/first-item, made from main at wthead0 (read in it; edit and commit nothing). Read BUILDING.md, DECISIONS.md, and dev/specs/ for your item; the item's own text is in its file in the queue folder (named below; read it, never change it). Never touch the live folder, its state/ or sessions/ (the plan file below is the one thing you write there). Write the plan to /t/state/plans/tools-first-item.md.";
     assert_eq!(
         TREE.plan_prompt(
             "PLANPROMPT\n",
