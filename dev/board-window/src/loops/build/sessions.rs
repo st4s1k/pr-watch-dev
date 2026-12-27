@@ -15,6 +15,9 @@ pub trait Sessions {
     fn plan_path(&self, slug: &str) -> String;
     fn session(&self, task: &str, label: &str, size: &str, item: &str, ask: &Ask) -> End;
     fn ready(&self) -> Ready;
+    fn hail_mary(&self) -> bool {
+        false
+    }
     fn over(&self) -> Option<u32> {
         None
     }

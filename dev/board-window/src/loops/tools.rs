@@ -1,3 +1,4 @@
+use super::batch::BatchItem;
 use super::gatewait::GateWait;
 use super::nap::Nap;
 use super::pack::PlanPack;
@@ -8,8 +9,9 @@ use super::prompts::On;
 use super::toolstree::Unfinished;
 use crate::cmds::devhome::DevHome;
 use crate::queue::text::{free_name, slug_of};
+use crate::reader::items::same_title;
 use crate::reader::parts::Parts;
-use crate::session::End;
+use crate::session::{End, Session};
 use crate::ship::short;
 use crate::standing::{Stage, Stop, WaitWhy};
 
@@ -48,6 +50,12 @@ pub trait ToolsWorld: PassWorld {
     fn groom(&mut self, added: &[String]);
     fn turn(&mut self, item: &str);
     fn first_item(&mut self) -> Option<Pick>;
+    fn queued_items(&mut self) -> Vec<Pick> {
+        self.first_item().into_iter().collect()
+    }
+    fn hail_mary(&mut self) -> bool {
+        false
+    }
     fn first_lifted(&mut self) -> Option<Pick>;
     fn picture_ready(&mut self, pick: &Pick) -> bool {
         let _ = pick;
@@ -145,6 +153,8 @@ struct OneItem<'a> {
     w: &'a mut dyn ToolsWorld,
     pick: &'a Pick,
     branch: String,
+    batch: &'a [BatchItem],
+    hail_mary: bool,
 }
 
 impl OneItem<'_> {
@@ -185,7 +195,7 @@ impl Plans for OneItem<'_> {
     }
 
     fn size(&self) -> String {
-        self.pick.size.clone()
+        BatchItem::batch_size(self.batch, &self.pick.size, self.hail_mary)
     }
 
     fn plan_task(&mut self, file: &str, wrong: &str) -> String {
@@ -222,13 +232,34 @@ impl Build for OneItem<'_> {
         let (prompt, item) = (self.w.prompt(), self.pick.title.clone());
         let part = self.w.part_path(&item, Parts::hand(&self.pick.text));
         let task = self.task(&part, |tree, note| tree.build_prompt(&prompt, &item, note));
+        let wt = self.w.wt();
+        let batch_note = if self.hail_mary && self.batch.len() > 1 {
+            let head = self.w.head(&wt);
+            BatchItem::hail_mary_note(self.batch, &head)
+        } else {
+            String::new()
+        };
+        let task = task + &batch_note;
         if plan.is_empty() {
             task
         } else {
-            let wt = self.w.wt();
             let packed = PlanPack::pack(plan, &mut |rel| self.w.read(&format!("{wt}/{rel}")));
             task + &PlanBuild::note(plan, "PARKED ") + &packed
         }
+    }
+
+    fn planned(&self, size: &str, multi_part: bool) -> bool {
+        if self.hail_mary {
+            return false;
+        }
+        PlanBuild::planned(size, multi_part)
+    }
+
+    fn reviewed(&self, size: &str, multi_part: bool) -> bool {
+        if self.hail_mary {
+            return false;
+        }
+        Session::reviewed(size, multi_part)
     }
 
     fn fresh(&mut self, first: bool) -> bool {
@@ -308,10 +339,18 @@ impl ToolsLoop {
             }
             let added = w.new_items();
             w.groom(&added);
+            let hail_mary = w.hail_mary();
+            let work = if lifted.is_some() {
+                vec![]
+            } else if hail_mary {
+                w.queued_items()
+            } else {
+                w.first_item().into_iter().collect()
+            };
             let pick = if lifted.is_some() {
                 lifted.clone()
             } else {
-                w.first_item()
+                work.first().cloned()
             };
             heard = Self::unread_said(w, &heard);
             let Some(pick) = pick else {
@@ -355,7 +394,19 @@ impl ToolsLoop {
                 built.again();
                 continue;
             }
-            let done = Self::build_item(w, &pick, lifted.is_some());
+            let batch = if hail_mary && lifted.is_none() {
+                let pause_at = w.pause_mark();
+                let mut candidates = vec![pick.clone()];
+                for item in &work {
+                    if !same_title(&item.title, &pick.title) && w.picture_ready(item) {
+                        candidates.push(item.clone());
+                    }
+                }
+                BatchItem::pick_hail_mary(&candidates, pause_at.trim())
+            } else {
+                vec![]
+            };
+            let done = Self::build_batch(w, &pick, &batch, lifted.is_some(), hail_mary);
             w.claim("");
             if done == Built::Stopping {
                 return if w.came() {
@@ -461,6 +512,17 @@ impl ToolsLoop {
     }
 
     pub fn build_item(w: &mut dyn ToolsWorld, pick: &Pick, lifted: bool) -> Built {
+        let hail_mary = w.hail_mary();
+        Self::build_batch(w, pick, &[], lifted, hail_mary)
+    }
+
+    fn build_batch(
+        w: &mut dyn ToolsWorld,
+        pick: &Pick,
+        batch: &[BatchItem],
+        lifted: bool,
+        hail_mary: bool,
+    ) -> Built {
         let item = pick.title.as_str();
         let branch = OneItem::free_branch(w, pick);
         w.drop_part(item, Parts::hand(&pick.text));
@@ -473,12 +535,19 @@ impl ToolsLoop {
         w.flight(&[
             "build", "--item", item, "--branch", &branch, "--by", "runner",
         ]);
-        w.say(&format!("start: {item}"));
+        let note = if hail_mary && batch.len() > 1 {
+            format!(" (hail mary batch of {} items)", batch.len())
+        } else {
+            String::new()
+        };
+        w.say(&format!("start: {item}{note}"));
         w.turn(item);
         let mut one = OneItem {
             w: &mut *w,
             pick,
             branch,
+            batch,
+            hail_mary,
         };
         let end = PlanBuild::run(&mut one);
         let branch = one.branch;

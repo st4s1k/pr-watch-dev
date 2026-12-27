@@ -444,6 +444,9 @@ impl Board {
             } else {
                 self.holds.failed(&d.what);
                 self.rebuild_snap();
+                if !self.holds.any() {
+                    self.switches.clear();
+                }
             }
             if let Some(live) = &self.live {
                 let _ = live.wake.try_send(());

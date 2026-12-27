@@ -1,4 +1,5 @@
 use super::pick::Pick;
+use crate::reader::parts::Parts;
 use crate::ship::cargo::Cargo;
 use crate::ship::short;
 use crate::testsjob::bugs::{ONE_RUN, RERAN_RED};
@@ -243,6 +244,111 @@ impl BatchItem {
         format!(
             "\n\nYour items, in this order: {}. Fix each in its own commit, in this order. Each commit's subject is its item's title exactly. This overrides steps 1 and 5's \"one item\" and \"ONE commit\": one commit per item, titles written exactly as the queue has them. An item you cannot fix gets no commit. READY names the top commit.",
             listed.join(" ")
+        )
+    }
+
+    pub fn pick_hail_mary(work: &[Pick], pause_at: &str) -> Vec<BatchItem> {
+        let make = |pick: &Pick| BatchItem {
+            title: pick.title.clone(),
+            size: pick.size.clone(),
+            tests: Self::names_of(&pick.text),
+            text: pick.text.trim().to_string(),
+            failing: None,
+            passes_here: false,
+        };
+        let Some(first_pick) = work.first() else {
+            return vec![];
+        };
+        let first = make(first_pick);
+        if Self::retried(&first.text) || Parts::half_built(&first.text) {
+            return vec![first];
+        }
+        let mut batch = vec![first];
+        for next_pick in work.iter().skip(1) {
+            if batch.len() >= MOST_BATCH {
+                break;
+            }
+            let id = next_pick
+                .name
+                .strip_suffix(".json")
+                .unwrap_or(&next_pick.name);
+            if !pause_at.is_empty() && pause_at == id {
+                break;
+            }
+            let next = make(next_pick);
+            if Self::retried(&next.text) || Parts::half_built(&next.text) {
+                break;
+            }
+            batch.push(next);
+        }
+        batch
+    }
+
+    fn size_rank(size: &str) -> u8 {
+        match size {
+            "S" => 1,
+            "M" => 2,
+            "L" => 3,
+            "XL" => 4,
+            _ => 0,
+        }
+    }
+
+    pub fn batch_size(items: &[BatchItem], fallback: &str, hail_mary: bool) -> String {
+        if items.len() < 2 {
+            return fallback.to_string();
+        }
+        if !hail_mary {
+            return "M".to_string();
+        }
+        items
+            .iter()
+            .map(|item| item.size.as_str())
+            .max_by_key(|size| Self::size_rank(size))
+            .filter(|size| Self::size_rank(size) >= Self::size_rank("M"))
+            .unwrap_or("M")
+            .to_string()
+    }
+
+    pub fn hail_mary_note(items: &[BatchItem], sha: &str) -> String {
+        if items.len() < 2 {
+            return Self::note(items, sha);
+        }
+        let build = short(sha);
+        let hint = |item: &BatchItem| {
+            if let Some(failing) = &item.failing {
+                format!(" (still failing on main {build}: {})", failing.join(", "))
+            } else if item.passes_here {
+                format!(
+                    " (passes on this Mac at {build}, {}: look for what differs there)",
+                    Self::red_there(&item.text)
+                )
+            } else {
+                String::new()
+            }
+        };
+        let listed: Vec<String> = items
+            .iter()
+            .enumerate()
+            .map(|(n, item)| format!("{}. {}{}", n + 1, item.title, hint(item)))
+            .collect();
+        let extras: Vec<String> = items
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(n, item)| {
+                if item.text.is_empty() {
+                    format!("### Item {}: {}", n + 1, item.title)
+                } else {
+                    format!("### Item {}: {}\n{}", n + 1, item.title, item.text)
+                }
+            })
+            .collect();
+        format!(
+            "\n\nHAIL MARY BATCH ({} items): build all items below in this one warm-worktree session with no plan or review stage. Your items, in this order: {}. Make one commit per item, in this order; each commit's subject is its item's title exactly. This overrides steps 1 and 5's \"one item\" and \"ONE commit\": one commit per item, titles written exactly as the queue has them. Compile and run tests once after implementing the batch, fix what fails, and end `READY <top commit sha> <top item title>`. An item you cannot build gets no commit.\n\n{}",
+            items.len(),
+            listed.join(" "),
+            extras.join("\n\n")
         )
     }
 

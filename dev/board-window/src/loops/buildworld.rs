@@ -687,6 +687,11 @@ impl Sessions for Real {
         self.pass.borrow_mut().ready()
     }
 
+    fn hail_mary(&self) -> bool {
+        let ship = self.ship.borrow();
+        LaneSet::in_file(&ship.state("sessions.json"), &ship.lane.env).hail_mary
+    }
+
     fn over(&self) -> Option<u32> {
         let ship = self.ship.borrow();
         let lane = Self::build_lane(&ship)?;

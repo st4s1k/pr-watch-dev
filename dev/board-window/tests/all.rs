@@ -104,6 +104,7 @@ mod groomcheck;
 mod groomclock;
 mod groomrun;
 mod guard;
+mod hailmary;
 mod handship;
 mod hangcargo;
 mod headerbuttons;

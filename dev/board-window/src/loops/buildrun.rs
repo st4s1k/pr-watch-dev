@@ -739,40 +739,60 @@ impl<'a> Run<'a> {
         if let Some(next) = self.resume_parked(&pick, &mut from, lifted.is_some()) {
             return next;
         }
-        let picked = if self.queue.lane() == "testfix" && lifted.is_none() {
+        let hail_mary = self.sessions.hail_mary();
+        if hail_mary && self.shipping {
+            if !self.finish(false) {
+                return STOPPING;
+            }
+            from = self.git.main_head();
+        }
+        let picked = if hail_mary && lifted.is_none() {
+            let pause_at = self.pass.pause_mark();
+            let mut candidates = vec![pick.clone()];
+            candidates.extend(
+                work.iter()
+                    .filter(|p| !same_title(&p.title, &pick.title) && self.queue.picture_ready(p))
+                    .cloned(),
+            );
+            BatchItem::pick_hail_mary(&candidates, pause_at.trim())
+        } else if self.queue.lane() == "testfix" && lifted.is_none() {
             BatchItem::pick(&work)
         } else {
             vec![]
         };
-        let (count, head) = (picked.len(), self.git.main_head());
-        let batch = BatchItem::recheck(
-            &mut Rechecker {
-                pass: self.pass,
-                queue: self.queue,
-                ship: self.ship,
-            },
-            picked,
-            &head,
-        );
-        if batch.len() < count || (count > 0 && self.pass.came()) {
-            self.built.again();
-            return if self.finish(false) {
-                Next::Again
-            } else {
-                STOPPING
-            };
-        }
+        let batch = if self.queue.lane() == "testfix" && !picked.is_empty() {
+            let (count, head) = (picked.len(), self.git.main_head());
+            let checked = BatchItem::recheck(
+                &mut Rechecker {
+                    pass: self.pass,
+                    queue: self.queue,
+                    ship: self.ship,
+                },
+                picked,
+                &head,
+            );
+            if checked.len() < count || self.pass.came() {
+                self.built.again();
+                return if self.finish(false) {
+                    Next::Again
+                } else {
+                    STOPPING
+                };
+            }
+            checked
+        } else {
+            picked
+        };
         self.git.keep();
         self.ship.sweep("stamp");
-        self.pass.say(&format!(
-            "start: {}{}",
-            pick.title,
-            if self.shipping {
-                " (while the item before is tested)"
-            } else {
-                ""
-            }
-        ));
+        let start_note = if hail_mary && batch.len() > 1 {
+            format!(" (hail mary batch of {} items)", batch.len())
+        } else if self.shipping {
+            " (while the item before is tested)".to_string()
+        } else {
+            String::new()
+        };
+        self.pass.say(&format!("start: {}{start_note}", pick.title));
         self.pass.standing_stage(Stage::Build, &pick.title);
         self.queue.turn(&pick.title);
         let Some(end) = PlanBuild::run(&mut OneItem {
@@ -785,13 +805,14 @@ impl<'a> Run<'a> {
             pick: &pick,
             base: &from,
             batch: &batch,
+            hail_mary,
         }) else {
             self.pass.standing_stage(Stage::Idle, "");
             return Next::Again;
         };
         self.pass.standing_stage(Stage::Idle, "");
         self.ship.sweep("used");
-        self.ended(&end, &pick, from, &batch, lifted.is_some())
+        self.ended(&end, &pick, from, &batch, lifted.is_some(), hail_mary)
     }
 
     fn ended(
@@ -801,6 +822,7 @@ impl<'a> Run<'a> {
         from: String,
         batch: &[BatchItem],
         lifted: bool,
+        hail_mary: bool,
     ) -> Next {
         let item = pick.title.as_str();
         let (sha, cannot) = (
@@ -826,8 +848,22 @@ impl<'a> Run<'a> {
                 ));
                 return self.again_on(from);
             }
-            if (batch.len() > 1 && !self.retry_unbuilt(batch, &from, sha))
-                || !self.ship_ready(sha, item, &pick.text, lifted)
+            if batch.len() > 1 && !self.retry_unbuilt(batch, &from, sha) {
+                return STOPPING;
+            }
+            let (ship_title, ship_text) = if batch.len() > 1 {
+                let made = self.git.subjects(&from, sha);
+                batch
+                    .iter()
+                    .find(|entry| made.iter().any(|subject| same_title(subject, &entry.title)))
+                    .map_or((item, pick.text.as_str()), |entry| {
+                        (entry.title.as_str(), entry.text.as_str())
+                    })
+            } else {
+                (item, pick.text.as_str())
+            };
+            if !self.ship_ready(sha, ship_title, ship_text, lifted)
+                || (hail_mary && !self.finish(false))
             {
                 return STOPPING;
             }

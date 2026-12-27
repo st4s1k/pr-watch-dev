@@ -56,6 +56,8 @@ pub struct LaneSet {
     pub plan: Stage,
     pub build: Stage,
     pub workflows: bool,
+    #[serde(default)]
+    pub hail_mary: bool,
     pub source: Result<Source, String>,
     #[serde(default = "mac")]
     pub runs_on: Placed,
@@ -303,6 +305,7 @@ fn runs_on(got: &Map<String, Value>, id: &str) -> Result<RunsWhere, Error> {
 
 pub(crate) fn lane(got: &Map<String, Value>, id: &str) -> LaneSet {
     let workflows = field(got, "workflows") == Some(&Value::Bool(true));
+    let hail_mary = field(got, "hailMary") == Some(&Value::Bool(true));
     let [plan_model, plan_effort, build_model, build_effort] = LANE_DEFAULTS
         .iter()
         .find(|(lane, _)| *lane == id)
@@ -331,6 +334,7 @@ pub(crate) fn lane(got: &Map<String, Value>, id: &str) -> LaneSet {
             build_effort,
         ),
         workflows,
+        hail_mary,
         source: source(got, id).map_err(|why| why.to_string()),
         runs_on: runs_on(got, id).map_err(|why| why.to_string()),
         workers: crate::control::worker::LaneWorker::count(Some(&Value::Object(got.clone()))),
@@ -435,6 +439,7 @@ fn sessions_json(
             plan: stage.clone(),
             build: stage.clone(),
             workflows: false,
+            hail_mary: false,
             source: Err(why.clone()),
             runs_on: Err(why.clone()),
             workers: 1,

@@ -104,7 +104,7 @@ fn title_row(h: &Harness<'static, Board>) -> Vec<String> {
 
 #[test]
 fn a_building_lane_keeps_its_quota_figure_in_a_narrow_pane() {
-    let row = title_row(&lanes(620.0));
+    let row = title_row(&lanes(700.0));
     assert!(
         row.iter().any(|t| t.contains("Gemini quota")),
         "the quota is gone: {row:?}"
@@ -121,7 +121,7 @@ fn a_building_lane_shows_since_when_the_pane_is_wide() {
 
 #[test]
 fn the_short_pill_says_its_full_words_on_hover() {
-    let mut h = lanes(620.0);
+    let mut h = lanes(700.0);
     assert!(h.query_by_label_contains("since 05:51").is_none());
     h.query_all_by_label("Building")
         .next()

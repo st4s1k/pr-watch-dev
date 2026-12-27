@@ -12,6 +12,7 @@ use crate::cmds::groom;
 use crate::control::worker::LaneWorker;
 use crate::queue::joined::Joined;
 use crate::queue::partfiles::PartFiles;
+use crate::reader::settings::LaneSet;
 use crate::reader::Kept;
 use crate::session::waits::LOOK;
 use crate::session::End;
@@ -185,12 +186,21 @@ impl ToolsWorld for Real {
     }
 
     fn first_item(&mut self) -> Option<Pick> {
+        self.queued_items().into_iter().next()
+    }
+
+    fn queued_items(&mut self) -> Vec<Pick> {
         let mut kept = Kept::default();
         let ship = self.ship();
         let queue = LaneQueue(&ship);
         let mut free = queue.buildable(&mut kept);
         free.retain(|item| !self.worker.taken_by_other(&item.title));
-        queue.ordered(&mut kept, &free).into_iter().next()
+        queue.ordered(&mut kept, &free)
+    }
+
+    fn hail_mary(&mut self) -> bool {
+        let ship = self.ship();
+        LaneSet::in_file(&ship.state("sessions.json"), &ship.lane.env).hail_mary
     }
 
     fn first_lifted(&mut self) -> Option<Pick> {

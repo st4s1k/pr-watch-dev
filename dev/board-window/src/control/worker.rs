@@ -33,12 +33,12 @@ pub struct LaneWorker {
 
 impl LaneWorker {
     pub fn workers_of(sessions: &str, lane: &str) -> u32 {
-        Self::count(
-            serde_json::from_str::<Value>(sessions)
-                .ok()
-                .as_ref()
-                .and_then(|j| j.get(lane)),
-        )
+        let parsed = serde_json::from_str::<Value>(sessions).ok();
+        let got = parsed.as_ref().and_then(|j| j.get(lane));
+        if got.and_then(|l| l.get("hailMary")).and_then(Value::as_bool) == Some(true) {
+            return 1;
+        }
+        Self::count(got)
     }
 
     pub(crate) fn count(lane: Option<&Value>) -> u32 {

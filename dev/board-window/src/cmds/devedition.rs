@@ -153,6 +153,7 @@ impl DevEdition {
         };
         let archive = format!("PR-Watch-Dev-{tag}.dmg");
         let sha = format!("{archive}.sha256");
+        let sig = format!("{sha}.sig");
         let has = |want: &str| {
             entry["assets"].as_array().is_some_and(|assets| {
                 assets
@@ -173,6 +174,7 @@ impl DevEdition {
                 url: entry["html_url"].as_str().unwrap_or_default().into(),
                 archive,
                 sha,
+                sig: has(&sig).then_some(sig),
                 beta: false,
             })
         } else {

@@ -25,6 +25,7 @@ pub(super) struct OneItem<'a> {
     pub pick: &'a Pick,
     pub base: &'a str,
     pub batch: &'a [BatchItem],
+    pub hail_mary: bool,
 }
 
 impl Plans for OneItem<'_> {
@@ -46,11 +47,7 @@ impl Plans for OneItem<'_> {
     }
 
     fn size(&self) -> String {
-        if self.batch.len() > 1 {
-            "M".to_string()
-        } else {
-            self.pick.size.clone()
-        }
+        BatchItem::batch_size(self.batch, &self.pick.size, self.hail_mary)
     }
 
     fn plan_task(&mut self, file: &str, wrong: &str) -> String {
@@ -111,8 +108,13 @@ impl Build for OneItem<'_> {
             lane: &lane,
         }
         .build_prompt(&prompt, &tests, &self.pick.spec(), &part);
-        let notes = On::fold_note(self.queue.parts(item))
-            + &BatchItem::note(self.batch, &self.git.main_head());
+        let head = self.git.main_head();
+        let batch_note = if self.hail_mary {
+            BatchItem::hail_mary_note(self.batch, &head)
+        } else {
+            BatchItem::note(self.batch, &head)
+        };
+        let notes = On::fold_note(self.queue.parts(item)) + &batch_note;
         task + &notes
             + &if plan.is_empty() {
                 String::new()
@@ -136,10 +138,16 @@ impl Build for OneItem<'_> {
     }
 
     fn planned(&self, size: &str, multi_part: bool) -> bool {
+        if self.hail_mary {
+            return false;
+        }
         self.batch.len() > 1 || PlanBuild::planned(size, multi_part)
     }
 
     fn reviewed(&self, size: &str, multi_part: bool) -> bool {
+        if self.hail_mary {
+            return false;
+        }
         self.batch.len() < 2 && Session::reviewed(size, multi_part)
     }
 
@@ -165,7 +173,7 @@ impl Build for OneItem<'_> {
     }
 
     fn cloud_task(&mut self, plan: &str) -> Option<CloudTask> {
-        if self.cloud.runs_on() != RunsWhere::Cloud {
+        if self.hail_mary || self.cloud.runs_on() != RunsWhere::Cloud {
             return None;
         }
         if let Some(sha) = self.unreachable_commit(plan) {

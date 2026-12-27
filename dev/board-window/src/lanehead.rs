@@ -292,7 +292,11 @@ impl LaneHead {
 
     pub fn short_workers(snap: &Snapshot, l: &Lane) -> Option<String> {
         let own = if l.key == "queue" { "" } else { l.key };
-        let set = snap.settings.lanes.get(own).map_or(1, |s| s.workers);
+        let lane_set = snap.settings.lanes.get(own);
+        if lane_set.is_some_and(|s| s.hail_mary) {
+            return None;
+        }
+        let set = lane_set.map_or(1, |s| s.workers);
         let running = Self::running_workers(snap, l);
         let by_hand = RowState::paused_by_you(snap, l.key).is_some()
             || l.runner.as_ref().is_ok_and(|r| r.stopped.is_some());

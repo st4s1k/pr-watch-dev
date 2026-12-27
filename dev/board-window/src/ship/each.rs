@@ -32,9 +32,6 @@ impl Each {
             parks: vec![],
             shipped: None,
         };
-        if lane != "testfix" {
-            return same;
-        }
         let all: Vec<_> = w
             .base_commits(sha)
             .into_iter()
@@ -44,29 +41,37 @@ impl Each {
         if named.iter().filter(|named| **named).count() < 2 {
             return same;
         }
-        if let Some(at) = named.iter().position(|named| !named) {
-            let why = format!(
-                "no item of the queue names the commit \"{}\": its tests cannot be run",
-                all[at].subject
-            );
-            let parks = all
-                .iter()
-                .map(|c| ToPark {
-                    sha: c.sha.clone(),
-                    title: c.subject.clone(),
-                    why: why.clone(),
-                })
-                .collect();
-            return Each {
-                sha: String::new(),
-                parks,
-                shipped: None,
-            };
+        if lane == "testfix" {
+            if let Some(at) = named.iter().position(|named| !named) {
+                let why = format!(
+                    "no item of the queue names the commit \"{}\": its tests cannot be run",
+                    all[at].subject
+                );
+                let parks = all
+                    .iter()
+                    .map(|c| ToPark {
+                        sha: c.sha.clone(),
+                        title: c.subject.clone(),
+                        why: why.clone(),
+                    })
+                    .collect();
+                return Each {
+                    sha: String::new(),
+                    parks,
+                    shipped: None,
+                };
+            }
+        }
+        let mut shipped = Vec::new();
+        for (commit, is_named) in all.into_iter().zip(named) {
+            if is_named && !shipped.contains(&commit.subject) {
+                shipped.push(commit.subject);
+            }
         }
         Each {
             sha: sha.to_string(),
             parks: vec![],
-            shipped: Some(all.into_iter().map(|c| c.subject).collect()),
+            shipped: Some(shipped),
         }
     }
 

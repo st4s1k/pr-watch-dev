@@ -7,7 +7,7 @@ use prw_dev::{live, Board};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const EXPECTED_LABELS: [&str; 547] = [
+const EXPECTED_LABELS: [&str; 552] = [
     "#",
     "#",
     "#",
@@ -82,6 +82,11 @@ const EXPECTED_LABELS: [&str; 547] = [
     "Est.",
     "Fall back on usage gate",
     "Follow pace to reset",
+    "Hail Mary App bugs",
+    "Hail Mary App features",
+    "Hail Mary Refactor",
+    "Hail Mary Tests",
+    "Hail Mary Tools",
     "How far ahead of the calendar's line the builds may go before they pause.",
     "How far under the pause point the builds must fall before they go on.",
     "How many times the calendar's pace the builds may go at first.",

@@ -339,6 +339,46 @@ impl Controls {
         b.switches.insert(name.to_string(), on);
     }
 
+    pub(crate) fn toggle_button_w(ui: &Ui, words: &str) -> f32 {
+        (SplitRow::label_w(ui, words) + 2.0 * (theme::ROW_GAP + theme::KIT_STROKE)).ceil()
+    }
+
+    pub(crate) fn toggle_button(
+        ui: &mut Ui,
+        b: &mut Board,
+        words: &str,
+        name: &str,
+        tip: &str,
+        read: bool,
+        cmd: impl Fn(bool) -> Cmd,
+    ) {
+        let t = theme::tokens(ui.ctx());
+        let mut on = b.switches.get(name).copied().unwrap_or(read);
+        let ink = if on { t.text } else { t.muted };
+        let res = ui
+            .scope(|ui| {
+                ui.spacing_mut().button_padding = egui::vec2(theme::ROW_GAP, HEADER_BUTTON_PAD_Y);
+                ui.spacing_mut().interact_size.y = theme::CONTROL_HIGH;
+                ui.add(
+                    prw_ui::controls::toggle_face(egui::RichText::new(words).color(ink), on, t)
+                        .min_size(egui::vec2(theme::NO_GAP, theme::CONTROL_HIGH)),
+                )
+            })
+            .inner;
+        res.widget_info(|| {
+            egui::WidgetInfo::selected(egui::accesskit::Role::Button, true, on, name)
+        });
+        let res = Self::button_tip(res, tip);
+        if res.clicked() {
+            on = !on;
+            b.press(
+                format!("{name}: {}", if on { "on" } else { "off" }),
+                cmd(on),
+            );
+        }
+        b.switches.insert(name.to_string(), on);
+    }
+
     pub fn dropdown<S: AsRef<str>>(
         ui: &mut Ui,
         name: &str,

@@ -13,12 +13,13 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 pub const RUNNERS: [&str; 5] = ["runner", "bugs", "testfix", "tools", "refactor"];
-const PARTS: [&str; 9] = [
+const PARTS: [&str; 10] = [
     "plan.model",
     "plan.effort",
     "build.model",
     "build.effort",
     "workflows",
+    "hailMary",
     "source",
     "runs_on",
     "cache-ttl",
@@ -28,7 +29,7 @@ pub const SOURCES: [&str; 4] = ["subscription", "api", "antigravity", "order"];
 const KEEP_DAYS: i64 = 7;
 const MAX_DAYS: i64 = 365;
 pub const USAGE: &str = "usage: set-setting <runner|bugs|testfix|tools|refactor> \
-<plan.model|plan.effort|build.model|build.effort|workflows|source|runs_on|cache-ttl> [value] | \
+<plan.model|plan.effort|build.model|build.effort|workflows|hailMary|source|runs_on|cache-ttl> [value] | \
 <runner|bugs|testfix|tools|refactor> workers <1 or more> | \
 <groom|dig|docsweep|docsfull|doctor|triage|finder|optimizer|retry|queue-add> <model|effort|source> <value> | \
 <groom|dig|docsweep|docsfull|doctor|triage|finder|optimizer|retry|queue-add> <source word> <model|effort> <value> | \
@@ -81,6 +82,9 @@ impl SetSetting {
             "build": stage(&set.build, &defaults.build),
             "workflows": set.workflows,
         });
+        if set.hail_mary {
+            lane["hailMary"] = json!(true);
+        }
         if let Some(source) = Self::source_text(&set.source) {
             lane["source"] = json!(source);
         }
@@ -95,6 +99,14 @@ impl SetSetting {
             "workflows" => {
                 let now = value.map_or(lane["workflows"] != true, |v| v == "true");
                 lane["workflows"] = json!(now);
+            }
+            "hailMary" => {
+                let now = value.map_or(lane["hailMary"] != true, |v| v == "true");
+                if now {
+                    lane["hailMary"] = json!(true);
+                } else {
+                    lane.as_object_mut().map(|l| l.remove("hailMary"));
+                }
             }
             "workers" => {
                 if let Some(n) = value.and_then(|v| v.parse::<u32>().ok()) {
@@ -138,6 +150,7 @@ impl SetSetting {
             Some(Value::String(s)) => s.clone(),
             Some(other) => other.to_string(),
             None if part == "workers" => "1".into(),
+            None if part == "hailMary" => "off".into(),
             None if part == "source" => "order".into(),
             None if part == "runs_on" => "mac".into(),
             None if part == "cache-ttl" => "default".into(),
@@ -279,7 +292,8 @@ impl SetSetting {
         let at = RUNNERS.iter().position(|r| *r == runner);
         if at.is_none()
             || !PARTS.contains(&part)
-            || (part != "workflows" && value.is_none_or(str::is_empty))
+            || (!matches!(part, "workflows" | "hailMary") && value.is_none_or(str::is_empty))
+            || (part == "hailMary" && !matches!(value, None | Some("true" | "false")))
             || (part == "runs_on" && !matches!(value, Some("mac" | "cloud")))
         {
             return Err(Self::wrong());
@@ -333,6 +347,9 @@ impl SetSetting {
             let checked = Self::lane_json(&lane(&got, id), id);
             for (part, value) in checked.as_object().into_iter().flatten() {
                 now[part] = value.clone();
+            }
+            if checked.get("hailMary").is_none() {
+                now.as_object_mut().map(|l| l.remove("hailMary"));
             }
             if checked.get("source").is_none() {
                 now.as_object_mut().map(|l| l.remove("source"));

@@ -67,6 +67,10 @@ pub enum PressOp {
         key: String,
         workers: u32,
     },
+    SetHailMary {
+        key: String,
+        on: bool,
+    },
     SettleCut {
         lane: String,
         title: String,
@@ -152,6 +156,20 @@ impl PressOp {
                 Some(Self::SetWorkers {
                     key: key.into(),
                     workers,
+                })
+            }
+            "set-setting"
+                if word(2) == "hailMary" && crate::cmds::setsetting::RUNNERS.contains(&lane) =>
+            {
+                let on = match word(3) {
+                    "true" => true,
+                    "false" => false,
+                    _ => return None,
+                };
+                let key = if lane == "runner" { "" } else { lane };
+                Some(Self::SetHailMary {
+                    key: key.into(),
+                    on,
                 })
             }
             _ => None,
@@ -282,6 +300,16 @@ impl PressOp {
                         .workers = *workers;
                 }
             }
+            Self::SetHailMary { key, on } => {
+                let before = snap.settings.lanes.get(key).is_some_and(|l| l.hail_mary);
+                if before != *on {
+                    let s = Arc::make_mut(&mut snap.settings);
+                    s.lanes
+                        .entry(key.clone())
+                        .or_insert_with(|| crate::reader::settings::lane(&Map::new(), key))
+                        .hail_mary = *on;
+                }
+            }
             Self::SettleCut { lane, title } => Self::parked_rows(snap, lane, title),
             _ => {}
         }
@@ -400,6 +428,11 @@ impl PressOp {
                 .lanes
                 .get(key)
                 .is_some_and(|l| l.workers == *workers),
+            Self::SetHailMary { key, on } => snap
+                .settings
+                .lanes
+                .get(key)
+                .is_some_and(|l| l.hail_mary == *on),
             Self::SettleCut { lane, title } => snap
                 .lane(lane)
                 .is_none_or(|l| !l.parked.rows.iter().any(|x| x.title == *title)),

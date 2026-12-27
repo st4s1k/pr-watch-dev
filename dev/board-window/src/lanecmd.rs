@@ -207,6 +207,10 @@ impl LaneCmd {
         (Some(Discuss::new(id, &x.title, pic)), url)
     }
 
+    pub fn hail_mary_name(lane_name: &str) -> String {
+        format!("Hail Mary {lane_name}")
+    }
+
     pub fn worker_buttons_w(ui: &Ui, b: &Board, l: &Lane) -> f32 {
         let own = if l.key == "queue" { "" } else { l.key };
         let settings = &b.snap.settings;
@@ -216,7 +220,7 @@ impl LaneCmd {
             .get(crate::runners::AUTO_SCALE)
             .copied()
             .unwrap_or(settings.auto_scale_workers);
-        let mut widths = Vec::new();
+        let mut widths = vec![Controls::toggle_button_w(ui, "Hail Mary")];
         if auto_scale {
             widths.push(SplitRow::label_w(ui, format!("Workers Auto · {count}")));
             let running = LaneHead::running_workers(&b.snap, l);
@@ -234,20 +238,40 @@ impl LaneCmd {
             widths.push(SplitRow::label_w(ui, count.to_string()));
         }
         widths.push(Controls::quiet_w());
-        SplitRow::sum_w(ui, &widths)
+        let gaps = f32::from(u8::try_from(widths.len().saturating_sub(1)).unwrap_or(0));
+        widths.iter().sum::<f32>() + theme::ROW_GAP * gaps
     }
 
     pub fn worker_buttons(ui: &mut Ui, b: &mut Board, l: &Lane) {
+        ui.spacing_mut().item_spacing.x = theme::ROW_GAP;
         let tokens = theme::tokens(ui.ctx());
         let own = if l.key == "queue" { "" } else { l.key };
         let settings = &b.snap.settings;
         let count = settings.lanes.get(own).map_or(1, |s| s.workers);
+        let hail_mary = settings.lanes.get(own).is_some_and(|s| s.hail_mary);
         let auto_scale = b
             .switches
             .get(crate::runners::AUTO_SCALE)
             .copied()
             .unwrap_or(settings.auto_scale_workers);
         let runner = crate::settings::owner(own);
+        let hail_name = Self::hail_mary_name(l.name);
+        Controls::toggle_button(
+            ui,
+            b,
+            "Hail Mary",
+            &hail_name,
+            crate::tips::Tips::tip("Hail Mary", ""),
+            hail_mary,
+            |on| {
+                cmd(&[
+                    "set-setting",
+                    runner,
+                    "hailMary",
+                    if on { "true" } else { "false" },
+                ])
+            },
+        );
         let set = |workers: u32| cmd(&["set-setting", runner, "workers", &workers.to_string()]);
         let mut steps = set(count + 1);
         if l.runner.as_ref().is_ok_and(|r| r.running) && !b.snap.holds.stopped_by_you(l.key) {
