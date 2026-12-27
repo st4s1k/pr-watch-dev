@@ -190,6 +190,13 @@ impl<'a> Cells<'a> {
         });
     }
 
+    fn shown_note_width(ui: &mut Ui, words: &str, room: f32, colour: Color32) -> f32 {
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(words.to_string(), regular(SMALL), colour);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        ui.fonts_mut(|f| f.layout_job(job)).size().x
+    }
+
     fn titled(&self, ui: &mut Ui, col: usize, t: &Palette, words: &str) {
         let r = self.row;
         let ink = Self::fade(self.title_ink(t), self.faded);
@@ -203,9 +210,13 @@ impl<'a> Cells<'a> {
         let (title, note) = if r.after.is_empty() {
             Self::title_and_note(room, gap, full)
         } else {
-            Self::side_by_side(room, gap, full, MIN_TITLE)
+            Self::side_by_side(room, gap, full.ceil() + 1.0, MIN_TITLE)
         };
-        if note < full.min(NOTE_LEAST) {
+        let min_note = full.min(NOTE_LEAST);
+        if note < min_note
+            || (note < full
+                && Self::shown_note_width(ui, &r.note, note, self.note_ink(t)) < min_note)
+        {
             return self.title_line_with_hover(ui, col, t, words, regular(BODY), ink);
         }
         ui.allocate_ui_with_layout(vec2(title, ui.available_height()), line, |ui| {

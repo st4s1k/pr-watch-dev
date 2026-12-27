@@ -235,13 +235,16 @@ fn the_crates_that_make_the_devboard_tests_run_are_the_ones_it_depends_on() {
         .ancestors()
         .nth(2)
         .unwrap();
-    let app_root = Program::repo_of(&dev_root.join("dev"));
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let app_root = canon(&Program::repo_of(&dev_root.join("dev")));
     let known: BTreeMap<String, Value> = manifests(&app_root, "Cargo.toml")
         .into_iter()
         .map(|p| {
-            let dir = Path::new(p["manifest_path"].as_str().unwrap())
-                .parent()
-                .unwrap();
+            let dir = canon(
+                Path::new(p["manifest_path"].as_str().unwrap())
+                    .parent()
+                    .unwrap(),
+            );
             (dir.display().to_string(), p)
         })
         .collect();
@@ -249,12 +252,14 @@ fn the_crates_that_make_the_devboard_tests_run_are_the_ones_it_depends_on() {
     let mut found = BTreeSet::new();
     while let Some(package) = next.pop() {
         for dep in package["dependencies"].as_array().unwrap() {
-            let Some(dir) = dep["path"].as_str().filter(|_| dep["kind"].is_null()) else {
+            let Some(raw) = dep["path"].as_str().filter(|_| dep["kind"].is_null()) else {
                 continue;
             };
-            let inside = Path::new(dir).strip_prefix(&app_root).unwrap();
+            let dir = canon(Path::new(raw));
+            let inside = dir.strip_prefix(&app_root).unwrap();
+            let key = dir.display().to_string();
             if found.insert(inside.display().to_string()) {
-                next.push(known[dir].clone());
+                next.push(known[&key].clone());
             }
         }
     }
@@ -268,8 +273,9 @@ fn the_app_crates_that_build_with_the_devboard_are_the_ones_that_depend_on_it() 
         .ancestors()
         .nth(2)
         .unwrap();
-    let app_root = Program::repo_of(&dev_root.join("dev"));
-    let board = dev_root.join("dev/board-window");
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let app_root = canon(&Program::repo_of(&dev_root.join("dev")));
+    let board = canon(&dev_root.join("dev/board-window"));
     let found: BTreeSet<String> = manifests(&app_root, "Cargo.toml")
         .into_iter()
         .filter(|package| {
@@ -280,11 +286,11 @@ fn the_app_crates_that_build_with_the_devboard_are_the_ones_that_depend_on_it() 
                 .any(|dep| {
                     dep["path"]
                         .as_str()
-                        .is_some_and(|dir| Path::new(dir) == board)
+                        .is_some_and(|dir| canon(Path::new(dir)) == board)
                 })
         })
         .map(|package| {
-            let manifest = Path::new(package["manifest_path"].as_str().unwrap());
+            let manifest = canon(Path::new(package["manifest_path"].as_str().unwrap()));
             let dir = manifest.parent().unwrap().strip_prefix(&app_root).unwrap();
             dir.display().to_string()
         })

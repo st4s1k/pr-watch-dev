@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 const VOLUME: &str = "/Volumes/prw-work";
 const VOLUME_ENV: &str = "PR_WATCH_BUILDS_VOLUME";
 pub const WORK_ROOT: &str = "pr-watch-work.noindex";
+pub const WORKTREE_FOLDERS: [&str; 2] = ["pr-watch-work.noindex/", "prw-builds/"];
 pub const NO_LOG: &str = ".fseventsd/no_log";
 pub const NO_INDEX: &str = ".metadata_never_index";
 pub const NOT_MOUNTED: &str =
@@ -32,17 +33,45 @@ impl BuildsDisk {
         self.mount.join(WORK_ROOT)
     }
 
+    pub fn parse_reading(
+        load: [f32; 3],
+        cores: usize,
+        limit: f32,
+        texts: &crate::loadreading::Texts,
+    ) -> crate::loadreading::Reading {
+        let is_provider = |name: &str| prw_core::cli::Cli::parse(name).is_some();
+        let mut reading =
+            crate::loadreading::Reading::parse(load, cores, limit, texts, is_provider);
+        reading.procs = (!texts.ps.trim().is_empty()).then(|| {
+            prw_ui::procs::Procs::parse_with_folders(&texts.ps, is_provider, &WORKTREE_FOLDERS)
+        });
+        reading
+    }
+
     pub fn reading() -> crate::loadreading::Reading {
         let builds = Self::here();
         let df_builds = builds.mounted().then(|| {
             prw_core::process::command_output("df", &["-k", &builds.mount().to_string_lossy()])
         });
-        crate::loadreading::Reading::read_with(
-            prw_core::process::command_output,
+        let ps = std::cell::RefCell::new(String::new());
+        let is_provider = |name: &str| prw_core::cli::Cli::parse(name).is_some();
+        let mut reading = crate::loadreading::Reading::read_with(
+            |program, args| {
+                let out = prw_core::process::command_output(program, args);
+                if program == "ps" {
+                    *ps.borrow_mut() = out;
+                    return String::new();
+                }
+                out
+            },
             df_builds,
             crate::live::load_limit(),
-            |name| prw_core::cli::Cli::parse(name).is_some(),
-        )
+            is_provider,
+        );
+        let ps = ps.into_inner();
+        reading.procs = (!ps.trim().is_empty())
+            .then(|| prw_ui::procs::Procs::parse_with_folders(&ps, is_provider, &WORKTREE_FOLDERS));
+        reading
     }
 
     pub fn mount(&self) -> &Path {

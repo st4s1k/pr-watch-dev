@@ -2,6 +2,7 @@ use crate::common::Cutout;
 use eframe::egui::{vec2, Order, Pos2, Rect};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
+use prw_dev::buildsdisk::BuildsDisk;
 use prw_dev::loadmeter::{draw, Meter};
 use prw_dev::loadpanel::LoadPanel;
 use prw_dev::loadreading::{Reading, Texts};
@@ -140,9 +141,7 @@ fn reading_with_load(load: [f32; 3]) -> Reading {
         df_main: "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on\n/dev/disk3s3s1 482797652 13432920 86815616 14% 486811 868156160 0% /\n".into(),
         df_builds: None,
     };
-    Reading::parse(load, 10, 20.0, &texts, |name| {
-        prw_core::cli::Cli::parse(name).is_some()
-    })
+    BuildsDisk::parse_reading(load, 10, 20.0, &texts)
 }
 
 fn read_full() -> Reading {

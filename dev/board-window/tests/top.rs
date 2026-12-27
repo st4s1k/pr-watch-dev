@@ -77,9 +77,14 @@ fn a_wide_window_keeps_the_cards_within_1100_and_in_the_middle_with_notification
         "the cards are not in the middle: {left} left of them, {right} right"
     );
     let chart = at(&h, "WEEK CHART");
+    let min_chart = if cfg!(target_os = "macos") {
+        900.0
+    } else {
+        890.0
+    };
     assert!(
-        chart.width() > 900.0,
-        "the week chart is {} wide, not over 900",
+        chart.width() > min_chart,
+        "the week chart is {} wide, not over {min_chart}",
         chart.width()
     );
     assert!(

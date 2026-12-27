@@ -117,27 +117,29 @@ fn by_size_stands_under_the_runners_columns() {
 
 #[test]
 fn by_size_stands_under_the_runners_columns_in_two_lines_too() {
-    let h = open(624.0);
-    for (size, above) in [
-        ("s", "runner plan model"),
-        ("m", "runner build model"),
-        ("l", "source runner"),
-    ] {
-        let above = face(&h, above);
-        for stage in ["plan", "build"] {
-            let got = face(&h, &format!("by size {stage} {size} effort"));
-            assert!(
-                (got.min.x - above.min.x).abs() <= 0.5,
-                "{stage} {size} starts at {}, its column at {}",
-                got.min.x,
-                above.min.x
-            );
-            assert!(
-                (got.max.x - above.max.x).abs() <= 0.5,
-                "{stage} {size} ends at {}, its column at {}",
-                got.max.x,
-                above.max.x
-            );
+    for width in [624.0, 560.0] {
+        let h = open(width);
+        for (size, above) in [
+            ("s", "runner plan model"),
+            ("m", "runner build model"),
+            ("l", "source runner"),
+        ] {
+            let above = face(&h, above);
+            for stage in ["plan", "build"] {
+                let got = face(&h, &format!("by size {stage} {size} effort"));
+                assert!(
+                    (got.min.x - above.min.x).abs() <= 0.5,
+                    "at {width}: {stage} {size} starts at {}, its column at {}",
+                    got.min.x,
+                    above.min.x
+                );
+                assert!(
+                    (got.max.x - above.max.x).abs() <= 0.5,
+                    "at {width}: {stage} {size} ends at {}, its column at {}",
+                    got.max.x,
+                    above.max.x
+                );
+            }
         }
     }
 }

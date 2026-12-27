@@ -60,7 +60,7 @@ pub fn settings(ui: &mut Ui, b: &mut Board) {
                 let w = wide(ui, &pick.set, pick.by_size_step, pick.any_runs_on);
                 draw_runners(ui, b, &pick, w.as_ref());
                 ui.add_space(BY_SIZE_GAP);
-                let cols = w.map(|w| SizeCols::under_runners(ui, &w, pick.one));
+                let cols = w.map(|w| SizeCols::under_runners(ui, &w, pick.one, pick.room));
                 by_size_table(ui, b, &pick.set, &cols.unwrap_or_default());
             });
         });
@@ -568,7 +568,7 @@ impl SizeCols {
         )) + ui.spacing().button_padding.x
     }
 
-    fn under_runners(ui: &Ui, w: &Wide, one: bool) -> Self {
+    fn under_runners(ui: &Ui, w: &Wide, one: bool, room: f32) -> Self {
         let label = Self::label_width(ui);
         let first = w.runner - label - ui.spacing().item_spacing.x;
         if one {
@@ -580,7 +580,7 @@ impl SizeCols {
                 faces: [w.plan_model, w.plan_effort, w.build_model, w.build_effort],
             };
         }
-        let c = two_cols(ui, w);
+        let (c, _) = two_row_cols(ui, w, room);
         let source_w = w.source.max(w.sizes[2]);
         Self {
             first,
@@ -925,6 +925,24 @@ fn one_row(
     });
 }
 
+fn two_row_cols(ui: &Ui, w: &Wide, room: f32) -> ([f32; 3], bool) {
+    let [runner, full_plan, full_build] = two_cols(ui, w);
+    let source_w = w.source.max(w.sizes[2]);
+    let full_need = runner + full_plan + full_build + source_w + ui.spacing().item_spacing.x * 3.0;
+    if full_need > room - INSET {
+        (
+            [
+                runner,
+                col(ui, stack(w, true), "Plan"),
+                col(ui, stack(w, false), "Build"),
+            ],
+            true,
+        )
+    } else {
+        ([runner, full_plan, full_build], false)
+    }
+}
+
 fn two_rows(
     ui: &mut Ui,
     b: &mut Board,
@@ -934,24 +952,13 @@ fn two_rows(
     any_workflows: bool,
     room: f32,
 ) {
-    let [runner, full_plan, full_build] = w.map_or([60.0; 3], |w| two_cols(ui, w));
+    let ([runner, plan, build], short_heads) =
+        w.map_or(([60.0; 3], false), |w| two_row_cols(ui, w, room));
     let source_w = or_none(w, |w| w.source.max(w.sizes[2]));
-    let full_need = runner + full_plan + full_build + source_w + ui.spacing().item_spacing.x * 3.0;
-    let short_heads = full_need > room - INSET;
-    let (plan_head, build_head, plan, build) = if short_heads {
-        (
-            "Plan",
-            "Build",
-            w.map_or(60.0, |w| col(ui, stack(w, true), "Plan")),
-            w.map_or(60.0, |w| col(ui, stack(w, false), "Build")),
-        )
+    let (plan_head, build_head) = if short_heads {
+        ("Plan", "Build")
     } else {
-        (
-            "Plan, model and effort",
-            "Build, model and effort",
-            full_plan,
-            full_build,
-        )
+        ("Plan, model and effort", "Build, model and effort")
     };
     let mut tail_parts = vec!["Source"];
     if any_runs_on {
