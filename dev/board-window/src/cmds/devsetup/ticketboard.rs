@@ -11,13 +11,13 @@ pub struct TicketBoard;
 
 impl TicketBoard {
     pub fn ensure(s: &mut Setup) {
-        let manifest = s.repo.join("dev/ticketboard/crates/ticketboard/Cargo.toml");
+        let manifest = s.t.join("ticketboard/crates/ticketboard/Cargo.toml");
         s.build_release("ticketboard", "program", "ticketboard", &manifest);
         Self::ensure_at(s, &Setup::home());
     }
 
     pub fn ensure_at(s: &mut Setup, home: &Path) {
-        let plugin = s.repo.join("dev/ticketboard");
+        let plugin = s.t.join("ticketboard");
         println!("The ticket board, in {}", plugin.display());
         let folder = plugin.to_string_lossy().into_owned();
         Self::link_bin(

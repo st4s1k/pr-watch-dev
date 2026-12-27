@@ -594,7 +594,14 @@ fn ship_lock() -> PathBuf {
         return PathBuf::from(lock);
     }
     let main = Program::main_checkout(Path::new(".")).unwrap_or_default();
-    DevHome::of(main.join("dev")).join("state/.ship.lock")
+    let local = main.join("dev");
+    if local.join("board-window/Cargo.toml").is_file() {
+        return DevHome::of(local).join("state/.ship.lock");
+    }
+    if let Some(saved) = DevHome::mac().saved_tools() {
+        return DevHome::of(saved).join("state/.ship.lock");
+    }
+    DevHome::of(local).join("state/.ship.lock")
 }
 
 fn ancestor(pid: &str) -> bool {
