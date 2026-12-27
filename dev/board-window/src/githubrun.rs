@@ -2,6 +2,7 @@ use lazy_regex::regex;
 use serde_json::Value;
 
 pub const COPY: &str = "st4s1k/pr-watch";
+pub const DEV_COPY: &str = "st4s1k/pr-watch-dev";
 
 const TESTS_FAILED: &str = "test run failed";
 

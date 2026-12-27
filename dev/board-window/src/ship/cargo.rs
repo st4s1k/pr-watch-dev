@@ -3,7 +3,7 @@ use super::lints::Lints;
 use super::packages::Packages;
 use super::process::Process;
 use super::release::ShipRelease;
-use super::steps::{phases, Step, Steps};
+use super::steps::{phases, phases_with, RepoLayout, Step, Steps};
 pub use super::steps::{CargoEnd, SlotWait};
 use super::{short, wait_for_room, ShipWorld};
 use crate::diskfull::DiskFull;
@@ -45,7 +45,7 @@ pub const BOARD_CRATES: [&str; 13] = [
     "crates/features/errors",
     "crates/features/writing",
 ];
-pub const BUILT_WITH_BOARD: [&str; 2] = ["crates/app", "crates/window"];
+pub const BUILT_WITH_BOARD: [&str; 0] = [];
 const JOBS: &str = "4";
 
 const CLOUD_CLIPPY: [&str; 7] = [
@@ -518,7 +518,8 @@ impl Cargo<'_> {
         on_flakes: &mut dyn FnMut(&[String]),
     ) -> CargoEnd {
         let doctests = Self::has_doctests(self.root);
-        let all = phases(checks, &Packages::read(self.root), doctests);
+        let layout = RepoLayout::of(self.root);
+        let all = phases_with(checks, &Packages::read(self.root), doctests, layout);
         let phases = steps.of(all);
         let log = self.log.file_name().and_then(OsStr::to_str);
         let span = tracing::info_span!(

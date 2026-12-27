@@ -48,8 +48,11 @@ pub fn main() -> i32 {
     if code != 0 {
         eprintln!("boot ended with {code}");
     }
-    let code = app::run(tools);
+    let (code, relaunch) = app::run(tools);
     drop(lock);
+    if let Some(exe) = relaunch {
+        let _ = crate::selfwatch::SelfWatch::spawn_detached(&exe, &["tray"]);
+    }
     code
 }
 

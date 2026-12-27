@@ -231,11 +231,12 @@ fn manifests(root: &Path, manifest: &str) -> Vec<Value> {
 
 #[test]
 fn the_crates_that_make_the_devboard_tests_run_are_the_ones_it_depends_on() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let dev_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
         .unwrap();
-    let known: BTreeMap<String, Value> = manifests(root, "Cargo.toml")
+    let app_root = Program::repo_of(&dev_root.join("dev"));
+    let known: BTreeMap<String, Value> = manifests(&app_root, "Cargo.toml")
         .into_iter()
         .map(|p| {
             let dir = Path::new(p["manifest_path"].as_str().unwrap())
@@ -244,14 +245,14 @@ fn the_crates_that_make_the_devboard_tests_run_are_the_ones_it_depends_on() {
             (dir.display().to_string(), p)
         })
         .collect();
-    let mut next = manifests(root, "dev/board-window/Cargo.toml");
+    let mut next = manifests(dev_root, "dev/board-window/Cargo.toml");
     let mut found = BTreeSet::new();
     while let Some(package) = next.pop() {
         for dep in package["dependencies"].as_array().unwrap() {
             let Some(dir) = dep["path"].as_str().filter(|_| dep["kind"].is_null()) else {
                 continue;
             };
-            let inside = Path::new(dir).strip_prefix(root).unwrap();
+            let inside = Path::new(dir).strip_prefix(&app_root).unwrap();
             if found.insert(inside.display().to_string()) {
                 next.push(known[dir].clone());
             }
@@ -263,12 +264,13 @@ fn the_crates_that_make_the_devboard_tests_run_are_the_ones_it_depends_on() {
 
 #[test]
 fn the_app_crates_that_build_with_the_devboard_are_the_ones_that_depend_on_it() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let dev_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
         .unwrap();
-    let board = root.join("dev/board-window");
-    let found: BTreeSet<String> = manifests(root, "Cargo.toml")
+    let app_root = Program::repo_of(&dev_root.join("dev"));
+    let board = dev_root.join("dev/board-window");
+    let found: BTreeSet<String> = manifests(&app_root, "Cargo.toml")
         .into_iter()
         .filter(|package| {
             package["dependencies"]
@@ -283,7 +285,7 @@ fn the_app_crates_that_build_with_the_devboard_are_the_ones_that_depend_on_it() 
         })
         .map(|package| {
             let manifest = Path::new(package["manifest_path"].as_str().unwrap());
-            let dir = manifest.parent().unwrap().strip_prefix(root).unwrap();
+            let dir = manifest.parent().unwrap().strip_prefix(&app_root).unwrap();
             dir.display().to_string()
         })
         .collect();

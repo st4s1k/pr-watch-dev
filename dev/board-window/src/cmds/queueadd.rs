@@ -53,8 +53,8 @@ fn lane_of(flag: &str, text: &str) -> Result<String, &'static str> {
     .to_string())
 }
 
-fn no_file(repo: &Path, text: &str, lane: &str) -> Option<String> {
-    let tracked = match overlap::tracked(repo) {
+fn no_file(tools: &Path, repo: &Path, text: &str, lane: &str) -> Option<String> {
+    let tracked = match overlap::tracked_all(tools, repo) {
         Ok(tracked) => tracked,
         Err(why) => return Some(format!("queue-add: {why}")),
     };
@@ -174,7 +174,7 @@ fn add_checked(q: &Queue, args: &[String], strings: &Strings, need_files: bool) 
     }
     if need_files && !force {
         let lane = if flag.is_empty() { "app" } else { flag };
-        if let Some(why) = no_file(&q.branch.repo, &text, lane) {
+        if let Some(why) = no_file(&q.tools, &q.branch.repo, &text, lane) {
             return told.fail(1, &why);
         }
     }
@@ -315,7 +315,10 @@ fn check_follows(q: &Queue, text: &str, force: bool) -> Option<String> {
     if !Checks::needs_follows(text) && follows.is_none() {
         return None;
     }
-    let decisions = std::fs::read_to_string(q.branch.repo.join("DECISIONS.md")).unwrap_or_default();
+    let dev_decisions = crate::program::Program::dev_repo_of(&q.tools).join("DECISIONS.md");
+    let decisions = std::fs::read_to_string(&dev_decisions)
+        .or_else(|_| std::fs::read_to_string(q.branch.repo.join("DECISIONS.md")))
+        .unwrap_or_default();
     let valid = follows
         .as_ref()
         .is_some_and(|f| match f.split_whitespace().next() {

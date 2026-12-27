@@ -181,8 +181,12 @@ pub struct ToolsTree {
 
 impl ToolsTree {
     pub fn at(tools: &Path) -> ToolsTree {
+        let mut env = crate::ship::shipenv::ShipEnv::from_process();
+        if env.lane.is_empty() {
+            env.lane = NAME.to_string();
+        }
         ToolsTree {
-            ship: RefCell::new(Ship::at(tools, "")),
+            ship: RefCell::new(Ship::at_with(tools, "", &env)),
         }
     }
 
@@ -292,12 +296,40 @@ impl ToolsTree {
         true
     }
 
+    fn ensure_app_link(&self) {
+        let (tools, repo, work) = {
+            let ship = self.ship.borrow();
+            (
+                ship.q.tools.clone(),
+                ship.q.branch.repo.clone(),
+                ship.work.clone(),
+            )
+        };
+        let app = crate::program::Program::repo_of(&tools);
+        if app == repo || !app.join("crates").is_dir() {
+            return;
+        }
+        let link = work.join("pr-watch");
+        if fs::symlink_metadata(&link).is_ok() {
+            if fs::read_link(&link).ok().as_deref() == Some(app.as_path()) {
+                return;
+            }
+            if !link.is_symlink() {
+                return;
+            }
+            let _ = fs::remove_file(&link);
+        }
+        let _ = fs::create_dir_all(&work);
+        let _ = std::os::unix::fs::symlink(&app, &link);
+    }
+
     fn tree_at(&self, branch: &str, start: &str) -> bool {
         let (repo, tree) = (self.ship.borrow().q.branch.repo.clone(), self.tree());
         self.ship.borrow_mut().fetch();
         if !self.make_room() {
             return false;
         }
+        self.ensure_app_link();
         let _ = tree.parent().map(fs::create_dir_all);
         let place = tree.display().to_string();
         self.logged(

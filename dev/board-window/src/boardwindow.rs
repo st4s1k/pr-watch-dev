@@ -5,6 +5,7 @@ use crate::header::Header;
 use crate::panes::DevCard;
 use crate::run;
 use crate::runners;
+use crate::selfwatch::SelfWatch;
 use crate::Board;
 use eframe::egui::{self, Ui};
 use num_traits::ToPrimitive;
@@ -28,6 +29,9 @@ pub const TABS: [DevCard; 6] = [
 pub struct BoardWindow {
     board: Board,
     active: DevCard,
+    tools: Option<PathBuf>,
+    watch: Option<SelfWatch>,
+    relaunching: bool,
 }
 
 impl BoardWindow {
@@ -35,13 +39,19 @@ impl BoardWindow {
         Self {
             board,
             active: DevCard::Lanes,
+            tools: None,
+            watch: None,
+            relaunching: false,
         }
     }
 
     pub fn live(tools: &Path, ctx: &egui::Context) -> Self {
         Board::set_up(ctx);
         ctx.global_style_mut(|s| s.spacing.scroll.kinetic.rubber_band = false);
-        Self::new(Board::connect_live(tools, ctx))
+        let mut win = Self::new(Board::connect_live(tools, ctx));
+        win.tools = Some(tools.to_path_buf());
+        win.watch = SelfWatch::current();
+        win
     }
 
     pub fn active(&self) -> DevCard {
@@ -94,6 +104,24 @@ impl BoardWindow {
             ui.ctx(),
             ui.ctx().input(|i| i.viewport().visible()) != Some(false),
         );
+        if !self.relaunching {
+            if let Some(exe) = self.watch.as_mut().and_then(SelfWatch::poll) {
+                let tools_arg = self
+                    .tools
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                let launched = if tools_arg.is_empty() {
+                    SelfWatch::spawn_detached(&exe, &["board"])
+                } else {
+                    SelfWatch::spawn_detached(&exe, &["board", &tools_arg])
+                };
+                if launched {
+                    self.relaunching = true;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
         let t = theme::tokens(ui.ctx());
         egui::Panel::top("board-window-header")
             .frame(

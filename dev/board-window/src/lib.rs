@@ -104,6 +104,7 @@ pub mod run;
 pub mod runners;
 pub mod said;
 pub mod seen;
+pub mod selfwatch;
 pub mod session;
 pub mod settings;
 pub mod settle;

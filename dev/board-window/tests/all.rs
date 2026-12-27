@@ -200,6 +200,7 @@ mod runnerstate;
 mod screenguard;
 mod sectioncounts;
 mod seen;
+mod selfwatch;
 mod session;
 mod sessiongreyed;
 mod sessionreal;

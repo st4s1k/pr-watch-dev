@@ -202,7 +202,7 @@ impl Real {
 
     pub fn at_with(tools: &Path, folder: &str, env: &ShipEnv) -> Real {
         Real::on_with(
-            Queue::at_with(tools, env),
+            Queue::at_for_lane(tools, &env.lane, env),
             Lane::of(&env.lane, &env.worker, &env.who, folder),
             env,
         )

@@ -1,6 +1,7 @@
 use super::icon;
 use super::menu::{Entry, Look, Press, Shown};
 use crate::reader::Kept;
+use crate::selfwatch::SelfWatch;
 use crate::snapshot::Snapshot;
 use objc2_foundation::NSString;
 use std::path::PathBuf;
@@ -18,13 +19,13 @@ pub const AUTOSAVE_NAME: &str = "prw-dev-tray";
 const EVERY: Duration = Duration::from_secs(3);
 const LOOK: Duration = Duration::from_secs(60);
 
-pub fn run(tools: PathBuf) -> i32 {
+pub fn run(tools: PathBuf) -> (i32, Option<PathBuf>) {
     let built = EventLoop::<Press>::with_user_event()
         .with_activation_policy(ActivationPolicy::Accessory)
         .build();
     let Ok(event_loop) = built else {
         eprintln!("the menu bar icon could not start the loop");
-        return 1;
+        return (1, None);
     };
     let proxy = event_loop.create_proxy();
     MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
@@ -41,12 +42,14 @@ pub fn run(tools: PathBuf) -> i32 {
         shown: None,
         tray: None,
         looked: None,
+        watch: SelfWatch::current(),
+        relaunch: None,
         code: 0,
     };
     if let Err(err) = event_loop.run_app(&mut app) {
         eprintln!("prw-dev tray: event loop failed: {err}");
     }
-    app.code
+    (app.code, app.relaunch)
 }
 
 struct App {
@@ -56,6 +59,8 @@ struct App {
     shown: Option<Shown>,
     tray: Option<TrayIcon>,
     looked: Option<Instant>,
+    watch: Option<SelfWatch>,
+    relaunch: Option<PathBuf>,
     code: i32,
 }
 
@@ -191,6 +196,11 @@ impl ApplicationHandler<Press> for App {
             StartCause::Init | StartCause::ResumeTimeReached { .. }
         ) {
             if cause != StartCause::Init {
+                if let Some(exe) = self.watch.as_mut().and_then(SelfWatch::poll) {
+                    self.relaunch = Some(exe);
+                    event_loop.exit();
+                    return;
+                }
                 self.refresh();
             }
             event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + EVERY));
@@ -206,10 +216,8 @@ impl ApplicationHandler<Press> for App {
             Press::Open => {
                 let tools = self.tools.clone();
                 std::thread::spawn(move || {
-                    if let Err(e) =
-                        crate::cmds::devedition::DevEdition::run(&tools, &["--open".into()])
-                    {
-                        eprintln!("open: {e}");
+                    if !SelfWatch::open_board(&tools) {
+                        eprintln!("open: could not start prw-dev board");
                     }
                 });
             }

@@ -201,7 +201,7 @@ impl LaunchAgent {
     pub fn ensure(s: &mut Setup) {
         println!("LaunchAgent {LABEL}");
         let tools = s.t.to_string_lossy().into_owned();
-        let dev_app_installed = Path::new(DEV_APP_EXE).is_file();
+        let dev_app_installed = false;
         let want = Self::plist_for(
             LABEL,
             &tools,

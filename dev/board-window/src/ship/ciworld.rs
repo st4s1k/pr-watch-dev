@@ -12,7 +12,7 @@ use crate::cmds::files;
 use crate::control::start::STOPPED;
 use crate::control::stop::StopAll;
 use crate::error::Error;
-use crate::githubrun::{error_beside_tests, COPY};
+use crate::githubrun::{error_beside_tests, COPY, DEV_COPY};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
@@ -34,16 +34,30 @@ impl<'a> RealCi<'a> {
         let log = DevHome::of(&real.q.tools)
             .join("sessions")
             .join(format!("ci-{}.log", short(sha)));
+        let url = real.out(&["remote", "get-url", "origin"]);
+        let repo = Self::repo_slug(&url).unwrap_or_else(|| COPY.to_string());
         Self {
             real,
             log,
-            api: ActionsApi::new(),
+            api: ActionsApi::for_repo(repo),
         }
+    }
+
+    pub fn repo_slug(url: &str) -> Option<String> {
+        let trimmed = url.trim().trim_end_matches('/').trim_end_matches(".git");
+        let after = trimmed
+            .split_once("github.com:")
+            .or_else(|| trimmed.split_once("github.com/"))?
+            .1;
+        let mut parts = after.split('/');
+        let owner = parts.next().filter(|s| !s.is_empty())?;
+        let name = parts.next().filter(|s| !s.is_empty())?;
+        parts.next().is_none().then(|| format!("{owner}/{name}"))
     }
 
     pub fn has_github_origin(real: &Real) -> bool {
         let url = real.out(&["remote", "get-url", "origin"]);
-        url.contains("github.com") && url.contains(COPY)
+        Self::repo_slug(&url).is_some_and(|slug| slug == COPY || slug == DEV_COPY)
     }
 
     pub fn prune_checked_refs(real: &Real, keep: &str) {

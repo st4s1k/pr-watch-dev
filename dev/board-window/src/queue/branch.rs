@@ -190,7 +190,7 @@ impl Branch {
     }
 
     pub fn touched_decisions(&self, rev: &str) -> bool {
-        let ran = self.git_repo(&[
+        let args = [
             "log",
             "-1",
             "--format=%H",
@@ -198,7 +198,15 @@ impl Branch {
             "--",
             "DECISIONS.md",
             "decisions/",
-        ]);
+        ];
+        let dev = crate::program::Program::dev_repo_of(&self.tools);
+        if dev != self.repo {
+            let ran = self.run(&dev, &args, "");
+            if ran.ok() && !ran.stdout.trim().is_empty() {
+                return true;
+            }
+        }
+        let ran = self.git_repo(&args);
         ran.ok() && !ran.stdout.trim().is_empty()
     }
 

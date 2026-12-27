@@ -1,0 +1,109 @@
+name: linux-check
+
+on:
+  push:
+    branches: ["ci/check/**"]
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: "1.99.1"
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "4"
+  RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - &checkout-dev
+        name: Checkout pr-watch-dev
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: pr-watch-dev
+          persist-credentials: false
+
+      - &checkout-app
+        name: Checkout sibling pr-watch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: st4s1k/pr-watch
+          path: pr-watch
+          persist-credentials: false
+
+      - &cache
+        name: Restore cargo cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            pr-watch-dev/dev/board-window/target
+            pr-watch-dev/dev/cargo-slot/target
+            pr-watch-dev/dev/ticketboard/target
+          key: dev-linux-${{ env.RUST_VERSION }}-${{ hashFiles('pr-watch-dev/dev/**/Cargo.lock', 'pr-watch/Cargo.lock') }}
+          restore-keys: |
+            dev-linux-${{ env.RUST_VERSION }}-
+
+      - &toolchain
+        name: Toolchain and deps
+        run: |
+          for f in /etc/apt/sources.list.d/*; do
+            [ -f "$f" ] && grep -q 'packages\.microsoft\.com' "$f" && sudo rm -f "$f" || true
+          done
+          sudo apt-get update -o Acquire::Retries=3
+          sudo env NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive \
+            apt-get install -y --no-install-recommends pkg-config libssl-dev libfontconfig1-dev lld zsh rsync lsof procps
+          [ -x "$HOME/.cargo/bin/cargo" ] \
+            || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | RUSTUP_INIT_SKIP_PATH_CHECK=yes sh -s -- -y --profile minimal --no-modify-path
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          "$HOME/.cargo/bin/rustup" default "$RUST_VERSION"
+          curl -LsSf "https://get.nexte.st/0.9.150/linux" | tar zxf - -C "$HOME/.cargo/bin"
+          sudo mkdir -p /opt/claude-stub/bin
+          printf '#!/bin/sh\nexit 0\n' | sudo tee /opt/claude-stub/bin/claude > /dev/null
+          printf '#!/bin/sh\necho "stub"\nexit 0\n' | sudo tee /opt/claude-stub/bin/agy > /dev/null
+          sudo chmod +x /opt/claude-stub/bin/claude /opt/claude-stub/bin/agy
+          echo "/opt/claude-stub/bin" >> "$GITHUB_PATH"
+          git config --global init.defaultBranch main
+          git config --global user.name linux-check
+          git config --global user.email linux-check@example.invalid
+
+      - name: Format
+        working-directory: pr-watch-dev
+        run: |
+          cargo fmt --manifest-path dev/board-window/Cargo.toml --check
+          cargo fmt --manifest-path dev/cargo-slot/Cargo.toml --check
+          cargo fmt --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml --check
+
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        working-directory: pr-watch-dev
+        run: |
+          cargo clippy --manifest-path dev/board-window/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
+          cargo clippy --manifest-path dev/cargo-slot/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
+          cargo clippy --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
+
+  linux:
+    name: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      NEXTEST_TEST_THREADS: "8"
+    steps:
+      - *checkout-dev
+      - *checkout-app
+      - *cache
+      - *toolchain
+
+      - name: Test
+        working-directory: pr-watch-dev
+        env:
+          TMPDIR: /dev/shm
+        run: |
+          cargo nextest run --no-fail-fast --manifest-path dev/cargo-slot/Cargo.toml
+          cargo nextest run --no-fail-fast --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml
+          cargo nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml

@@ -51,9 +51,6 @@ impl Packages {
             })
             .filter_map(named)
             .collect();
-        if dev.is_empty() {
-            return None;
-        }
         let root = Path::new(json["workspace_root"].as_str().unwrap_or(""));
         let crates = packages
             .iter()

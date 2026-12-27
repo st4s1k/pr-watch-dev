@@ -80,6 +80,23 @@ impl Program {
         Self::repo_of_opt(tools).unwrap_or_else(|| tools.to_path_buf())
     }
 
+    pub fn dev_repo_of(tools: &Path) -> PathBuf {
+        if let Some(parent) = tools.parent() {
+            if parent.join(".git").exists() {
+                return parent.to_path_buf();
+            }
+        }
+        Self::repo_of(tools)
+    }
+
+    pub fn repo_for_lane(tools: &Path, lane: &str) -> PathBuf {
+        if crate::ship::lane::Lane::state_of(lane) == "tools" {
+            Self::dev_repo_of(tools)
+        } else {
+            Self::repo_of(tools)
+        }
+    }
+
     pub fn repo_of_opt(tools: &Path) -> Option<PathBuf> {
         if let Some(env) = std::env::var_os("PR_WATCH_REPO").filter(|p| !p.is_empty()) {
             return Some(PathBuf::from(env));

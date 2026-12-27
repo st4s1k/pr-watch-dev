@@ -482,12 +482,12 @@ fn a_replayed_build_is_checked_again_only_where_the_new_code_and_its_own_meet() 
         ReplayCase {
             main_gained: "dev/board-window/src/x.rs",
             own: &["crates/window/src/a.rs"],
-            expected: Some("cargo full item'"),
+            expected: None,
         },
         ReplayCase {
             main_gained: "dev/board-window/src/x.rs",
             own: &["crates/app/src/a.rs"],
-            expected: Some("cargo full item'"),
+            expected: None,
         },
         ReplayCase {
             main_gained: "docs/a.md",
@@ -512,7 +512,7 @@ fn a_replayed_build_is_checked_again_only_where_the_new_code_and_its_own_meet() 
         ReplayCase {
             main_gained: "crates/window/src/a.rs",
             own: &["dev/board-window/src/x.rs"],
-            expected: Some("cargo quick dev/board-window item'"),
+            expected: None,
         },
         ReplayCase {
             main_gained: "Cargo.toml",

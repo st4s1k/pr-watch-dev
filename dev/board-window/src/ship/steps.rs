@@ -35,18 +35,62 @@ fn crate_test(name: &'static str, dir: &str) -> Step {
     owned((name, &words))
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct RepoLayout {
+    pub guard: bool,
+    pub board: bool,
+}
+
+impl Default for RepoLayout {
+    fn default() -> Self {
+        Self {
+            guard: true,
+            board: true,
+        }
+    }
+}
+
+impl RepoLayout {
+    pub(super) fn of(root: &std::path::Path) -> Self {
+        let has_root = root.join("Cargo.toml").is_file();
+        let has_board = root.join(BOARD_CRATE).join("Cargo.toml").is_file();
+        match (has_root, has_board) {
+            (true, false) => Self {
+                guard: true,
+                board: false,
+            },
+            (false, true) => Self {
+                guard: false,
+                board: true,
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
 pub(super) fn phases(checks: &Checks, packages: &Packages, doctests: bool) -> [Vec<Step>; 3] {
+    phases_with(checks, packages, doctests, RepoLayout::default())
+}
+
+pub(super) fn phases_with(
+    checks: &Checks,
+    packages: &Packages,
+    doctests: bool,
+    layout: RepoLayout,
+) -> [Vec<Step>; 3] {
     let (mut fmt, mut quick, mut slow) = (vec![], vec![], vec![]);
     if checks.app {
         fmt.push(owned(FMT));
         quick.push(owned(CLIPPY));
-        quick.push((Lints::DEV_STEP, packages.dev_clippy()));
+        if !packages.dev.is_empty() {
+            quick.push((Lints::DEV_STEP, packages.dev_clippy()));
+        }
     }
     for dir in &checks.crates {
         fmt.push(of_crate(FMT, dir));
         quick.push(of_crate(CLIPPY, dir));
     }
-    if !checks.is_empty() {
+    if !checks.is_empty() && layout.guard {
         quick.push(owned(GUARD_TEST));
     }
     if let Some(args) = packages.touched_test(&checks.touched, checks.skills.is_changed()) {
@@ -62,12 +106,14 @@ pub(super) fn phases(checks: &Checks, packages: &Packages, doctests: bool) -> [V
     }
     if checks.app {
         slow.push(("test", packages.app_test(&checks.touched)));
-        slow.push(("dev test", packages.dev_test()));
+        if !packages.dev.is_empty() {
+            slow.push(("dev test", packages.dev_test()));
+        }
         if doctests {
             slow.push(owned(DOCTEST));
         }
     }
-    if checks.devboard && !checks.crates.contains(&BOARD_CRATE) {
+    if checks.devboard && layout.board && !checks.crates.contains(&BOARD_CRATE) {
         slow.push(crate_test("devboard test", BOARD_CRATE));
     }
     [fmt, quick, slow]

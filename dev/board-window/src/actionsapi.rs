@@ -36,6 +36,7 @@ impl Job {
 
 pub struct ActionsApi {
     github: Github,
+    repo: String,
 }
 
 impl Default for ActionsApi {
@@ -46,8 +47,13 @@ impl Default for ActionsApi {
 
 impl ActionsApi {
     pub fn new() -> Self {
+        Self::for_repo(COPY)
+    }
+
+    pub fn for_repo(repo: impl Into<String>) -> Self {
         Self {
             github: Github::new(),
+            repo: repo.into(),
         }
     }
 
@@ -88,11 +94,11 @@ impl ActionsApi {
 
     pub fn log(&self, job: &str) -> Result<Option<String>, Error> {
         self.github
-            .get_optional(HOST, &path(&format!("jobs/{job}/logs")), LOG_WAIT)
+            .get_optional(HOST, &self.path(&format!("jobs/{job}/logs")), LOG_WAIT)
     }
 
     pub fn variable(&self, name: &str) -> Result<Option<String>, Error> {
-        let path = path(&format!("variables/{name}"));
+        let path = self.path(&format!("variables/{name}"));
         let Some(printed) = self.github.get_optional(HOST, &path, API_WAIT)? else {
             return Ok(None);
         };
@@ -119,20 +125,20 @@ impl ActionsApi {
     }
 
     fn read(&self, what: &str) -> Result<Value, Error> {
-        let printed = self.github.get(HOST, &path(what), API_WAIT)?;
+        let printed = self.github.get(HOST, &self.path(what), API_WAIT)?;
         serde_json::from_str(&printed)
             .map_err(|why| Error::Unread(format!("bad github json: {why}")))
     }
 
     fn post(&self, what: &str, body: Option<&Value>) -> Result<(), Error> {
         self.github
-            .write(HOST, Method::POST, &path(what), body, API_WAIT)
+            .write(HOST, Method::POST, &self.path(what), body, API_WAIT)
             .map(|_| ())
     }
-}
 
-fn path(what: &str) -> String {
-    format!("repos/{COPY}/actions/{what}")
+    fn path(&self, what: &str) -> String {
+        format!("repos/{}/actions/{what}", self.repo)
+    }
 }
 
 fn list<'a>(json: &'a Value, key: &str) -> Result<&'a Vec<Value>, Error> {

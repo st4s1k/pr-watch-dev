@@ -289,9 +289,16 @@ impl HandPush {
             eprintln!("usage: prw-dev run hand-push");
             return 2;
         }
-        let q = Queue::at(tools);
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let mut env = crate::ship::shipenv::ShipEnv::from_process();
+        if env.repo.is_none() {
+            if let Some(checkout) = crate::program::Program::main_checkout(&cwd) {
+                env.repo = Some(checkout);
+            }
+        }
+        let q = Queue::at_with(tools, &env);
         let here = Here {
-            dir: std::env::current_dir().unwrap_or_default(),
+            dir: cwd,
             branch: q.branch.clone(),
         };
         let w = Real::on(q, Self::lane(&here.head()));

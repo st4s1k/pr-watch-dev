@@ -71,11 +71,15 @@ impl Queue {
     }
 
     pub fn at_with(tools: &Path, env: &ShipEnv) -> Queue {
+        Queue::at_for_lane(tools, "", env)
+    }
+
+    pub fn at_for_lane(tools: &Path, lane: &str, env: &ShipEnv) -> Queue {
         Queue::new(
             tools,
             env.repo
                 .clone()
-                .unwrap_or_else(|| crate::program::Program::repo_of(tools)),
+                .unwrap_or_else(|| crate::program::Program::repo_for_lane(tools, lane)),
             env.git
                 .clone()
                 .unwrap_or_else(|| PathBuf::from("/usr/bin/git")),

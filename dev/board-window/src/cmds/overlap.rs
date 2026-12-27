@@ -36,6 +36,17 @@ pub(super) fn tracked(repo: &Path) -> Result<HashSet<String>, Error> {
         .collect())
 }
 
+pub(super) fn tracked_all(tools: &Path, repo: &Path) -> Result<HashSet<String>, Error> {
+    let mut all = tracked(repo)?;
+    let dev = crate::program::Program::dev_repo_of(tools);
+    if dev != repo && dev.join(".git").exists() {
+        if let Ok(extra) = tracked(&dev) {
+            all.extend(extra);
+        }
+    }
+    Ok(all)
+}
+
 pub(super) fn files(text: &str, lane: &str, tracked: &HashSet<String>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for word in words(text) {
@@ -107,7 +118,7 @@ pub fn run(tools: &Path, args: &[String]) -> Result<String, Error> {
     let repo = crate::program::Program::repo_of_opt(tools);
     let repo =
         repo.ok_or_else(|| Error::Refused("overlap: no repo folder (set PR_WATCH_REPO)".into()))?;
-    let tracked = tracked(&repo)?;
+    let tracked = tracked_all(tools, &repo)?;
     let (all, bad) = queued(tools);
     let notread = |lines: &[String]| {
         lines.iter().fold(String::new(), |mut out, b| {

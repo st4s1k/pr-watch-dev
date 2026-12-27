@@ -51,9 +51,12 @@ impl Lints {
     fn run(folder: &Path) -> Result<Vec<String>, Error> {
         let mut bad = Self::clippy(folder, &Self::ARGS)?;
         if folder.as_os_str() == "." {
-            for line in Self::clippy(folder, &Packages::read(folder).dev_clippy())? {
-                if !bad.contains(&line) {
-                    bad.push(line);
+            let pkgs = Packages::read(folder);
+            if !pkgs.dev.is_empty() {
+                for line in Self::clippy(folder, &pkgs.dev_clippy())? {
+                    if !bad.contains(&line) {
+                        bad.push(line);
+                    }
                 }
             }
         }
