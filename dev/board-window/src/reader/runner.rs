@@ -374,7 +374,7 @@ pub fn read_when(
         panes,
         &rows.iter().map(|r| r.key).collect::<Vec<_>>(),
     );
-    let repo = tools.join("..");
+    let repo = crate::program::Program::repo_of(tools);
     let w = World {
         state: &state,
         repo: &repo,

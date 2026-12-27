@@ -194,7 +194,7 @@ pub(super) fn shipped(
     t: Option<&Testing>,
     rerun: Option<&Rerun>,
 ) -> Result<Flight, Error> {
-    let repo = c.with.tools.join("..");
+    let repo = crate::program::Program::repo_of(c.with.tools);
     let (commit, title) = match (t, ship) {
         (Some(t), _) => (
             t.commit.chars().take(7).collect::<String>(),

@@ -97,7 +97,10 @@ impl Progress {
         at.gate = opts.gate.clone().unwrap_or(at.gate);
         at.tests_job = opts.tests_job.clone().unwrap_or(at.tests_job);
         let mut kept = Kept::default();
-        at.latest = Some(newest_release(&mut kept, &tools.join("..")));
+        at.latest = Some(newest_release(
+            &mut kept,
+            &crate::program::Program::repo_of(tools),
+        ));
         let tz = at.zoned.time_zone().clone();
         let mut board = json!({});
         at.overlay(&mut kept, &mut board);

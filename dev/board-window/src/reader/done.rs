@@ -194,8 +194,16 @@ fn row(shown: &Shown, title: &str) -> DoneRow {
 }
 
 pub fn read(kept: &mut Kept, tools: &Path) -> Read {
-    let (state, repo) = (DevHome::of(tools).join("state"), tools.join(".."));
-    let commits = DoneCommits::read(kept, &repo);
+    let dev_home = DevHome::of(tools);
+    let state = dev_home.join("state");
+    let repo = crate::program::Program::repo_of(tools);
+    let queue_dir = dev_home.join("queue");
+    let queue_repo = if queue_dir.join(".git").exists() {
+        queue_dir
+    } else {
+        repo.clone()
+    };
+    let commits = DoneCommits::read(kept, &repo, &queue_repo);
     let flight = live_in_flight(kept, &state);
     let mut out = vec![];
     let mut marks = vec![];
@@ -232,7 +240,7 @@ pub fn read(kept: &mut Kept, tools: &Path) -> Read {
             Ok(rows
                 .into_iter()
                 .map(|(shown, c)| {
-                    let meta = item_of(kept, &repo, tools, id, &c.commit);
+                    let meta = item_of(kept, &queue_repo, tools, id, &c.commit);
                     DoneRow {
                         id: meta.id,
                         md: meta.md,

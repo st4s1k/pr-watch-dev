@@ -125,7 +125,7 @@ pub fn read(tools: &Path, tag: &str) -> Result<SuiteLog, Error> {
     let sha = match tag.strip_prefix("main ") {
         Some(short) => short.to_string(),
         None => git(
-            &tools.join(".."),
+            &crate::program::Program::repo_of(tools),
             &["rev-list", "-n1", tag],
             &format!("git rev-list of {tag}"),
         )?

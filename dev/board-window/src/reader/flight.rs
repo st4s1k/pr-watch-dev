@@ -665,8 +665,9 @@ fn building(kept: &mut Kept, c: &Ctx, u: &hang::Usual, b: &Building) -> Flight {
         }
     };
     let tip = partsrow::tip_of(c.with.tools, c.row.key);
+    let repo = crate::program::Program::repo_of(c.with.tools);
     let at = Where {
-        repo: &c.with.tools.join(".."),
+        repo: &repo,
         plans: &DevHome::of(c.with.tools).join("state/plans"),
         lane: c.row.folder,
         tip: &tip,

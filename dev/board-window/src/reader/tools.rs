@@ -451,8 +451,9 @@ pub fn read(
     } else {
         String::new()
     };
+    let repo = crate::program::Program::repo_of(tools);
     let where_at = partsrow::Where {
-        repo: &tools.join(".."),
+        repo: &repo,
         plans: &DevHome::of(tools).join("state/plans"),
         lane: "tools",
         tip: &tip,

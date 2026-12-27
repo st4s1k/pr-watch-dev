@@ -43,15 +43,17 @@ pub(super) struct DoneCommits {
 #[derive(PartialEq)]
 struct Refs {
     repo: PathBuf,
+    queue_repo: PathBuf,
     queue: Vec<Mark>,
     main: Vec<Mark>,
 }
 
 impl Refs {
-    fn of(repo: &Path) -> Option<Refs> {
+    fn of(repo: &Path, queue_repo: &Path) -> Option<Refs> {
         Some(Refs {
             repo: repo.to_path_buf(),
-            queue: refs_stamp(repo, QUEUE)?,
+            queue_repo: queue_repo.to_path_buf(),
+            queue: refs_stamp(queue_repo, QUEUE)?,
             main: refs_stamp(repo, MAIN)?,
         })
     }
@@ -61,14 +63,18 @@ impl Refs {
 pub(crate) struct DoneKept(Option<(Refs, Arc<DoneCommits>)>);
 
 impl DoneCommits {
-    pub fn read(kept: &mut Kept, repo: &Path) -> Result<Arc<DoneCommits>, Error> {
-        let refs = Refs::of(repo);
+    pub fn read(
+        kept: &mut Kept,
+        repo: &Path,
+        queue_repo: &Path,
+    ) -> Result<Arc<DoneCommits>, Error> {
+        let refs = Refs::of(repo, queue_repo);
         if let (Some(refs), Some((was, commits))) = (&refs, &kept.done.0) {
             if was == refs {
                 return Ok(Arc::clone(commits));
             }
         }
-        let commits = Arc::new(Self::made(kept, repo)?);
+        let commits = Arc::new(Self::made(kept, repo, queue_repo)?);
         if let (Some(refs), Ok(())) = (refs, &commits.main) {
             kept.parsed += 1;
             kept.done.0 = Some((refs, Arc::clone(&commits)));
@@ -76,8 +82,8 @@ impl DoneCommits {
         Ok(commits)
     }
 
-    fn made(kept: &mut Kept, repo: &Path) -> Result<DoneCommits, Error> {
-        let mut all: Vec<DoneCommit> = queue_commits(kept, repo)?
+    fn made(kept: &mut Kept, repo: &Path, queue_repo: &Path) -> Result<DoneCommits, Error> {
+        let mut all: Vec<DoneCommit> = queue_commits(kept, queue_repo)?
             .into_iter()
             .map(|commit| DoneCommit {
                 title: plain(&commit.title),

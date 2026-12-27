@@ -425,8 +425,9 @@ fn lane(
             continue;
         }
         let mut r = row(item, md, tools, rows.len() + 1);
+        let repo = crate::program::Program::repo_of(tools);
         r.parts = Where {
-            repo: &tools.join(".."),
+            repo: &repo,
             plans: &state.join("plans"),
             lane: ids.0,
             tip: "",
