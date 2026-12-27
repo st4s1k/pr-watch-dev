@@ -954,8 +954,24 @@ fn a_tests_batch_marks_every_commits_item() {
     );
     assert_eq!(
         feature.steps_of("done"),
+        [
+            "done app Fix test one. abc1234def",
+            "done app Fix test two. abc1234def"
+        ],
+        "a multi-item batch on another lane marks every named item done"
+    );
+
+    let mut single = kit();
+    single.names = |subject| subject == "Fix test one.";
+    single.commits = w.commits;
+    assert_eq!(
+        shipkit::ship(&mut single, &lane(""), SHA, TITLE),
+        Shipped::Shipped
+    );
+    assert_eq!(
+        single.steps_of("done"),
         ["done app First item. abc1234def"],
-        "any other lane goes by its own title"
+        "a branch with fewer than two named items goes by its own title"
     );
 }
 
