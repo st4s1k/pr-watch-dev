@@ -331,7 +331,7 @@ impl DevEdition {
             let _ = fs::remove_dir_all(&work);
             fs::create_dir_all(&work)?;
             let outcome = (|| {
-                let dmg = download_verified(
+                let bytes = download_verified(
                     feed,
                     &host,
                     &repo,
@@ -341,6 +341,8 @@ impl DevEdition {
                     &work,
                 )
                 .map_err(|why| Error::Failed(why.why))?;
+                let dmg = work.join(&release.archive);
+                fs::write(&dmg, &bytes)?;
                 world.install_dmg(&dmg, apps)
             })();
             let _ = fs::remove_dir_all(&work);

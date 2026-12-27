@@ -113,7 +113,11 @@ impl Program {
         Some(parent.to_path_buf())
     }
 
-    fn is_app_repo(dir: &Path) -> bool {
+    pub fn shared_app_repo(tools: &Path) -> Option<PathBuf> {
+        Self::repo_of_opt(tools).filter(|repo| Self::is_app_repo(repo))
+    }
+
+    pub fn is_app_repo(dir: &Path) -> bool {
         dir.join("Cargo.toml").is_file() && dir.join("crates").is_dir()
     }
 }

@@ -106,9 +106,19 @@ impl Leftovers {
         }
     }
 
+    fn overlaps(dir: &Path, root: &Path) -> bool {
+        if root.as_os_str().is_empty() {
+            return false;
+        }
+        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        root.starts_with(&dir) || dir.starts_with(&root)
+    }
+
     pub fn end(dir: &Path, what: &str, live: &Path) -> String {
-        let lives =
-            !live.as_os_str().is_empty() && (live.starts_with(dir) || dir.starts_with(live));
+        let lives = Self::overlaps(dir, live)
+            || crate::program::Program::shared_app_repo(live)
+                .is_some_and(|repo| Self::overlaps(dir, &repo));
         if dir.as_os_str().is_empty() || lives {
             return String::new();
         }

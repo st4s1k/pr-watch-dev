@@ -1125,6 +1125,25 @@ fn what_a_session_left_running_in_its_folder_is_ended_and_said_once() {
     assert_eq!(Leftovers::end(&h.tools, "tools session", &h.tools), "");
     stays.kill().unwrap();
     let _ = stays.wait();
+
+    let split_dev_tools = h.top.join("pr-watch-dev/dev");
+    let split_app_repo = h.top.join("pr-watch");
+    fs::create_dir_all(&split_dev_tools).unwrap();
+    fs::create_dir_all(split_app_repo.join("crates")).unwrap();
+    fs::write(split_app_repo.join("Cargo.toml"), "[workspace]\n").unwrap();
+    let mut sibling = Command::new("sleep")
+        .arg("60")
+        .current_dir(&split_app_repo)
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(
+        Leftovers::end(&split_app_repo, "refactor finder session", &split_dev_tools),
+        ""
+    );
+    assert!(sibling.try_wait().unwrap().is_none());
+    sibling.kill().unwrap();
+    let _ = sibling.wait();
 }
 
 #[test]
