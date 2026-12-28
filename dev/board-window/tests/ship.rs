@@ -183,10 +183,16 @@ fn a_new_part_in_the_check_gets_a_session_then_the_check_again() {
     };
     assert!(prompt.contains("Pass a repeat too."), "{prompt}");
     assert!(w.dropped_joined);
+    let last = |step: &str| {
+        w.steps
+            .iter()
+            .rposition(|s| s == step)
+            .unwrap_or_else(|| panic!("no step {step}: {:?}", w.steps))
+    };
     assert!(
-        at("cargo rest fixed00") < at("close joins")
-            && at("close joins") < at("push fixed00")
-            && at("push fixed00") < at("open joins"),
+        at("cargo rest fixed00") < last("close joins")
+            && last("close joins") < at("push fixed00")
+            && at("push fixed00") < last("open joins"),
         "{:?}",
         w.steps
     );
@@ -2534,7 +2540,7 @@ fn ship_via_train_clears_flight_when_parse_or_coverage_parks() {
 
 struct RecordingShipTrain<'a> {
     roles: &'a shipkit::Roles,
-    result: prw_dev::ship::train::TrainResult,
+    results: std::cell::RefCell<Vec<prw_dev::ship::train::TrainResult>>,
 }
 
 impl prw_dev::ship::train::TrainLog for RecordingShipTrain<'_> {}
@@ -2565,7 +2571,12 @@ impl prw_dev::ship::train::TrainWorld for RecordingShipTrain<'_> {
     fn release_lead(&self) {}
     fn write_result(&self, _id: &str, _result: &prw_dev::ship::train::TrainResult) {}
     fn read_result(&self, _id: &str) -> Option<prw_dev::ship::train::TrainResult> {
-        Some(self.result.clone())
+        let mut results = self.results.borrow_mut();
+        if results.len() > 1 {
+            Some(results.remove(0))
+        } else {
+            results.first().cloned()
+        }
     }
     fn fetch_main(&self) -> String {
         String::new()
@@ -2603,9 +2614,9 @@ fn ship_with_train_closes_joins_before_train_and_opens_after() {
     let how = shipkit::with_kit(&mut w, |c| {
         let train = RecordingShipTrain {
             roles: c,
-            result: TrainResult::Shipped {
+            results: std::cell::RefCell::new(vec![TrainResult::Shipped {
                 sha: "pushed999".into(),
-            },
+            }]),
         };
         Shipping::new(c, c, c, c, c, c).ship_with_train(&train, &lane(""), SHA, TITLE)
     });
@@ -2627,7 +2638,7 @@ fn ship_with_train_closes_joins_before_train_and_opens_after() {
     let how = shipkit::with_kit(&mut stop, |c| {
         let train = RecordingShipTrain {
             roles: c,
-            result: TrainResult::Stopping,
+            results: std::cell::RefCell::new(vec![TrainResult::Stopping]),
         };
         Shipping::new(c, c, c, c, c, c).ship_with_train(&train, &lane(""), SHA, TITLE)
     });
@@ -2644,12 +2655,17 @@ fn ship_with_train_closes_joins_before_train_and_opens_after() {
     let how = shipkit::with_kit(&mut red, |c| {
         let train = RecordingShipTrain {
             roles: c,
-            result: TrainResult::Failed {
-                sha: SHA.into(),
-                bad: vec!["cargo".into()],
-                log: String::new(),
-                failing: Failing::Cargo(Box::default()),
-            },
+            results: std::cell::RefCell::new(vec![
+                TrainResult::Failed {
+                    sha: SHA.into(),
+                    bad: vec!["cargo".into()],
+                    log: String::new(),
+                    failing: Failing::Cargo(Box::default()),
+                },
+                TrainResult::Shipped {
+                    sha: "pushed999".into(),
+                },
+            ]),
         };
         Shipping::new(c, c, c, c, c, c).ship_with_train(&train, &lane(""), SHA, TITLE)
     });
@@ -2657,7 +2673,9 @@ fn ship_with_train_closes_joins_before_train_and_opens_after() {
     assert!(
         at(&red.steps, "close joins") < at(&red.steps, &format!("train enqueue {SHA}"))
             && at(&red.steps, &format!("train enqueue {SHA}")) < at(&red.steps, "open joins")
-            && at(&red.steps, "open joins") < at(&red.steps, &format!("fix session on {SHA}")),
+            && at(&red.steps, "open joins") < at(&red.steps, &format!("fix session on {SHA}"))
+            && at(&red.steps, &format!("fix session on {SHA}"))
+                < at(&red.steps, "train enqueue fixed00"),
         "{:?}",
         red.steps
     );
@@ -2883,21 +2901,18 @@ fn item_lines_changed_joins_exact_diff_and_keeps_flight() {
         shipkit::ship_with_train(&mut own, &train, &lane(""), SHA, TITLE),
         Shipped::Shipped
     );
-    assert!(train.joined.borrow().is_empty());
+    assert_eq!(train.joined.borrow().as_slice(), ["fixed00"]);
     assert_eq!(own.steps_of("fix session"), ["fix session on abc1234def"]);
-    assert_eq!(
-        own.steps_of("cargo"),
-        ["cargo quick fixed00", "cargo rest fixed00"]
-    );
-    assert_eq!(own.steps_of("push"), ["push fixed00"]);
+    assert!(own.steps_of("cargo").is_empty(), "{:?}", own.steps);
+    assert_eq!(own.steps_of("shipped"), ["shipped pushed999"]);
     assert!(own.prompts[0].contains("- Change me.\n- Remove me.\n+ Changed!\n+ Add me."));
     assert!(!own.prompts[0].contains("Keep line."));
-    let cleared_before_push = own
+    let cleared_before_ship = own
         .steps
         .iter()
-        .take_while(|s| !s.starts_with("push "))
+        .take_while(|s| !s.starts_with("shipped "))
         .any(|s| s == "flight app none");
-    assert!(!cleared_before_push, "{:?}", own.steps);
+    assert!(!cleared_before_ship, "{:?}", own.steps);
 }
 
 #[test]
@@ -3388,6 +3403,86 @@ fn needs_macos_ship_keeps_quick_and_falls_back_to_rest() {
         w.steps_of("cargo"),
         ["cargo quick abc1234def", "cargo rest abc1234def"]
     );
+}
+
+#[test]
+fn repaired_commit_rejoins_merge_train_after_train_failure() {
+    let mut w = changed(&[(RUST_FILE, "fn main() {}\n")]);
+    w.ends = vec![ended("READY fixed00 fix", "sonnet")];
+    let train = FakeShipTrain::sequence(vec![
+        TrainResult::Failed {
+            sha: SHA.into(),
+            bad: vec!["cargo".into()],
+            log: String::new(),
+            failing: Failing::Cargo(Box::default()),
+        },
+        TrainResult::Shipped {
+            sha: "pushed999".into(),
+        },
+    ]);
+    assert_eq!(
+        shipkit::ship_with_train(&mut w, &train, &lane(""), SHA, TITLE),
+        Shipped::Shipped
+    );
+    assert_eq!(train.joined.borrow().as_slice(), [SHA, "fixed00"]);
+    assert_eq!(w.steps_of("fix session"), [format!("fix session on {SHA}")]);
+    assert!(w.steps_of("cargo").is_empty(), "{:?}", w.steps);
+    assert!(w.steps_of("push").is_empty(), "{:?}", w.steps);
+    assert_eq!(w.steps_of("shipped"), ["shipped pushed999"]);
+}
+
+#[test]
+fn repaired_commit_rejoins_merge_train_after_pre_train_failure() {
+    let mut w = changed(&[("bad.sh", "if then (\n"), (RUST_FILE, "fn main() {}\n")]);
+    w.parses = vec![
+        Parsed {
+            ok: false,
+            said: "bad.sh: line 1: syntax error\n".into(),
+            timed_out: false,
+        },
+        Parsed {
+            ok: true,
+            said: String::new(),
+            timed_out: false,
+        },
+    ];
+    w.ends = vec![ended("READY fixed00 fix", "sonnet")];
+    let train = FakeShipTrain::shipping("pushed999");
+    assert_eq!(
+        shipkit::ship_with_train(&mut w, &train, &lane(""), SHA, TITLE),
+        Shipped::Shipped
+    );
+    assert_eq!(train.joined.borrow().as_slice(), ["fixed00"]);
+    assert!(w.steps_of("cargo").is_empty(), "{:?}", w.steps);
+    assert_eq!(w.steps_of("shipped"), ["shipped pushed999"]);
+}
+
+#[test]
+fn repaired_commit_parks_after_two_failed_train_fix_tries() {
+    let mut w = changed(&[(RUST_FILE, "fn main() {}\n")]);
+    w.ends = vec![
+        ended("READY fixed00 fix", "sonnet"),
+        ended("READY fixed01 fix", "opus"),
+    ];
+    let failed = |sha: &str| TrainResult::Failed {
+        sha: sha.into(),
+        bad: vec!["cargo".into()],
+        log: String::new(),
+        failing: Failing::Cargo(Box::default()),
+    };
+    let train = FakeShipTrain::sequence(vec![failed(SHA), failed("fixed00"), failed("fixed01")]);
+    assert_eq!(
+        shipkit::ship_with_train(&mut w, &train, &lane(""), SHA, TITLE),
+        Shipped::Parked
+    );
+    assert_eq!(
+        train.joined.borrow().as_slice(),
+        [SHA, "fixed00", "fixed01"]
+    );
+    assert_eq!(w.steps_of("fix session"), [format!("fix session on {SHA}")]);
+    assert_eq!(w.steps_of("retry session"), ["retry session on fixed00"]);
+    assert_eq!(w.steps_of("park").len(), 1, "{:?}", w.steps);
+    assert!(w.flights.is_empty(), "{:?}", w.flights);
 }
 
 #[test]

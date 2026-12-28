@@ -315,6 +315,7 @@ pub fn with_kit<R>(w: &mut Kit, f: impl FnOnce(&Roles) -> R) -> R {
 pub struct FakeShipTrain {
     pub joined: RefCell<Vec<String>>,
     pub result: TrainResult,
+    pub results: RefCell<Vec<TrainResult>>,
 }
 
 impl FakeShipTrain {
@@ -324,6 +325,7 @@ impl FakeShipTrain {
             result: TrainResult::Shipped {
                 sha: sha.to_string(),
             },
+            results: RefCell::new(vec![]),
         }
     }
 
@@ -331,6 +333,15 @@ impl FakeShipTrain {
         Self {
             joined: RefCell::new(vec![]),
             result: TrainResult::NoCi,
+            results: RefCell::new(vec![]),
+        }
+    }
+
+    pub fn sequence(results: Vec<TrainResult>) -> Self {
+        Self {
+            joined: RefCell::new(vec![]),
+            result: TrainResult::NoCi,
+            results: RefCell::new(results),
         }
     }
 }
@@ -356,7 +367,12 @@ impl TrainWorld for FakeShipTrain {
     fn release_lead(&self) {}
     fn write_result(&self, _id: &str, _result: &TrainResult) {}
     fn read_result(&self, _id: &str) -> Option<TrainResult> {
-        Some(self.result.clone())
+        let mut results = self.results.borrow_mut();
+        if results.is_empty() {
+            Some(self.result.clone())
+        } else {
+            Some(results.remove(0))
+        }
     }
     fn fetch_main(&self) -> String {
         String::new()

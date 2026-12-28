@@ -56,6 +56,19 @@ struct JoinedPart {
     later: Option<Vec<(String, String)>>,
 }
 
+struct ShipLoop {
+    sha: String,
+    seen: Option<String>,
+    cloud: bool,
+    conflicted_sha: Option<String>,
+}
+
+enum TrainAttempt {
+    Done(Shipped),
+    Wrong(Wrong, Option<JoinedPart>),
+    Solo,
+}
+
 impl JoinedPart {
     fn of(text: String, item: ItemCheck, fallback: Option<&str>) -> Self {
         Self {
@@ -191,66 +204,83 @@ impl<'a> Shipping<'a> {
         if self.left_queue(lane, folder, sha, &title, seen.as_deref(), gone) {
             return Shipped::Held;
         }
-        if skip
-            || (!title.is_empty() && self.joins.joined(&title).is_some())
-            || self.checks_of(sha).is_empty()
-        {
-            return self.finish_ship_checked(lane, sha, &title, seen.as_deref(), skip, None);
+        let how = self.ship_checked_with(train, lane, sha, &title, seen.as_deref(), skip);
+        if how == Shipped::Parked {
+            self.release.set_flight(folder, None);
         }
-        MacWait::hold_while(self.clock, self.release, &mut Hold::default());
-        let pre = match self.parse_and_undoes(sha) {
+        how
+    }
+
+    fn try_train(
+        &self,
+        train: &dyn TrainWorld,
+        lane: &Lane,
+        title: &str,
+        state: &mut ShipLoop,
+    ) -> TrainAttempt {
+        let pre = match self.parse_and_undoes(&state.sha) {
             Ok(Some(wrong)) => Some(wrong),
-            Ok(None) => self.covered_wrong(lane, sha),
-            Err(stopped) => return stopped,
+            Ok(None) => self.covered_wrong(lane, &state.sha),
+            Err(stopped) => return TrainAttempt::Done(stopped),
         };
         if let Some(wrong) = pre {
-            return self.finish_ship_checked(
-                lane,
-                sha,
-                &title,
-                seen.as_deref(),
-                false,
-                Some(wrong),
-            );
+            return TrainAttempt::Wrong(wrong, None);
         }
-        let checked = self.check_item_change(folder, sha, &title, seen.as_deref());
+        let folder = lane.folder.as_str();
+        let checked = self.check_item_change(folder, &state.sha, title, state.seen.as_deref());
         match checked.change {
             ItemChange::Gone => {
                 self.release.set_flight(folder, None);
-                return Shipped::Held;
+                return TrainAttempt::Done(Shipped::Held);
             }
             ItemChange::Lines(ref diff) => {
                 if !title.is_empty() {
-                    self.joins.add_joined(&title, diff);
+                    self.joins.add_joined(title, diff);
                 }
-                return self.finish_ship_joined(lane, sha, &title, seen, checked);
+                if let Some(text) = self.new_part(title) {
+                    let wrong = Wrong::joined(&state.sha, title, &text);
+                    let part = JoinedPart::of(text, checked, state.seen.as_deref());
+                    return TrainAttempt::Wrong(wrong, Some(part));
+                }
+                if checked.current.is_some() {
+                    state.seen = checked.current;
+                }
             }
-            ItemChange::Same | ItemChange::IdsOnly => {}
+            ItemChange::Same | ItemChange::IdsOnly => {
+                if checked.current.is_some() {
+                    state.seen = checked.current;
+                }
+            }
         }
-        let each = Each::of(self.w, &lane.env, sha);
+        let each = Each::of(self.w, &lane.env, &state.sha);
         if each.sha.is_empty() {
             for p in &each.parks {
                 if !Park::run(self.git, self.queue, self.release, &p.sha, &p.why, &p.title) {
-                    return Shipped::Stopping;
+                    return TrainAttempt::Done(Shipped::Stopping);
                 }
             }
-            self.release.set_flight(folder, None);
-            return Shipped::Parked;
+            return TrainAttempt::Done(Shipped::Parked);
         }
         if self.bugs_hold(lane, &each.sha) {
             Flight::note_held_unchecked(self.git, self.release, folder, &each.sha);
-            return Shipped::Held;
+            return TrainAttempt::Done(Shipped::Held);
         }
-        if !title.is_empty() && self.joins.close_joins(&title).is_some() {
-            return self.finish_ship_checked(lane, sha, &title, seen.as_deref(), false, None);
+        if let Some(text) = self.new_part(title) {
+            let wrong = Wrong::joined(&state.sha, title, &text);
+            let part = JoinedPart {
+                text,
+                seen: state.seen.clone(),
+                later: None,
+            };
+            return TrainAttempt::Wrong(wrong, Some(part));
         }
-        let titles = Each::titles_of(&each, self.git, self.release, folder, &each.sha, &title);
+        let titles = Each::titles_of(&each, self.git, self.release, folder, &each.sha, title);
         let car = TrainCar {
             id: format!("{folder}-{}-{}", std::process::id(), short(&each.sha)),
             lane: lane.env.clone(),
             folder: folder.to_string(),
             sha: each.sha.clone(),
-            title: title.clone(),
+            title: title.to_string(),
             titles,
             branch: String::new(),
             queued_at: self.clock.seconds(),
@@ -258,97 +288,38 @@ impl<'a> Shipping<'a> {
             marks: lane.marks.clone(),
             base: String::new(),
         };
-        self.join_train(train, lane, sha, &title, seen.as_deref(), &car)
-    }
-
-    fn join_train(
-        &self,
-        train: &dyn TrainWorld,
-        lane: &Lane,
-        sha: &str,
-        title: &str,
-        seen: Option<&str>,
-        car: &TrainCar,
-    ) -> Shipped {
-        let joined = MergeTrain::join(train, car);
+        let joined = MergeTrain::join(train, &car);
         if !title.is_empty() {
             self.joins.open_joins(title);
         }
         match joined {
             TrainResult::Shipped { sha } => {
                 self.release.shipped(&sha);
-                Shipped::Shipped
+                TrainAttempt::Done(Shipped::Shipped)
             }
-            TrainResult::Stopping => Shipped::Stopping,
+            TrainResult::Stopping => TrainAttempt::Done(Shipped::Stopping),
             TrainResult::Failed {
                 sha,
                 bad,
                 log,
                 failing,
             } => {
-                let wrong = Wrong::failing(&sha, &bad, &log, &failing);
-                self.finish_ship_checked(lane, &sha, title, seen, false, Some(wrong))
+                state.sha = sha;
+                TrainAttempt::Wrong(Wrong::failing(&state.sha, &bad, &log, &failing), None)
             }
             TrainResult::Conflict { tip, .. } => {
-                let sha = tip.as_deref().unwrap_or(sha);
-                self.finish_ship_checked(lane, sha, title, seen, false, None)
+                if let Some(tip) = tip {
+                    state.sha = tip;
+                    state.cloud = self.git.cloud_checked(&state.sha);
+                }
+                state.conflicted_sha = Some(state.sha.clone());
+                TrainAttempt::Solo
             }
             TrainResult::NoCi => {
                 self.no_ci.set(true);
-                self.finish_ship_checked(lane, sha, title, seen, false, None)
+                TrainAttempt::Solo
             }
         }
-    }
-
-    fn finish_ship_checked(
-        &self,
-        lane: &Lane,
-        sha: &str,
-        title: &str,
-        seen: Option<&str>,
-        skip: bool,
-        wrong: Option<Wrong>,
-    ) -> Shipped {
-        let initial = wrong.map(|w| (w, None));
-        let how = self.ship_checked_with(lane, sha, title, seen, skip, initial);
-        if how == Shipped::Parked {
-            self.release.set_flight(&lane.folder, None);
-        }
-        how
-    }
-
-    fn finish_ship_joined(
-        &self,
-        lane: &Lane,
-        sha: &str,
-        title: &str,
-        seen: Option<String>,
-        checked: ItemCheck,
-    ) -> Shipped {
-        let next_seen = checked.current.or(seen);
-        let how = if let Some(text) = self.new_part(title) {
-            let wrong = Wrong::joined(sha, title, &text);
-            let seen_ref = next_seen.clone();
-            let part = JoinedPart {
-                text,
-                seen: next_seen,
-                later: checked.later,
-            };
-            self.ship_checked_with(
-                lane,
-                sha,
-                title,
-                seen_ref.as_deref(),
-                false,
-                Some((wrong, Some(part))),
-            )
-        } else {
-            self.ship_checked_with(lane, sha, title, next_seen.as_deref(), true, None)
-        };
-        if how == Shipped::Parked {
-            self.release.set_flight(&lane.folder, None);
-        }
-        how
     }
 
     fn checks_of(&self, sha: &str) -> Checks {
@@ -557,70 +528,97 @@ impl<'a> Shipping<'a> {
 
     fn ship_checked_with(
         &self,
+        train: &dyn TrainWorld,
         lane: &Lane,
         sha: &str,
         title: &str,
         seen: Option<&str>,
         mut skip: bool,
-        mut initial: Option<(Wrong, Option<JoinedPart>)>,
     ) -> Shipped {
-        let mut sha = sha.to_string();
-        let mut seen = seen.map(str::to_string);
+        let mut state = ShipLoop {
+            sha: sha.to_string(),
+            seen: seen.map(str::to_string),
+            cloud: !skip && self.git.cloud_checked(sha),
+            conflicted_sha: None,
+        };
         let mut fixed: HashMap<&'static str, bool> = HashMap::new();
-        let mut cloud = !skip && self.git.cloud_checked(&sha);
         loop {
             MacWait::hold_while(self.clock, self.release, &mut Hold::default());
             let mut joined = None;
-            let checked = if let Some((wrong, init_joined)) = initial.take() {
-                joined = init_joined;
-                Ok(Some(wrong))
-            } else if std::mem::take(&mut skip) {
-                Ok(None)
-            } else {
-                let mut cloud = std::mem::take(&mut cloud);
-                if !cloud {
-                    match self.onto_main(&sha) {
-                        Ok(Some(moved)) => {
-                            sha = moved;
-                            cloud = self.git.cloud_checked(&sha);
-                        }
-                        Ok(None) => {}
-                        Err(stopped) => return stopped,
+            let pre_wrong = if !skip
+                && !state.cloud
+                && !self.no_ci.get()
+                && state.conflicted_sha.as_deref() != Some(state.sha.as_str())
+                && (title.is_empty() || self.joins.joined(title).is_none())
+                && !self.checks_of(&state.sha).is_empty()
+            {
+                match self.try_train(train, lane, title, &mut state) {
+                    TrainAttempt::Done(how) => return how,
+                    TrainAttempt::Wrong(wrong, part) => {
+                        joined = part;
+                        Some(wrong)
                     }
+                    TrainAttempt::Solo => None,
                 }
-                self.checked(lane, &sha, cloud)
+            } else {
+                None
             };
-            let wrong = match checked {
-                Ok(Some(wrong)) => wrong,
-                Ok(None) => {
-                    let item = self.check_item_change(&lane.folder, &sha, title, seen.as_deref());
-                    match item.change {
-                        ItemChange::Gone => {
-                            self.release.set_flight(&lane.folder, None);
-                            return Shipped::Held;
+            let wrong = if let Some(wrong) = pre_wrong {
+                wrong
+            } else {
+                let checked = if std::mem::take(&mut skip) {
+                    Ok(None)
+                } else {
+                    let mut cloud = std::mem::take(&mut state.cloud);
+                    if !cloud {
+                        match self.onto_main(&state.sha) {
+                            Ok(Some(moved)) => {
+                                state.sha = moved;
+                                cloud = self.git.cloud_checked(&state.sha);
+                            }
+                            Ok(None) => {}
+                            Err(stopped) => return stopped,
                         }
-                        ItemChange::Lines(ref diff) if !title.is_empty() => {
-                            self.joins.add_joined(title, diff);
-                        }
-                        ItemChange::Lines(_) | ItemChange::Same | ItemChange::IdsOnly => {}
                     }
-                    if let Some(text) = self.new_part(title) {
-                        let wrong = Wrong::joined(&sha, title, &text);
-                        joined = Some(JoinedPart::of(text, item, seen.as_deref()));
-                        wrong
-                    } else {
-                        let landed = self.landing(lane, &sha, title);
-                        self.joins.open_joins(title);
-                        match landed {
-                            Ok(how) => return how,
-                            Err(broke) => {
-                                sha.clone_from(&broke.sha);
-                                Wrong::of(&broke)
+                    self.checked(lane, &state.sha, cloud)
+                };
+                match checked {
+                    Ok(Some(wrong)) => wrong,
+                    Ok(None) => {
+                        let item = self.check_item_change(
+                            &lane.folder,
+                            &state.sha,
+                            title,
+                            state.seen.as_deref(),
+                        );
+                        match item.change {
+                            ItemChange::Gone => {
+                                self.release.set_flight(&lane.folder, None);
+                                return Shipped::Held;
+                            }
+                            ItemChange::Lines(ref diff) if !title.is_empty() => {
+                                self.joins.add_joined(title, diff);
+                            }
+                            ItemChange::Lines(_) | ItemChange::Same | ItemChange::IdsOnly => {}
+                        }
+                        if let Some(text) = self.new_part(title) {
+                            let wrong = Wrong::joined(&state.sha, title, &text);
+                            joined = Some(JoinedPart::of(text, item, state.seen.as_deref()));
+                            wrong
+                        } else {
+                            let landed = self.landing(lane, &state.sha, title);
+                            self.joins.open_joins(title);
+                            match landed {
+                                Ok(how) => return how,
+                                Err(broke) => {
+                                    state.sha.clone_from(&broke.sha);
+                                    Wrong::of(&broke)
+                                }
                             }
                         }
                     }
+                    Err(stopped) => return stopped,
                 }
-                Err(stopped) => return stopped,
             };
             if lane.is_hand() {
                 if joined.is_some() {
@@ -634,7 +632,7 @@ impl<'a> Shipping<'a> {
                     self.git,
                     self.queue,
                     self.release,
-                    &sha,
+                    &state.sha,
                     &wrong.still,
                     title,
                 ) {
@@ -648,10 +646,10 @@ impl<'a> Shipping<'a> {
                 lane,
                 &wrong,
                 tried == Some(false),
-                (&sha, title, seen.as_deref()),
+                (&state.sha, title, state.seen.as_deref()),
             );
             let ended = if end.stopped {
-                Flight::item_ended(self.w, &sha, title, seen.as_deref())
+                Flight::item_ended(self.w, &state.sha, title, state.seen.as_deref())
             } else {
                 None
             };
@@ -663,20 +661,20 @@ impl<'a> Shipping<'a> {
                 };
                 self.release.say(&format!(
                     "  {} {how} while it waited for a fix session",
-                    short(&sha)
+                    short(&state.sha)
                 ));
                 return ended;
             }
             fixed.insert(wrong.check, last);
             if end.result.starts_with("READY") {
-                sha = end
+                state.sha = end
                     .result
                     .split_whitespace()
                     .nth(1)
-                    .unwrap_or(&sha)
+                    .unwrap_or(&state.sha)
                     .to_string();
                 if let Some(part) = joined {
-                    seen = self.settle_joined(&lane.folder, &sha, title, part);
+                    state.seen = self.settle_joined(&lane.folder, &state.sha, title, part);
                     fixed.remove(wrong.check);
                     fixed.remove("cargo");
                     fixed.remove("dev");
@@ -688,7 +686,7 @@ impl<'a> Shipping<'a> {
                 fixed.remove(wrong.check);
                 continue;
             }
-            return self.unfinished(&lane.folder, &wrong, &end.result, &sha, title);
+            return self.unfinished(&lane.folder, &wrong, &end.result, &state.sha, title);
         }
     }
 
