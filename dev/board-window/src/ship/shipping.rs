@@ -359,7 +359,7 @@ impl<'a> Shipping<'a> {
                 short(sha)
             ));
         }
-        Checks::of_changed(changed.as_deref())
+        Checks::of_at(changed.as_deref(), |path| self.w.file_at(sha, path))
     }
 
     fn parked_during_build(&self, sha: &str, title: &str) -> bool {
@@ -389,8 +389,27 @@ impl<'a> Shipping<'a> {
         } else {
             let checks = self.checks_of(sha);
             if !checks.is_empty() {
-                match Push::quick_checked(self.clock, self.release, sha, &checks, SlotWait::Block) {
-                    Ok(_) => {}
+                let linux_only = self.git.has_github_origin() && !checks.needs_macos;
+                let (pre, fallback) = if linux_only {
+                    (
+                        Push::fmt_checked(self.clock, self.release, sha, &checks),
+                        Steps::All,
+                    )
+                } else {
+                    (
+                        Push::quick_checked(
+                            self.clock,
+                            self.release,
+                            sha,
+                            &checks,
+                            SlotWait::Block,
+                        )
+                        .map(|_| ()),
+                        Steps::Rest,
+                    )
+                };
+                match pre {
+                    Ok(()) => {}
                     Err(Some(broke)) => return Ok(Some(Wrong::of(&broke))),
                     Err(None) => return Err(Shipped::Stopping),
                 }
@@ -416,7 +435,7 @@ impl<'a> Shipping<'a> {
                             sha,
                             checks,
                             CiOutcome::Unavailable(String::new()),
-                            Steps::Rest,
+                            fallback,
                         ) {
                             Ok(()) => {
                                 self.release.say(&format!("  {} passes cargo", short(sha)));

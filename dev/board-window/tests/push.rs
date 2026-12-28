@@ -2131,7 +2131,7 @@ fn a_replay_over_code_asks_the_full_check_of_the_moved_sha_and_a_red_names_its_t
         ("item'", vec!["prw help::a_test".to_string()])
     );
     assert_eq!(w.ci_calls, ["item'"]);
-    assert_eq!(w.steps_of("cargo"), ["cargo quick item'"], "{:?}", w.steps);
+    assert_eq!(w.steps_of("cargo"), ["cargo fmt item'"], "{:?}", w.steps);
     assert!(w.steps_of("push").is_empty(), "{:?}", w.steps);
 }
 
@@ -2146,7 +2146,7 @@ fn a_replay_over_code_with_a_green_cloud_check_pushes_and_runs_no_cargo() {
         Some("item'")
     );
     assert_eq!(w.ci_calls, ["item'"]);
-    assert_eq!(w.steps_of("cargo"), ["cargo quick item'"], "{:?}", w.steps);
+    assert_eq!(w.steps_of("cargo"), ["cargo fmt item'"], "{:?}", w.steps);
 }
 
 #[test]
@@ -2784,7 +2784,7 @@ fn a_change_to_a_dev_crate_alone_still_gets_the_guard_tests_in_the_quick_steps()
 fn fully_checked_stops_before_ci_when_quick_fails() {
     let mut w = kit();
     w.ancestors = vec![false, true];
-    w.changed = vec!["crates/prw/src/help.rs".into()];
+    w.changed = vec!["crates/adapters/src/notifier.rs".into()];
     w.cargos = vec![vec!["clippy".into()]];
     w.ci_checks = vec![CiOutcome::Green {
         tree: "tree1".into(),
@@ -2921,7 +2921,8 @@ fn quick_touched_test_failure_blocks_ci_push_with_exact_test_name_across_shippin
     use prw_dev::ship::wrong::Failing;
 
     let fail = "touched test: prw-pr::review a_failing_test";
-    let checks = Checks::of(&["crates/features/pr/src/review.rs".to_string()]);
+    let mut checks = Checks::of(&["crates/features/pr/src/review.rs".to_string()]);
+    checks.needs_macos = true;
 
     let mut train_w = kit();
     train_w.cargos = vec![vec![fail.into()]];
@@ -2960,7 +2961,7 @@ fn quick_touched_test_failure_blocks_ci_push_with_exact_test_name_across_shippin
     ship_w.changed = vec!["crates/features/pr/src/review.rs".into()];
     ship_w.files = vec![(
         "crates/features/pr/src/review.rs".into(),
-        "fn f() {}\n".into(),
+        "#[cfg(target_os = \"macos\")] fn f() {}\n".into(),
     )];
     ship_w.cargos = vec![vec![fail.into()]];
     ship_w.ci_checks = vec![CiOutcome::Green {
@@ -2975,5 +2976,140 @@ fn quick_touched_test_failure_blocks_ci_push_with_exact_test_name_across_shippin
         ship_w.said.iter().any(|line| line.contains(fail)),
         "{:?}",
         ship_w.said
+    );
+}
+
+#[test]
+fn steps_fmt_runs_only_fmt_without_invoking_slot_around() {
+    use prw_dev::ship::cargo::{Cargo, Checks};
+    use prw_dev::ship::steps::Steps;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("push-steps-fmt-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let (cargo, calls) = (dir.join("cargo"), dir.join("calls"));
+    fs::write(&cargo, "#!/bin/sh\necho \"$*\" >> \"${0%/*}/calls\"\n").unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let checks = Checks::of(&[
+        "crates/prw/src/lib.rs".to_string(),
+        "dev/board-window/src/main.rs".to_string(),
+    ]);
+    let mut around_calls = 0;
+    let bad = Cargo {
+        root: &dir,
+        log: &dir.join("cargo.log"),
+        program: &cargo,
+    }
+    .run_only(
+        Steps::Fmt,
+        &checks,
+        &mut |run| {
+            around_calls += 1;
+            run()
+        },
+        &mut |_| {},
+    );
+    assert!(bad.is_empty(), "{bad:?}");
+    assert_eq!(around_calls, 0);
+    let ran: Vec<String> = fs::read_to_string(&calls)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        ran,
+        [
+            "fmt --check",
+            "fmt --manifest-path dev/board-window/Cargo.toml --check",
+        ]
+    );
+}
+
+#[test]
+fn linux_safe_fully_checked_runs_fmt_only_on_green_and_falls_back_to_all_on_unavailable() {
+    let mut green = moved(&["crates/prw/src/help.rs"]);
+    green.github_origin = Some(true);
+    green.ci_checks = vec![CiOutcome::Green {
+        tree: "tree1".into(),
+    }];
+    assert_eq!(
+        shipkit::push_and_note(&mut green, "tools", "item", None).as_deref(),
+        Some("item'")
+    );
+    assert_eq!(green.ci_calls, ["item'"]);
+    assert_eq!(green.steps_of("cargo"), ["cargo fmt item'"]);
+
+    let mut down = moved(&["crates/prw/src/help.rs"]);
+    down.github_origin = Some(true);
+    down.ci_checks = vec![CiOutcome::Unavailable("ci down".into())];
+    assert_eq!(
+        shipkit::push_and_note(&mut down, "tools", "item", None).as_deref(),
+        Some("item'")
+    );
+    assert_eq!(down.ci_calls, ["item'"]);
+    assert_eq!(
+        down.steps_of("cargo"),
+        ["cargo fmt item'", "cargo full item'"]
+    );
+}
+
+#[test]
+fn needs_macos_paths_markers_and_none_keep_local_quick_and_rest_fallback() {
+    use prw_dev::ship::cargo::Checks;
+
+    for path in [
+        "crates/adapters/src/notifier.rs",
+        "crates/window/src/dock.rs",
+        "crates/window/src/loginlaunch.rs",
+        "crates/window/src/macbar.rs",
+        "crates/window/src/macpanel.rs",
+        "crates/window/src/processactivity.rs",
+        "crates/window/src/smlogin.rs",
+        "crates/adapters/src/trash.rs",
+        "dev/board-window/src/tray/mod.rs",
+    ] {
+        let checks = Checks::of(&[path.to_string()]);
+        assert!(checks.needs_macos, "{path} must set needs_macos");
+    }
+    assert!(Checks::of_at(None, |_| None).needs_macos);
+    for marker in [
+        "#[cfg(target_os = \"macos\")]",
+        "use objc2::rc::Retained;",
+        "use tray_icon::TrayIcon;",
+        "tray-icon = \"0.19\"",
+    ] {
+        let file = if marker.contains('=') && !marker.contains("cfg") {
+            "crates/window/Cargo.toml"
+        } else {
+            "crates/window/src/app.rs"
+        };
+        let checks = Checks::of_at(Some(&[file.to_string()]), |_| Some(marker.to_string()));
+        assert!(
+            checks.needs_macos,
+            "{marker} in {file} must set needs_macos"
+        );
+    }
+    let safe = Checks::of_at(Some(&["crates/core/src/lib.rs".to_string()]), |_| {
+        Some("pub fn ok() {}\n".to_string())
+    });
+    assert!(!safe.needs_macos);
+
+    let mut w = moved(&["crates/window/src/app.rs"]);
+    w.files = vec![(
+        "crates/window/src/app.rs".into(),
+        "use objc2::rc::Retained;\n".into(),
+    )];
+    w.github_origin = Some(true);
+    w.ci_checks = vec![CiOutcome::Unavailable("ci down".into())];
+    assert_eq!(
+        shipkit::push_and_note(&mut w, "tools", "item", None).as_deref(),
+        Some("item'")
+    );
+    assert_eq!(
+        w.steps_of("cargo"),
+        ["cargo quick item'", "cargo rest item'"]
     );
 }

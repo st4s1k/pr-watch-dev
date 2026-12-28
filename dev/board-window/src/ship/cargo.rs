@@ -96,6 +96,7 @@ pub struct Checks {
     pub skills: Skills,
     pub crates: Vec<&'static str>,
     pub touched: Box<[String]>,
+    pub needs_macos: bool,
 }
 
 impl Checks {
@@ -115,6 +116,7 @@ impl Checks {
                 .filter(|dir| files.iter().any(|path| Checks::touches(dir, path)))
                 .collect(),
             touched: Checks::touched(files),
+            needs_macos: files.iter().any(|path| super::steps::is_macos_path(path)),
         }
     }
 
@@ -128,8 +130,25 @@ impl Checks {
                 skills: Skills::None,
                 crates: CRATES.to_vec(),
                 touched: Box::default(),
+                needs_macos: true,
             },
         }
+    }
+
+    pub fn of_at(
+        files: Option<&[String]>,
+        mut file_at: impl FnMut(&str) -> Option<String>,
+    ) -> Checks {
+        let Some(files) = files else {
+            return Checks::of_changed(None);
+        };
+        let mut checks = Checks::of(files);
+        if !checks.needs_macos {
+            checks.needs_macos = files
+                .iter()
+                .any(|path| super::steps::has_macos_marker(path, &mut file_at));
+        }
+        checks
     }
 
     fn touched(files: &[String]) -> Box<[String]> {

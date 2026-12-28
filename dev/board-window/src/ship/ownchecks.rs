@@ -114,8 +114,13 @@ impl<'a> OwnReal<'a> {
         sha: &str,
         checks: &Checks,
     ) -> Result<(), Option<Own>> {
-        match Push::quick_checked(clock, release, sha, checks, SlotWait::Block) {
-            Ok(_) => Ok(()),
+        let pre = if checks.needs_macos {
+            Push::quick_checked(clock, release, sha, checks, SlotWait::Block).map(|_| ())
+        } else {
+            Push::fmt_checked(clock, release, sha, checks)
+        };
+        match pre {
+            Ok(()) => Ok(()),
             Err(Some(b)) => Err(Some(Own::Red(RedFail {
                 bad: b.bad,
                 log: b.log,
@@ -128,16 +133,7 @@ impl<'a> OwnReal<'a> {
     pub(super) fn start(&self, car: &TrainCar) {
         let checks = match self.turn.replace(Turn::Over) {
             Turn::New => match self.needs(car) {
-                Some(checks) => {
-                    match Self::quick_for_own(self.real, self.real, &car.sha, &checks) {
-                        Ok(()) => checks,
-                        Err(Some(red)) => {
-                            self.save(car, &red);
-                            return;
-                        }
-                        Err(None) => return,
-                    }
-                }
+                Some(checks) => checks,
                 None => return,
             },
             Turn::Ready(checks) => checks,
@@ -153,6 +149,18 @@ impl<'a> OwnReal<'a> {
             self.turn.replace(Turn::Ready(checks));
             return;
         };
+        match Self::quick_for_own(self.real, self.real, &car.sha, &checks) {
+            Ok(()) => {}
+            Err(Some(red)) => {
+                TryLock::free(&self.slot(branch));
+                self.save(car, &red);
+                return;
+            }
+            Err(None) => {
+                TryLock::free(&self.slot(branch));
+                return;
+            }
+        }
         let ci = RealCi::from(self.real, &car.sha);
         let Some(run) = CiCheck::own_start(&ci, &car.sha, branch) else {
             TryLock::free(&self.slot(branch));
@@ -218,7 +226,7 @@ impl<'a> OwnReal<'a> {
             return None;
         }
         let files = self.real.changed_in(&format!("{MAIN}...{}", car.sha));
-        let checks = Checks::of_changed(files.as_deref());
+        let checks = Checks::of_at(files.as_deref(), |path| self.real.file_at(&car.sha, path));
         let wanted = !checks.is_empty() && RealCi::has_github_origin(self.real);
         wanted.then_some(checks)
     }

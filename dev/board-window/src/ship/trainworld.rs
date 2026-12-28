@@ -114,8 +114,13 @@ impl<'a> TrainReal<'a> {
         checks: Checks,
         stop: &dyn Fn() -> bool,
     ) -> Result<TrainCheck, RunCancelled> {
-        match Push::quick_checked(clock, release, tip, &checks, SlotWait::Block) {
-            Ok(_) => {}
+        let pre = if checks.needs_macos {
+            Push::quick_checked(clock, release, tip, &checks, SlotWait::Block).map(|_| ())
+        } else {
+            Push::fmt_checked(clock, release, tip, &checks)
+        };
+        match pre {
+            Ok(()) => {}
             Err(Some(b)) => {
                 return Ok(TrainCheck::Red {
                     bad: b.bad,
@@ -148,8 +153,8 @@ impl<'a> TrainReal<'a> {
             return Ok(TrainCheck::Stopping);
         }
         let tip = &last.tip;
-        let files = self.real.changed_in(&format!("{MAIN}..{tip}"));
-        let checks = Checks::of_changed(files.as_deref());
+        let files = self.real.changed_in(&format!("{MAIN}...{tip}"));
+        let checks = Checks::of_at(files.as_deref(), |path| Git::file_at(self.real, tip, path));
         let already_checked = self.real.cloud_checked(tip)
             || (stacked.len() == 1
                 && tip != &last.car.sha

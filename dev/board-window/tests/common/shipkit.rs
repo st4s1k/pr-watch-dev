@@ -129,6 +129,8 @@ pub struct Kit {
     pub cloud_checked: Vec<String>,
     pub ci_checks: Vec<CiOutcome>,
     pub ci_calls: Vec<String>,
+    pub github_origin: Option<bool>,
+    pub had_ci: bool,
     pub dev_ends: Vec<DevEnd>,
     pub dev_runs: Vec<String>,
     pub standing_log: Vec<(
@@ -252,6 +254,8 @@ pub fn kit() -> Kit {
         cloud_checked: vec![],
         ci_checks: vec![],
         ci_calls: vec![],
+        github_origin: None,
+        had_ci: false,
         dev_ends: vec![],
         dev_runs: vec![],
         standing_log: vec![],
@@ -553,9 +557,15 @@ impl CloudChecks for Roles {
         if w.ci_checks.is_empty() {
             return Err(NotStarted::Unavailable(String::new()));
         }
+        w.had_ci = true;
         w.step("ci start".into());
         let outcome = w.ci_checks.remove(0);
         Ok(Box::new(FakeRun { kit: self, outcome }))
+    }
+    fn has_github_origin(&self) -> bool {
+        let w = self.borrow();
+        w.github_origin
+            .unwrap_or(w.had_ci || !w.ci_checks.is_empty())
     }
 }
 
@@ -638,6 +648,9 @@ impl Git for Roles {
     }
     fn tag_out(&self, version: &str) -> bool {
         self.borrow().origin_tags.iter().any(|tag| tag == version)
+    }
+    fn file_at(&self, sha: &str, path: &str) -> Option<String> {
+        ShipWorld::file_at(self, sha, path)
     }
     fn cut(&self, version: &str, sha: &str, behind: bool) -> CutEnd {
         let mut w = self.borrow_mut();
@@ -981,6 +994,7 @@ impl ShipRelease for Roles {
         let which = match steps {
             Steps::All => "full",
             Steps::Quick => "quick",
+            Steps::Fmt => "fmt",
             Steps::Rest => "rest",
         };
         let cur = prw_dev::standing::current_path()

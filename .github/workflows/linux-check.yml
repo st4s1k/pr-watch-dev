@@ -83,8 +83,11 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: pr-watch-dev
         run: |
+          cargo clippy --manifest-path dev/board-window/Cargo.toml --lib --bins -- -D warnings
           cargo clippy --manifest-path dev/board-window/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
+          cargo clippy --manifest-path dev/cargo-slot/Cargo.toml --lib --bins -- -D warnings
           cargo clippy --manifest-path dev/cargo-slot/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
+          cargo clippy --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml --lib --bins -- -D warnings
           cargo clippy --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
 
   linux:

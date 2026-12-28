@@ -17,6 +17,8 @@ pub(super) struct SavedChecks {
     #[serde(default)]
     skills: SavedSkills,
     crates: Vec<String>,
+    #[serde(default)]
+    needs_macos: bool,
 }
 
 impl SavedChecks {
@@ -41,6 +43,7 @@ impl SavedChecks {
                 Skills::Changed => SavedSkills::Changed,
             },
             crates: checks.crates.iter().map(|c| (*c).to_string()).collect(),
+            needs_macos: checks.needs_macos,
         }
     }
 
@@ -59,6 +62,7 @@ impl SavedChecks {
             },
             crates,
             touched: Box::default(),
+            needs_macos: self.needs_macos,
         }
     }
 }

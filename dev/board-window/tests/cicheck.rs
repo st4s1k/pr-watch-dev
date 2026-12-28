@@ -1086,6 +1086,15 @@ fn pr_watch_dev_workflows_check_all_dev_crates_against_sibling_pr_watch() {
                     "pr-watch-dev {name} misses {command}"
                 );
             }
+            if name == "linux-check.yml" {
+                let shipped = format!(
+                    "cargo clippy --manifest-path {dir}/Cargo.toml --lib --bins -- -D warnings"
+                );
+                assert!(
+                    text.contains(&shipped),
+                    "pr-watch-dev {name} misses {shipped}"
+                );
+            }
         }
     }
 }

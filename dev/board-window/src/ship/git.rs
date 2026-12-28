@@ -41,6 +41,9 @@ pub trait CloudChecks {
     fn ci_check(&self, sha: &str, stop: &dyn Fn() -> bool) -> Result<CiOutcome, RunCancelled> {
         CiCheck::finished(self.ci_start(sha, stop), stop)
     }
+    fn has_github_origin(&self) -> bool {
+        false
+    }
 }
 
 pub trait Git: DraftRelease + HandRefusal + CloudChecks {
@@ -58,5 +61,8 @@ pub trait Git: DraftRelease + HandRefusal + CloudChecks {
     fn tag_out(&self, version: &str) -> bool;
     fn undoes_main(&self, _sha: &str) -> UndoesMain {
         UndoesMain::default()
+    }
+    fn file_at(&self, _sha: &str, _path: &str) -> Option<String> {
+        None
     }
 }

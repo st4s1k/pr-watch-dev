@@ -1855,9 +1855,121 @@ fn real_train_check_tip_asks_for_the_full_check_when_git_cannot_list_the_trains_
     assert_eq!(
         ship.said.borrow().as_slice(),
         [format!(
-            "  git could not list the files of origin/main..{gone}: read as every file changed"
+            "  git could not list the files of origin/main...{gone}: read as every file changed"
         )]
     );
+}
+
+#[test]
+fn real_train_check_tip_ignores_commits_landed_on_main_after_branch_off() {
+    let w = queueworld::ready("train-three-dot-diff");
+    queueworld::passes_dev_checks(&w.clone);
+    let base = queueworld::git(&w.clone, &["rev-parse", "origin/main"]);
+    let wt = w.tmp.join("wt-docs");
+    queueworld::git(
+        &w.clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt.to_str().unwrap(),
+            &base,
+        ],
+    );
+    let c1 = commit_file(&wt, "docs/note.md", "# Note\n", "Docs only");
+
+    let other = queueworld::second(&w);
+    commit_file(
+        &other.branch.repo,
+        "dev/board-window/src/extra.rs",
+        "pub fn extra() {}\n",
+        "Board moves on main",
+    );
+    queueworld::git(&other.branch.repo, &["push", "-q", "origin", "HEAD:main"]);
+
+    let mut ship = Ship::on(queueworld::queue_of(&w.clone), Lane::of("", "", "", ""));
+    ship.work = w.tmp.join("work");
+    ship.loud = false;
+    let train = TrainReal::of(&ship);
+    train.fetch_main();
+    let car = real_car("", "tools", &c1, "Docs only", "", &base);
+    let check = train.check_tip(&[StackedCar { car, tip: c1 }]);
+    assert_eq!(check, Ok(TrainCheck::Green));
+}
+
+#[test]
+fn own_start_claims_slot_before_pre_check_and_frees_on_failure() {
+    use prw_dev::ship::cicheck::OWN_BRANCHES;
+    use prw_dev::ship::trylock::TryLock;
+
+    let w = queueworld::ready("train-own-slot-order");
+    let base = queueworld::git(&w.clone, &["rev-parse", "origin/main"]);
+    let wt = w.tmp.join("wt-own");
+    queueworld::git(
+        &w.clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt.to_str().unwrap(),
+            &base,
+        ],
+    );
+    let c1 = commit_file(&wt, "crates/core/src/a.rs", "pub fn a() {}\n", "Add a");
+    queueworld::git(
+        &w.clone,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/st4s1k/pr-watch.git",
+        ],
+    );
+
+    let mut ship = Ship::on(queueworld::queue_of(&w.clone), Lane::of("", "", "", ""));
+    ship.work = w.tmp.join("work");
+    ship.loud = false;
+    let train = TrainReal::of(&ship);
+    let car = TrainCar {
+        pid: std::process::id(),
+        ..real_car("", "app", &c1, "Add a", "", &base)
+    };
+
+    let state = prw_dev::cmds::devhome::DevHome::of(&ship.q.tools).join("state");
+    let locks: Vec<std::path::PathBuf> = OWN_BRANCHES
+        .iter()
+        .map(|branch| {
+            let name = branch.rsplit('/').next().unwrap();
+            state.join(format!(".{name}.lock"))
+        })
+        .collect();
+    for lock in &locks {
+        assert!(TryLock::take(lock));
+    }
+
+    train.own_start(&car);
+    assert!(
+        !ship.work.join("fix").exists(),
+        "pre-check must not run while all own slots are busy"
+    );
+    assert_eq!(train.own_of(&car), None);
+
+    TryLock::free(&locks[0]);
+    train.own_start(&car);
+    assert!(
+        ship.work.join("fix").exists(),
+        "pre-check runs once a slot is claimed"
+    );
+    assert!(matches!(train.own_of(&car), Some(Own::Red(_))));
+    assert!(
+        TryLock::take(&locks[0]),
+        "slot lock must be freed when pre-check fails"
+    );
+    for lock in &locks {
+        TryLock::free(lock);
+    }
 }
 
 #[test]
@@ -2258,19 +2370,20 @@ fn train_check_ci_stops_before_ci_when_quick_fails() {
     w.ci_checks = vec![CiOutcome::Green {
         tree: "tree1".into(),
     }];
-    let checks = Checks {
+    let mac_checks = Checks {
         app: true,
+        needs_macos: true,
         ..Default::default()
     };
     let red = shipkit::with_kit(&mut w, |c| {
-        TrainReal::check_ci(c, c, c, "tip1", checks.clone(), &|| false)
+        TrainReal::check_ci(c, c, c, "tip1", mac_checks.clone(), &|| false)
     });
     assert_eq!(
         red,
         Ok(TrainCheck::Red {
             bad: vec!["clippy".into()],
             log: "/t/sessions/cargo.log".into(),
-            failing: Failing::Cargo(checks.clone()),
+            failing: Failing::Cargo(mac_checks.clone()),
         })
     );
     assert!(w.ci_calls.is_empty(), "{:?}", w.ci_calls);
@@ -2281,11 +2394,26 @@ fn train_check_ci_stops_before_ci_when_quick_fails() {
         tree: "tree2".into(),
     }];
     let green = shipkit::with_kit(&mut ok, |c| {
-        TrainReal::check_ci(c, c, c, "tip2", checks, &|| false)
+        TrainReal::check_ci(c, c, c, "tip2", mac_checks, &|| false)
     });
     assert_eq!(green, Ok(TrainCheck::Green));
     assert_eq!(ok.ci_calls, ["tip2"]);
     assert_eq!(ok.steps_of("cargo"), ["cargo quick tip2"]);
+
+    let mut linux = shipkit::kit();
+    linux.ci_checks = vec![CiOutcome::Green {
+        tree: "tree3".into(),
+    }];
+    let linux_checks = Checks {
+        app: true,
+        ..Default::default()
+    };
+    let linux_green = shipkit::with_kit(&mut linux, |c| {
+        TrainReal::check_ci(c, c, c, "tip3", linux_checks, &|| false)
+    });
+    assert_eq!(linux_green, Ok(TrainCheck::Green));
+    assert_eq!(linux.ci_calls, ["tip3"]);
+    assert_eq!(linux.steps_of("cargo"), ["cargo fmt tip3"]);
 }
 
 #[test]
@@ -2306,10 +2434,10 @@ fn own_quick_check_returns_red_before_own_start() {
         })))
     );
     assert!(w.ci_calls.is_empty(), "{:?}", w.ci_calls);
-    assert_eq!(w.steps_of("cargo"), ["cargo quick car1"]);
+    assert_eq!(w.steps_of("cargo"), ["cargo fmt car1"]);
 
     let mut ok = shipkit::kit();
     let passed = shipkit::with_kit(&mut ok, |c| OwnReal::quick_for_own(c, c, "car2", &checks));
     assert_eq!(passed, Ok(()));
-    assert_eq!(ok.steps_of("cargo"), ["cargo quick car2"]);
+    assert_eq!(ok.steps_of("cargo"), ["cargo fmt car2"]);
 }

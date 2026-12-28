@@ -784,11 +784,19 @@ impl CloudChecks for Real {
         }
         CiCheck::start(Box::new(RealCi::from(self, sha)), sha, stop)
     }
+
+    fn has_github_origin(&self) -> bool {
+        RealCi::has_github_origin(self)
+    }
 }
 
 impl Git for Real {
     fn undoes_main(&self, sha: &str) -> UndoesMain {
         UndoesMain::check_repo(&|args| self.out(args), MAIN, sha)
+    }
+
+    fn file_at(&self, sha: &str, path: &str) -> Option<String> {
+        ShipWorld::file_at(self, sha, path)
     }
 
     fn fetch(&self) {

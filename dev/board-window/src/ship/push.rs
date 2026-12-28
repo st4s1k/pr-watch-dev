@@ -77,7 +77,7 @@ impl Push {
             return Checks::of_changed(None);
         };
         let delta = Checks::of(&gained);
-        let mut own = Checks::of(&files);
+        let mut own = Checks::of_at(Some(&files), |path| git.file_at(new, path));
         let paired = delta.crates.contains(&BOARD_CRATE) && Checks::build_with_board(&files);
         let ci_moved = gained.iter().any(|path| Checks::sets_up_ci(path));
         if !ci_moved
@@ -129,7 +129,10 @@ impl Push {
         if carried || git.cloud_checked(new) {
             return Checks::default();
         }
-        Checks::of_changed(git.changed_in(&format!("{MAIN}...{new}")).as_deref())
+        Checks::of_at(
+            git.changed_in(&format!("{MAIN}...{new}")).as_deref(),
+            |path| git.file_at(new, path),
+        )
     }
 
     fn own_checked(
@@ -201,6 +204,23 @@ impl Push {
         }
     }
 
+    pub(super) fn fmt_checked(
+        clock: &dyn Clock,
+        release: &dyn ShipRelease,
+        sha: &str,
+        checks: &Checks,
+    ) -> Result<(), Option<Broke>> {
+        if !Steps::Fmt.any(checks) {
+            return Ok(());
+        }
+        let (end, log) =
+            Self::cargo_here(clock, release, sha, checks, Steps::Fmt, SlotWait::Block)?;
+        match end {
+            CargoEnd::Skipped => Ok(()),
+            CargoEnd::Ran(bad) => Self::verdict(release, sha, checks.clone(), bad, log),
+        }
+    }
+
     pub(super) fn fully_checked(
         clock: &dyn Clock,
         git: &dyn Git,
@@ -211,9 +231,16 @@ impl Push {
         if checks.is_empty() || git.cloud_checked(sha) {
             return Ok(());
         }
-        Self::quick_checked(clock, release, sha, &checks, SlotWait::Block)?;
+        let linux_only = git.has_github_origin() && !checks.needs_macos;
+        let fallback = if linux_only {
+            Self::fmt_checked(clock, release, sha, &checks)?;
+            Steps::All
+        } else {
+            Self::quick_checked(clock, release, sha, &checks, SlotWait::Block)?;
+            Steps::Rest
+        };
         let cloud = CiCheck::settled(git.ci_check(sha, &|| false));
-        Self::judged(clock, release, sha, checks, cloud, Steps::Rest)
+        Self::judged(clock, release, sha, checks, cloud, fallback)
     }
 
     pub(super) fn judged(

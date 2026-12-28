@@ -2312,7 +2312,7 @@ fn a_cloud_checked_build_still_replays_over_main_and_asks_the_full_check_of_the_
     assert_eq!(w.ci_calls, ["abc1234def'"]);
     assert_eq!(
         w.steps_of("cargo"),
-        ["cargo quick abc1234def'"],
+        ["cargo fmt abc1234def'"],
         "{:?}",
         w.steps
     );
@@ -2340,7 +2340,7 @@ fn off_mac_ci_green_ships_without_mac_cargo_and_red_enters_fix() {
         Shipped::Shipped
     );
     assert_eq!(green.ci_calls, [SHA]);
-    assert_eq!(green.steps_of("cargo"), ["cargo quick abc1234def"]);
+    assert_eq!(green.steps_of("cargo"), ["cargo fmt abc1234def"]);
     assert_eq!(green.steps_of("push"), ["push abc1234def"]);
     assert!(said(
         &green,
@@ -2365,7 +2365,7 @@ fn off_mac_ci_green_ships_without_mac_cargo_and_red_enters_fix() {
     assert_eq!(red.ci_calls, [SHA, "fixed00"]);
     assert_eq!(
         red.steps_of("cargo"),
-        ["cargo quick abc1234def", "cargo quick fixed00"]
+        ["cargo fmt abc1234def", "cargo fmt fixed00"]
     );
     assert_eq!(red.steps_of("push"), ["push fixed00"]);
 }
@@ -3336,6 +3336,56 @@ fn shipping_stops_before_ci_when_quick_fails() {
     assert_eq!(w.ci_calls, ["fixed00"], "{:?}", w.ci_calls);
     assert_eq!(
         w.steps_of("cargo"),
-        ["cargo quick abc1234def", "cargo quick fixed00"]
+        ["cargo fmt abc1234def", "cargo fmt fixed00"]
+    );
+}
+
+#[test]
+fn linux_safe_ship_skips_quick_and_falls_back_to_all_when_ci_unavailable() {
+    use prw_dev::ship::cicheck::CiOutcome;
+
+    let train = FakeShipTrain {
+        result: TrainResult::Conflict {
+            why: String::new(),
+            tip: None,
+        },
+        ..FakeShipTrain::no_ci()
+    };
+    let mut w = changed(&[(RUST_FILE, "fn main() {}\n")]);
+    w.github_origin = Some(true);
+    w.ci_checks = vec![CiOutcome::Unavailable("ci down".into())];
+    assert_eq!(
+        shipkit::ship_with_train(&mut w, &train, &lane(""), SHA, TITLE),
+        Shipped::Shipped
+    );
+    assert_eq!(w.ci_calls, [SHA]);
+    assert_eq!(
+        w.steps_of("cargo"),
+        ["cargo fmt abc1234def", "cargo full abc1234def"]
+    );
+}
+
+#[test]
+fn needs_macos_ship_keeps_quick_and_falls_back_to_rest() {
+    use prw_dev::ship::cicheck::CiOutcome;
+
+    let train = FakeShipTrain {
+        result: TrainResult::Conflict {
+            why: String::new(),
+            tip: None,
+        },
+        ..FakeShipTrain::no_ci()
+    };
+    let mut w = changed(&[("crates/adapters/src/notifier.rs", "pub fn notify() {}\n")]);
+    w.github_origin = Some(true);
+    w.ci_checks = vec![CiOutcome::Unavailable("ci down".into())];
+    assert_eq!(
+        shipkit::ship_with_train(&mut w, &train, &lane(""), SHA, TITLE),
+        Shipped::Shipped
+    );
+    assert_eq!(w.ci_calls, [SHA]);
+    assert_eq!(
+        w.steps_of("cargo"),
+        ["cargo quick abc1234def", "cargo rest abc1234def"]
     );
 }

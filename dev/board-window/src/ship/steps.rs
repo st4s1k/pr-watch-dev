@@ -1,6 +1,44 @@
 use super::cargo::{Checks, BOARD_CRATE, CARGO_MISSING};
 use super::lints::Lints;
 use super::packages::{Packages, GUARD_PACKAGE};
+use std::ffi::OsStr;
+use std::path::Path;
+
+const MACOS_FILES: [&str; 8] = [
+    "notifier.rs",
+    "dock.rs",
+    "loginlaunch.rs",
+    "macbar.rs",
+    "macpanel.rs",
+    "processactivity.rs",
+    "smlogin.rs",
+    "trash.rs",
+];
+const MACOS_MARKERS: [&str; 4] = ["target_os = \"macos\"", "objc2", "tray_icon", "tray-icon"];
+
+fn is_rust_or_manifest(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|e| e == "rs")
+        || Path::new(path)
+            .file_name()
+            .is_some_and(|name| name == "Cargo.toml")
+}
+
+pub(super) fn is_macos_path(path: &str) -> bool {
+    is_rust_or_manifest(path)
+        && (path.starts_with("dev/board-window/src/tray/")
+            || Path::new(path)
+                .file_name()
+                .and_then(OsStr::to_str)
+                .is_some_and(|name| MACOS_FILES.contains(&name)))
+}
+
+pub(super) fn has_macos_marker(
+    path: &str,
+    file_at: &mut impl FnMut(&str) -> Option<String>,
+) -> bool {
+    is_rust_or_manifest(path)
+        && file_at(path).is_some_and(|text| MACOS_MARKERS.iter().any(|m| text.contains(m)))
+}
 
 const FMT: (&str, &[&str]) = ("fmt", &["fmt", "--check"]);
 const CLIPPY: (&str, &[&str]) = (Lints::STEP, &Lints::ARGS);
@@ -158,6 +196,7 @@ impl CargoEnd {
 pub enum Steps {
     All,
     Quick,
+    Fmt,
     Rest,
 }
 
@@ -166,6 +205,7 @@ impl Steps {
         match self {
             Steps::All => [fmt, quick, slow],
             Steps::Quick => [fmt, quick, vec![]],
+            Steps::Fmt => [fmt, vec![], vec![]],
             Steps::Rest => [vec![], vec![], slow],
         }
     }
@@ -178,6 +218,7 @@ impl Steps {
     pub fn name(self) -> &'static str {
         match self {
             Steps::Quick => "quick checks (fmt, clippy, guard + touched tests)",
+            Steps::Fmt => "fmt",
             Steps::All | Steps::Rest => "cargo tests",
         }
     }
@@ -185,6 +226,7 @@ impl Steps {
     pub fn log(self) -> &'static str {
         match self {
             Steps::Quick => "quick",
+            Steps::Fmt => "fmt",
             Steps::All | Steps::Rest => "cargo",
         }
     }
