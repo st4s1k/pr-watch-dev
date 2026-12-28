@@ -372,23 +372,44 @@ impl TargetSweep {
             .is_ok_and(|at| now.duration_since(at).map_or(true, |d| d.as_secs() < HOUR))
     }
 
-    fn clone_candidates(w: &dyn World, tools: &Path, seen: &mut Option<Busy>) -> Vec<Candidate> {
-        let Some(clone) = crate::program::Program::repo_of_opt(tools) else {
-            return vec![];
+    fn clone_roots(tools: &Path) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        let mut seen = Vec::new();
+        let mut push = |root: PathBuf| {
+            let key = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+            if !seen.contains(&key) {
+                seen.push(key);
+                roots.push(root);
+            }
         };
-        Self::clone_targets(&clone)
-            .into_iter()
-            .filter(|target| !seen.get_or_insert_with(|| Busy::of(w)).holds(target))
-            .map(|target| Candidate {
-                newest: Disk::newest(&target),
-                folder: clone.clone(),
-                target,
-                why: String::new(),
-                need: Need::default(),
-                kind: Kind::Clone,
-                on_builds: false,
-            })
-            .collect()
+        if let Some(repo) = crate::program::Program::repo_of_opt(tools) {
+            push(repo);
+        }
+        let dev_repo = crate::program::Program::dev_repo_of(tools);
+        if dev_repo != tools {
+            push(dev_repo);
+        }
+        roots
+    }
+
+    fn clone_candidates(w: &dyn World, tools: &Path, seen: &mut Option<Busy>) -> Vec<Candidate> {
+        let mut found = Vec::new();
+        for clone in Self::clone_roots(tools) {
+            for target in Self::clone_targets(&clone) {
+                if !seen.get_or_insert_with(|| Busy::of(w)).holds(&target) {
+                    found.push(Candidate {
+                        newest: Disk::newest(&target),
+                        folder: clone.clone(),
+                        target,
+                        why: String::new(),
+                        need: Need::default(),
+                        kind: Kind::Clone,
+                        on_builds: false,
+                    });
+                }
+            }
+        }
+        found
     }
 
     fn folder_candidates(
@@ -433,10 +454,13 @@ impl TargetSweep {
         found
     }
 
-    fn seeds(entries: &mut [Candidate]) -> Vec<usize> {
+    fn seeds(entries: &mut [Candidate], room: &Room) -> Vec<usize> {
         entries.sort_by_key(|c| std::cmp::Reverse(c.newest));
         let mut seeds = vec![];
-        for on_builds in [false, true] {
+        for (on_builds, low) in [(false, room.main_low()), (true, room.builds_low())] {
+            if low {
+                continue;
+            }
             let newest = entries
                 .iter()
                 .position(|c| c.on_builds == on_builds && Disk::has_fingerprints(&c.target));
@@ -447,7 +471,7 @@ impl TargetSweep {
 
     fn picked(entries: Vec<Candidate>, room: &Room, now: SystemTime) -> Vec<Candidate> {
         let mut entries = entries;
-        let seeds = Self::seeds(&mut entries);
+        let seeds = Self::seeds(&mut entries, room);
         let mut picked: Vec<Candidate> = entries
             .into_iter()
             .enumerate()
@@ -501,7 +525,7 @@ impl TargetSweep {
         for line in &said {
             say(tools, line);
         }
-        if Self::within_the_hour(&mark, now) && room.main >= LOW_GB && !room.builds_low() {
+        if Self::within_the_hour(&mark, now) && !room.main_low() && !room.builds_low() {
             return said.join("\n");
         }
         if let Err(why) = fs::write(&mark, "") {
@@ -515,7 +539,7 @@ impl TargetSweep {
         };
         said.extend(leak_said);
         let mut seen: Option<Busy> = None;
-        let mut entries = Self::folder_candidates(w, tools, places, room.main < LOW_GB, &mut seen);
+        let mut entries = Self::folder_candidates(w, tools, places, room.main_low(), &mut seen);
         entries.extend(Self::clone_candidates(w, tools, &mut seen));
         let picked = Self::picked(entries, &room, now);
         said.extend(Self::delete_oldest(w, tools, picked));

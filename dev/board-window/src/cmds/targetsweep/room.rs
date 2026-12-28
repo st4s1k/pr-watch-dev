@@ -31,6 +31,10 @@ impl Room {
         }
     }
 
+    pub fn main_low(&self) -> bool {
+        self.main < LOW_GB
+    }
+
     pub fn builds_low(&self) -> bool {
         self.builds.is_some_and(|gb| gb < BUILDS_LOW_GB)
     }
@@ -42,7 +46,7 @@ impl Room {
 
     fn need(&self, on_builds: bool) -> Need {
         Need {
-            main: self.main < LOW_GB,
+            main: self.main_low(),
             builds: on_builds && self.builds_low(),
         }
     }

@@ -697,11 +697,14 @@ The disk filled twice in three days. About 40 cargo `target/` folders held 190 G
   nothing changed for 24 hours. Under 30 GB free on the main disk it skips the wait for the targets on the main disk and
   on the builds volume (the volume shares the Mac's free space, so a delete there frees the main disk too); under 10 GB
   free on the builds volume, for the targets on the volume only. It deletes the oldest first, reads the free space again after
-  each delete and stops at 40 GB (main disk) or 20 GB (builds volume). The newest full target of each place always stays.
+  each delete and stops at 40 GB (main disk) or 20 GB (builds volume). The newest full target of each disk stays while
+  that disk has room. When a disk drops below its low-space limit, `net` can delete that warm seed if earlier deletes do
+  not reach the goal.
   Each delete is one queue.log line with the GB, capped at how much free space came back.
-  It also sweeps the main checkout's `target/`, `dev/ticketboard/crates/ticketboard/target/`,
-  `dev/board-window/target/debug`, `dev/board-window/target/tmp`, and any leftover old target folder under the same
-  rules. It keeps `dev/board-window/target/release` and skips only a target that a running process works in or names.
+  It also sweeps both the app checkout and the dev repo checkout under the same rules. That covers `target/`,
+  `dev/ticketboard/crates/ticketboard/target/`, `dev/board-window/target/debug`, `dev/board-window/target/tmp`, and any
+  leftover old target folder. It keeps `dev/board-window/target/release` and skips only a target that a running process
+  works in or names.
   It also prunes clean detached non-runner worktrees under the work folder that are idle for over 24 hours and have no
   active state or process.
   It also deletes old `release-*` unpack folders under `~/.pr-watch-dev/leak-scan/rewrite/made/`. It keeps the 2 newest

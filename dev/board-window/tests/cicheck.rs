@@ -2463,8 +2463,8 @@ impl StandInRunner {
             "bin/curl",
             "out=\"\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then out=\"$2\"; shift 2; else shift; fi\ndone\nif [ -n \"$out\" ]; then tar czf \"$out\" -T /dev/null; else tar czf - -T /dev/null; fi",
         );
-        runner.program("bin/sha256sum", "exit 0");
-        runner.program("bin/shasum", "exit 0");
+        runner.program("bin/sha256sum", "cat > /dev/null");
+        runner.program("bin/shasum", "cat > /dev/null");
         runner.program(".cargo/bin/cargo", "exit 0");
         runner.program(
             ".cargo/bin/rustup",

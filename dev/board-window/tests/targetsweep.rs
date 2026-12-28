@@ -1004,7 +1004,7 @@ fn a_full_builds_disk_deletes_the_oldest_until_the_goal_and_no_more() {
 }
 
 #[test]
-fn deletes_that_free_nothing_still_leave_the_newest_full_target() {
+fn deletes_that_free_nothing_evict_the_builds_warm_seed_too() {
     let dir = temp("builds-nothing");
     let tools = dir.join("clone/dev");
     let builds = dir.join("builds");
@@ -1020,7 +1020,7 @@ fn deletes_that_free_nothing_still_leave_the_newest_full_target() {
         &tools,
         &[builds],
     );
-    assert_eq!(alive(&five), [false, false, false, false, true]);
+    assert_eq!(alive(&five), [false, false, false, false, false]);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1089,7 +1089,7 @@ fn a_full_builds_disk_leaves_a_main_disk_target_alone() {
         &places,
     );
     assert_eq!(alive(&on_main), [true, true]);
-    assert_eq!(alive(&on_builds), [false, true]);
+    assert_eq!(alive(&on_builds), [false, false]);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1222,7 +1222,7 @@ fn a_low_volume_keeps_the_target_of_a_held_hand_build() {
         &tools,
         &[work],
     );
-    assert_eq!(alive(&three), [true, false, true]);
+    assert_eq!(alive(&three), [true, false, false]);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1328,8 +1328,8 @@ fn a_folder_where_only_a_ship_waits_goes_on_a_low_disk_but_keeps_its_release() {
     );
     assert!(!board.join("debug").exists());
     assert!(
-        t.seed.join("target").exists(),
-        "the newest full target stays"
+        !t.seed.join("target").exists(),
+        "a low main disk evicts the warm seed when free space stays under goal"
     );
     let _ = fs::remove_dir_all(&t.dir);
 }
@@ -1569,6 +1569,172 @@ fn leak_scan_sweep_leaves_other_entries_and_symlinks_untouched_and_handles_missi
     assert!(
         said.contains("target-sweep: deleted 1 old leak-scan release folder, "),
         "{said}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn split_repo_sweeps_both_app_and_dev_caches_and_unified_repo_dedupes() {
+    let dir = temp("split-repo-caches");
+    let app = dir.join("pr-watch");
+    let dev_repo = dir.join("pr-watch-dev");
+    let tools = dev_repo.join("dev");
+    fs::create_dir_all(app.join("crates")).unwrap();
+    put(&app.join("Cargo.toml"), "[workspace]\n");
+    fs::create_dir_all(dev_repo.join(".git")).unwrap();
+    fs::create_dir_all(tools.join("state")).unwrap();
+
+    let app_target = app.join("target");
+    let dev_caches = [
+        dev_repo.join("dev/board-window/target/debug"),
+        dev_repo.join("dev/board-window/target/tmp"),
+        dev_repo.join("dev/ticketboard/crates/ticketboard/target"),
+    ];
+    let seed_split = || {
+        put(&app_target.join("artifact.rlib"), "a");
+        for cache in &dev_caches {
+            put(&cache.join("artifact.rlib"), "d");
+        }
+        put(
+            &dev_repo.join("dev/board-window/target/release/prw-dev"),
+            "bin",
+        );
+    };
+    let release = dev_repo.join("dev/board-window/target/release/prw-dev");
+
+    seed_split();
+    TargetSweep::net_at(&idle(25), &tools, &[dir.join("work")]);
+    assert!(!app_target.exists(), "app target swept on idle");
+    for cache in &dev_caches {
+        assert!(
+            !cache.exists(),
+            "dev cache swept on idle: {}",
+            cache.display()
+        );
+    }
+    assert!(release.exists(), "dev release binary stays on idle");
+
+    seed_split();
+    TargetSweep::net_at(
+        &Fake {
+            free: 20.0,
+            ..idle(0)
+        },
+        &tools,
+        &[dir.join("work")],
+    );
+    assert!(!app_target.exists(), "app target swept on low disk");
+    for cache in &dev_caches {
+        assert!(
+            !cache.exists(),
+            "dev cache swept on low disk: {}",
+            cache.display()
+        );
+    }
+    assert!(release.exists(), "dev release binary stays on low disk");
+
+    let unified = dir.join("unified");
+    let unified_tools = unified.join("dev");
+    fs::create_dir_all(unified.join(".git")).unwrap();
+    fs::create_dir_all(unified.join("crates")).unwrap();
+    fs::create_dir_all(unified_tools.join("state")).unwrap();
+    put(&unified.join("Cargo.toml"), "[workspace]\n");
+    put(&unified.join("target/artifact.rlib"), "u");
+    put(
+        &unified.join("dev/board-window/target/debug/artifact.rlib"),
+        "d",
+    );
+    TargetSweep::net_at(&idle(25), &unified_tools, &[dir.join("work")]);
+    assert!(!unified.join("target").exists());
+    assert!(!unified.join("dev/board-window/target/debug").exists());
+    assert_eq!(
+        log(&unified_tools).len(),
+        2,
+        "unified repo dedupes roots without double-logging: {:?}",
+        log(&unified_tools)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn low_main_disk_evicts_sole_main_warm_seed_but_keeps_builds_warm_seed() {
+    let dir = temp("low-main-warm-seed");
+    let app = dir.join("pr-watch");
+    let dev_repo = dir.join("pr-watch-dev");
+    let tools = dev_repo.join("dev");
+    fs::create_dir_all(app.join("crates")).unwrap();
+    put(&app.join("Cargo.toml"), "[workspace]\n");
+    fs::create_dir_all(dev_repo.join(".git")).unwrap();
+    fs::create_dir_all(tools.join("state")).unwrap();
+    put(&app.join("target/debug/.fingerprint/unit-1/lib"), "f");
+    put(&app.join("target/debug/deps/libx.rlib"), "x");
+
+    let builds = dir.join("builds");
+    let on_builds = full_folder(&builds.join("b1"), 0);
+
+    TargetSweep::net_at(
+        &Fake {
+            free: 10.0,
+            builds: builds.clone(),
+            builds_free: Some(50.0),
+            ..idle(0)
+        },
+        &tools,
+        &[builds],
+    );
+
+    assert!(
+        !app.join("target").exists(),
+        "sole main warm seed evicted on low main disk"
+    );
+    assert!(
+        on_builds.join("target").exists(),
+        "builds warm seed stays while builds disk has room"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn low_main_disk_keeps_sole_warm_seed_while_in_active_use() {
+    let dir = temp("low-main-warm-seed-busy");
+    let app = dir.join("pr-watch");
+    let dev_repo = dir.join("pr-watch-dev");
+    let tools = dev_repo.join("dev");
+    fs::create_dir_all(app.join("crates")).unwrap();
+    put(&app.join("Cargo.toml"), "[workspace]\n");
+    fs::create_dir_all(dev_repo.join(".git")).unwrap();
+    fs::create_dir_all(tools.join("state")).unwrap();
+    put(&app.join("target/debug/.fingerprint/unit-1/lib"), "f");
+    put(&app.join("target/debug/deps/libx.rlib"), "x");
+
+    let cmd = format!("cargo build --target-dir {}", app.join("target").display());
+    TargetSweep::net_at(
+        &Fake {
+            procs: Ok(vec![proc("42", &cmd)]),
+            free: 10.0,
+            ..idle(0)
+        },
+        &tools,
+        &[dir.join("work")],
+    );
+    assert!(
+        app.join("target").exists(),
+        "proc naming target protects sole warm seed on low main disk"
+    );
+
+    let in_target = fs::canonicalize(app.join("target/debug")).unwrap();
+    TargetSweep::net_at(
+        &Fake {
+            cwds: Ok(vec![("43".into(), in_target)]),
+            free: 10.0,
+            ..idle(0)
+        },
+        &tools,
+        &[dir.join("work")],
+    );
+    assert!(
+        app.join("target").exists(),
+        "cwd inside target protects sole warm seed on low main disk"
     );
     let _ = fs::remove_dir_all(&dir);
 }
