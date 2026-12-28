@@ -4233,7 +4233,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "prw-action"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
  "num-traits",
  "prw-types",
@@ -4245,7 +4245,7 @@ dependencies = [
 
 [[package]]
 name = "prw-adapters"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
  "chrono",
  "crossbeam-utils",
@@ -4270,7 +4270,7 @@ dependencies = [
 
 [[package]]
 name = "prw-answers"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
  "chrono",
  "prw-types",
@@ -4281,7 +4281,7 @@ dependencies = [
 
 [[package]]
 name = "prw-core"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
  "flate2",
  "getrandom 0.3.4",
@@ -4307,6 +4307,7 @@ name = "prw-dev"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "base64 0.22.1",
  "crc32fast",
  "ctor",
@@ -4351,7 +4352,7 @@ dependencies = [
 
 [[package]]
 name = "prw-errors"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
  "prw-answers",
  "prw-core",
@@ -4363,7 +4364,7 @@ dependencies = [
 
 [[package]]
 name = "prw-install"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
  "prw-answers",
  "prw-core",
@@ -4375,7 +4376,7 @@ dependencies = [
 
 [[package]]
 name = "prw-processes"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -4383,7 +4384,7 @@ dependencies = [
 
 [[package]]
 name = "prw-settings"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
  "prw-action",
  "prw-answers",
@@ -4399,7 +4400,7 @@ dependencies = [
 
 [[package]]
 name = "prw-store"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
  "fd-lock",
  "getrandom 0.3.4",
@@ -4414,7 +4415,7 @@ dependencies = [
 
 [[package]]
 name = "prw-types"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -4430,7 +4431,7 @@ dependencies = [
 
 [[package]]
 name = "prw-ui"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
  "egui",
  "egui_extras",
@@ -4443,8 +4444,9 @@ dependencies = [
 
 [[package]]
 name = "prw-updates"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
+ "base64 0.23.1",
  "flate2",
  "prw-answers",
  "prw-core",
@@ -4452,6 +4454,7 @@ dependencies = [
  "prw-install",
  "prw-store",
  "prw-types",
+ "ring",
  "rustix 1.1.7",
  "serde_json",
  "sha2",
@@ -4462,7 +4465,7 @@ dependencies = [
 
 [[package]]
 name = "prw-writing"
-version = "0.1.0"
+version = "1.466.0"
 dependencies = [
  "num-traits",
  "prw-types",

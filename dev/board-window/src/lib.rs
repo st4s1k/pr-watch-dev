@@ -44,6 +44,7 @@ pub mod fonts;
 mod gate;
 pub mod gatebox;
 pub mod gatewords;
+pub mod gcp;
 pub mod githooks;
 pub mod github;
 pub mod githubrun;
