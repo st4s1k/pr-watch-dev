@@ -464,6 +464,9 @@ fn gce_create_payload_and_firewall_enforce_security_spot_and_startup_timer() {
     assert!(startup.contains("OnUnitActiveSec=2min"));
     assert!(startup.contains("LIMIT_SECS=780"));
     assert!(startup.contains("/sbin/poweroff"));
+    assert!(startup.contains("/var/lib/prw-check/stubs/ar"));
+    assert!(startup.contains("/var/lib/prw-check/stubs/claude"));
+    assert!(startup.contains("/var/lib/prw-check/stubs/agy"));
 }
 
 #[test]

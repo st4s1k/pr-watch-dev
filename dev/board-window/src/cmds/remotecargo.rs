@@ -1,8 +1,8 @@
 use crate::cmds::devhome::DevHome;
 use crate::gcp::auth::{SystemStore, TokenCache};
 use crate::gcp::client::{
-    ComputeClient, GcpClient, ReqwestGceHttp, REMOTE_HEARTBEAT, REMOTE_REPO_APP, REMOTE_REPO_DEV,
-    REMOTE_ROOT, REMOTE_TARGET_DIR,
+    stubs_setup_snippet, ComputeClient, GcpClient, ReqwestGceHttp, REMOTE_HEARTBEAT,
+    REMOTE_REPO_APP, REMOTE_REPO_DEV, REMOTE_ROOT, REMOTE_STUBS_DIR, REMOTE_TARGET_DIR,
 };
 use crate::gcp::config::GcpVmConfig;
 use crate::gcp::spend::SpendGuard;
@@ -56,23 +56,25 @@ impl RemoteCargo {
         } else {
             "true"
         };
+        let stubs = stubs_setup_snippet();
         format!(
             "set -euo pipefail\n\
              touch {REMOTE_HEARTBEAT}\n\
+             trap 'touch {REMOTE_HEARTBEAT}; rm -rf {work_dir}' EXIT\n\
+             {stubs}\n\
              rm -rf {work_dir} && mkdir -p {work_dir}\n\
              git --git-dir={remote_repo} archive {sha} | tar -x -C {work_dir}\n\
              cd {work_dir}\n\
              {apply_patch}\n\
-             export PATH=\"$HOME/.cargo/bin:$PATH\"\n\
+             export PATH=\"$HOME/.cargo/bin:{REMOTE_STUBS_DIR}:$PATH\"\n\
              export CARGO_TARGET_DIR={REMOTE_TARGET_DIR}\n\
              export CARGO_INCREMENTAL=0\n\
              export RUSTFLAGS=\"-C link-arg=-fuse-ld=lld\"\n\
              export TMPDIR=/dev/shm\n\
-             cargo {quoted_args}\n\
-             STATUS=$?\n\
-             touch {REMOTE_HEARTBEAT}\n\
-             rm -rf {work_dir}\n\
-             exit $STATUS"
+             export CC_x86_64_pc_windows_msvc=/usr/bin/true\n\
+             export CXX_x86_64_pc_windows_msvc=/usr/bin/true\n\
+             export AR_x86_64_pc_windows_msvc={REMOTE_STUBS_DIR}/ar\n\
+             cargo {quoted_args}"
         )
     }
 

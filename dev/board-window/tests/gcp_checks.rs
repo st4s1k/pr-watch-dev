@@ -610,3 +610,63 @@ fn remote_cargo_uses_vm_when_enabled_and_falls_back_to_local_when_disabled_unrea
     assert!(!capped.used_remote);
     assert_eq!(world.local_calls.lock().unwrap().len(), 3);
 }
+
+#[test]
+fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
+    use prw_dev::ship::cargo::Checks;
+    use prw_dev::ship::gcpci::PROVISIONING_EXIT;
+
+    let checks = Checks::of(&["crates/core/src/lib.rs".to_string()]);
+    let script = GcpCi::check_script(RepoKind::App, "1234567890abcdef", &checks);
+    assert!(script.contains(
+        "trap 'touch /var/lib/prw-check/heartbeat; rm -rf /var/lib/prw-check/work/1234567' EXIT"
+    ));
+    assert!(script.contains("/var/lib/prw-check/stubs/ar"));
+    assert!(script.contains("/var/lib/prw-check/stubs/claude"));
+    assert!(script.contains("/var/lib/prw-check/stubs/agy"));
+    assert!(script.contains("CC_x86_64_pc_windows_msvc=/usr/bin/true"));
+    assert!(script.contains("CXX_x86_64_pc_windows_msvc=/usr/bin/true"));
+    assert!(script.contains("AR_x86_64_pc_windows_msvc=/var/lib/prw-check/stubs/ar"));
+    assert!(script.contains("cargo clippy --lib --bins -- -D warnings"));
+    assert!(
+        script.contains("cargo clippy --target x86_64-pc-windows-msvc --lib --bins -- -D warnings")
+    );
+    assert!(script.contains(&format!("exit {PROVISIONING_EXIT}")));
+
+    let remote_script = RemoteCargo::remote_script(
+        RepoKind::App,
+        "1234567890abcdef",
+        &["check".to_string()],
+        true,
+    );
+    assert!(remote_script.contains(
+        "trap 'touch /var/lib/prw-check/heartbeat; rm -rf /var/lib/prw-check/work/rc-1234567' EXIT"
+    ));
+    assert!(remote_script.contains("CC_x86_64_pc_windows_msvc=/usr/bin/true"));
+    assert!(remote_script.contains("/var/lib/prw-check/stubs"));
+
+    let dir = temp_dir("provisioning-exit");
+    let cfg = GcpVmConfig {
+        enabled: true,
+        project: "prw-test".to_string(),
+        monthly_cap_usd: 80.0,
+        ..GcpVmConfig::default()
+    };
+    cfg.save(&dir).unwrap();
+    let env = FakeCiEnv::new(
+        dir,
+        vec!["crates/core/src/lib.rs".to_string()],
+        1_798_243_200,
+    );
+    let client = FakeGcpClient::running("34.120.2.9");
+    let ssh = FakeSsh::ok(
+        PROVISIONING_EXIT,
+        "",
+        "GCP VM toolchain still provisioning\n",
+    );
+    let outcome = GcpCi::run_check(&env, &client, &ssh, "1234567890abcdef", &|| false);
+    assert!(
+        matches!(outcome, CiOutcome::Unavailable(ref why) if why.contains("provisioning")),
+        "expected CiOutcome::Unavailable while VM provisions, saw {outcome:?}"
+    );
+}

@@ -9,8 +9,8 @@ use crate::control::start::STOPPED;
 use crate::control::stop::StopAll;
 use crate::gcp::auth::{SystemStore, TokenCache};
 use crate::gcp::client::{
-    ComputeClient, GcpClient, ReqwestGceHttp, REMOTE_HEARTBEAT, REMOTE_REPO_APP, REMOTE_REPO_DEV,
-    REMOTE_ROOT, REMOTE_TARGET_DIR,
+    stubs_setup_snippet, ComputeClient, GcpClient, ReqwestGceHttp, REMOTE_HEARTBEAT,
+    REMOTE_REPO_APP, REMOTE_REPO_DEV, REMOTE_ROOT, REMOTE_STUBS_DIR, REMOTE_TARGET_DIR,
 };
 use crate::gcp::config::GcpVmConfig;
 use crate::gcp::spend::SpendGuard;
@@ -26,6 +26,7 @@ use std::time::Duration;
 const START_POLL_TRIES: u32 = 36;
 const START_POLL_SECS: u64 = 5;
 const HOST_KEY_TRIES: u32 = 12;
+pub const PROVISIONING_EXIT: i32 = 86;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RepoKind {
@@ -94,21 +95,34 @@ impl GcpCi {
         let work_dir = format!("{REMOTE_ROOT}/work/{short_sha}");
         let mut steps: Vec<String> = vec![
             format!("touch {REMOTE_HEARTBEAT}"),
+            format!("trap 'touch {REMOTE_HEARTBEAT}; rm -rf {work_dir}' EXIT"),
+            format!("export PATH=\"$HOME/.cargo/bin:{REMOTE_STUBS_DIR}:$PATH\""),
+            format!(
+                "if ! cargo fmt --version >/dev/null 2>&1 || ! cargo clippy --version >/dev/null 2>&1 || ! cargo nextest --version >/dev/null 2>&1; then echo 'GCP VM toolchain still provisioning' >&2; exit {PROVISIONING_EXIT}; fi"
+            ),
+            stubs_setup_snippet(),
             format!("rm -rf {work_dir} && mkdir -p {work_dir}"),
             format!("git --git-dir={remote_repo} archive {sha} | tar -x -C {work_dir}"),
             format!("cd {work_dir}"),
-            "export PATH=\"$HOME/.cargo/bin:$PATH\"".to_string(),
             format!("export CARGO_TARGET_DIR={REMOTE_TARGET_DIR}"),
             "export CARGO_INCREMENTAL=0".to_string(),
             "export CARGO_BUILD_JOBS=8".to_string(),
             "export RUSTFLAGS=\"-C link-arg=-fuse-ld=lld\"".to_string(),
             "export TMPDIR=/dev/shm".to_string(),
+            "export CC_x86_64_pc_windows_msvc=/usr/bin/true".to_string(),
+            "export CXX_x86_64_pc_windows_msvc=/usr/bin/true".to_string(),
+            format!("export AR_x86_64_pc_windows_msvc={REMOTE_STUBS_DIR}/ar"),
         ];
         match kind {
             RepoKind::App => {
                 if checks.app {
                     steps.push("cargo fmt --check".to_string());
+                    steps.push("cargo clippy --lib --bins -- -D warnings".to_string());
                     steps.push("cargo clippy --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used".to_string());
+                    steps.push(
+                        "cargo clippy --target x86_64-pc-windows-msvc --lib --bins -- -D warnings"
+                            .to_string(),
+                    );
                     steps.push("cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used".to_string());
                     steps.push(format!("touch {REMOTE_HEARTBEAT}"));
                     steps.push(
@@ -145,8 +159,6 @@ impl GcpCi {
                 }
             }
         }
-        steps.push(format!("touch {REMOTE_HEARTBEAT}"));
-        steps.push(format!("rm -rf {work_dir}"));
         format!("set -euo pipefail\n{}", steps.join("\n"))
     }
 
@@ -276,6 +288,9 @@ impl GcpCi {
             return CiOutcome::Unavailable(
                 "GCP Spot VM was preempted or disconnected mid-check".to_string(),
             );
+        }
+        if output.status == PROVISIONING_EXIT {
+            return CiOutcome::Unavailable("GCP VM toolchain is still provisioning".to_string());
         }
 
         let mut combined = String::new();
