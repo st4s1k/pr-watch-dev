@@ -97,7 +97,7 @@ impl GcpCi {
             format!("rm -rf {work_dir} && mkdir -p {work_dir}"),
             format!("git --git-dir={remote_repo} archive {sha} | tar -x -C {work_dir}"),
             format!("cd {work_dir}"),
-            format!("export PATH=\"$HOME/.cargo/bin:$PATH\""),
+            "export PATH=\"$HOME/.cargo/bin:$PATH\"".to_string(),
             format!("export CARGO_TARGET_DIR={REMOTE_TARGET_DIR}"),
             "export CARGO_INCREMENTAL=0".to_string(),
             "export CARGO_BUILD_JOBS=8".to_string(),

@@ -12,6 +12,7 @@ pub mod chart;
 pub mod chatprovider;
 pub mod checklog;
 pub mod clock;
+pub mod cloudvm;
 pub mod cmds;
 pub mod confirm;
 pub mod control;

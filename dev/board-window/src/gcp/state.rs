@@ -87,9 +87,10 @@ impl GcpVmState {
     }
 
     pub fn month_key(now_secs: i64) -> String {
-        Timestamp::from_second(now_secs)
-            .map(|ts| ts.to_zoned(TimeZone::UTC).strftime("%Y-%m").to_string())
-            .unwrap_or_else(|_| "1970-01".to_string())
+        Timestamp::from_second(now_secs).map_or_else(
+            |_| "1970-01".to_string(),
+            |ts| ts.to_zoned(TimeZone::UTC).strftime("%Y-%m").to_string(),
+        )
     }
 
     pub fn rollover_if_needed(&mut self, now_secs: i64) -> bool {

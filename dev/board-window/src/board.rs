@@ -1,8 +1,11 @@
 use crate::boardstore::BoardStore;
 use crate::cells::ROW_HIGH;
+use crate::cloudvm::CloudVmForm;
 use crate::cmds::groomcut::{CutSettler, RealCutSettler};
 use crate::discard::Discard;
 use crate::fonts;
+use crate::gcp::auth::{KeyStore, SecretStore, SystemStore};
+use crate::gcp::GcpError;
 use crate::jobs::Jobs;
 use crate::lane::Lanes;
 use crate::now::PressOp;
@@ -65,7 +68,9 @@ pub struct Board {
     pub confirm_cut: Option<String>,
     pub discuss: Option<crate::discuss::Discuss>,
     pub discard: Discard,
+    pub cloud_vm: CloudVmForm,
     cut_settler: Arc<dyn CutSettler>,
+    gcp_store: Arc<dyn SecretStore>,
     jobs: SyncSender<Job>,
     pending_jobs: VecDeque<Job>,
     answers: Receiver<Done>,
@@ -88,6 +93,57 @@ impl CutSettler for NoopCutSettler {
     }
 }
 
+#[derive(Default)]
+struct MemorySecretStore {
+    entries: std::sync::Mutex<HashMap<(String, String), String>>,
+}
+
+impl SecretStore for MemorySecretStore {
+    fn get(&self, service: &str, account: &str) -> Result<Option<String>, GcpError> {
+        Ok(self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&(service.to_string(), account.to_string()))
+            .cloned())
+    }
+
+    fn put(&self, service: &str, account: &str, value: &str) -> Result<(), GcpError> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                (service.to_string(), account.to_string()),
+                value.to_string(),
+            );
+        Ok(())
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<(), GcpError> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&(service.to_string(), account.to_string()));
+        Ok(())
+    }
+}
+
+struct SharedSecretStore(Arc<dyn SecretStore>);
+
+impl SecretStore for SharedSecretStore {
+    fn get(&self, service: &str, account: &str) -> Result<Option<String>, GcpError> {
+        self.0.get(service, account)
+    }
+
+    fn put(&self, service: &str, account: &str, value: &str) -> Result<(), GcpError> {
+        self.0.put(service, account, value)
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<(), GcpError> {
+        self.0.delete(service, account)
+    }
+}
+
 enum Work {
     Cmd(Cmd),
     SettleCut {
@@ -95,6 +151,13 @@ enum Work {
         id: String,
         pick: String,
         why: String,
+    },
+    SaveGcpKey {
+        store: Arc<dyn SecretStore>,
+        json: String,
+    },
+    ClearGcpKey {
+        store: Arc<dyn SecretStore>,
     },
     WriteFile {
         path: PathBuf,
@@ -158,6 +221,14 @@ impl Board {
                         span.record("result", if out.is_ok() { "ok" } else { "err" });
                         out
                     }
+                    Work::SaveGcpKey { store, json } => KeyStore::new(SharedSecretStore(store))
+                        .save(&json)
+                        .map(|_| String::new())
+                        .map_err(Error::from),
+                    Work::ClearGcpKey { store } => KeyStore::new(SharedSecretStore(store))
+                        .clear()
+                        .map(|()| String::new())
+                        .map_err(Error::from),
                     Work::WriteFile { .. } => unreachable!(),
                 };
                 let _ = done.send(Done { what, answer });
@@ -206,7 +277,9 @@ impl Board {
             confirm_cut: None,
             discuss: None,
             discard: Discard::default(),
+            cloud_vm: CloudVmForm::default(),
             cut_settler: Arc::new(NoopCutSettler),
+            gcp_store: Arc::new(MemorySecretStore::default()),
             jobs,
             pending_jobs: VecDeque::new(),
             answers,
@@ -261,6 +334,39 @@ impl Board {
             ctx.request_repaint_after(wait);
         }
         self.holds.busy(what)
+    }
+
+    pub fn in_flight(&self, what: &str) -> bool {
+        self.holds.in_flight(what)
+    }
+
+    #[must_use]
+    pub fn with_gcp_store(mut self, store: Arc<dyn SecretStore>) -> Self {
+        self.gcp_store = store;
+        self
+    }
+
+    pub fn save_gcp_key(&mut self, json: String) {
+        self.cloud_vm.key_override = Some(true);
+        self.holds.note("Save key", None);
+        self.enqueue_job(Job {
+            what: "Save key".to_string(),
+            work: Work::SaveGcpKey {
+                store: Arc::clone(&self.gcp_store),
+                json,
+            },
+        });
+    }
+
+    pub fn clear_gcp_key(&mut self) {
+        self.cloud_vm.key_override = Some(false);
+        self.holds.note("Clear key", None);
+        self.enqueue_job(Job {
+            what: "Clear key".to_string(),
+            work: Work::ClearGcpKey {
+                store: Arc::clone(&self.gcp_store),
+            },
+        });
     }
 
     pub fn press(&mut self, words: impl Into<String>, cmd: Cmd) {
@@ -442,6 +548,9 @@ impl Board {
             if d.answer.is_ok() {
                 self.holds.answered(&d.what);
             } else {
+                if d.what == "Save key" || d.what == "Clear key" {
+                    self.cloud_vm.key_override = None;
+                }
                 self.holds.failed(&d.what);
                 self.rebuild_snap();
                 if !self.holds.any() {
@@ -494,6 +603,7 @@ impl Board {
         board.cut_settler = Arc::new(RealCutSettler {
             tools: tools.to_path_buf(),
         });
+        board.gcp_store = Arc::new(SystemStore);
         board.tools = Some(tools.to_path_buf());
         board.keep_seen(tools);
         board.keep_built(tools, BUILT);

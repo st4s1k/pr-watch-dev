@@ -1,4 +1,5 @@
 use crate::cards::TOP;
+use crate::cloudvm;
 use crate::jobs::Jobs;
 use crate::jobset;
 use crate::lane::Lanes;
@@ -48,14 +49,16 @@ pub enum SettingsTab {
     Runners,
     BySize,
     Jobs,
+    CloudVm,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 4] = [
+    pub const ALL: [SettingsTab; 5] = [
         SettingsTab::Sources,
         SettingsTab::Runners,
         SettingsTab::BySize,
         SettingsTab::Jobs,
+        SettingsTab::CloudVm,
     ];
 
     pub fn title(self) -> &'static str {
@@ -64,6 +67,7 @@ impl SettingsTab {
             SettingsTab::Runners => "Runners",
             SettingsTab::BySize => "By size",
             SettingsTab::Jobs => "Jobs",
+            SettingsTab::CloudVm => "Cloud VM",
         }
     }
 }
@@ -217,5 +221,6 @@ fn build_settings_body(ui: &mut Ui, board: &mut Board) {
         SettingsTab::Runners => settings::runners_body(ui, board),
         SettingsTab::BySize => settings::by_size_body(ui, board),
         SettingsTab::Jobs => jobset::settings(ui, board),
+        SettingsTab::CloudVm => cloudvm::body(ui, board),
     }
 }

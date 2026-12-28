@@ -13,12 +13,10 @@ impl SpendGuard {
     pub fn hourly_vm_rate(machine_type: &str, spot: bool) -> f64 {
         let on_demand = match machine_type {
             "c3-standard-4" => 0.21,
-            "c3-standard-8" => 0.42,
-            "c3-standard-16" => 0.84,
+            "c3-standard-8" | "c2-standard-8" => 0.42,
+            "c3-standard-16" | "c2-standard-16" => 0.84,
             "c3-standard-22" => 1.15,
             "c3-standard-44" => 2.30,
-            "c2-standard-8" => 0.42,
-            "c2-standard-16" => 0.84,
             "n2-standard-8" => 0.39,
             "n2-standard-16" => 0.78,
             "e2-standard-8" => 0.27,

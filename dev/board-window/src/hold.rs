@@ -85,6 +85,12 @@ impl Holds {
             .any(|h| h.what == what && h.answered.is_none() && h.since.elapsed() >= BUSY_AFTER)
     }
 
+    pub fn in_flight(&self, what: &str) -> bool {
+        self.0
+            .iter()
+            .any(|h| h.what == what && h.answered.is_none())
+    }
+
     pub fn busy_in(&self) -> Option<Duration> {
         self.0
             .iter()

@@ -63,15 +63,12 @@ impl GcpCmd<'_> {
         state.rollover_if_needed(now);
         if cfg.validate().is_ok() {
             if let Ok(found) = self.client.get(&cfg) {
-                match found {
-                    Some(info) => {
-                        state.status = info.status;
-                        state.external_ip = info.external_ip;
-                    }
-                    None => {
-                        state.status = VmStatus::NotCreated;
-                        state.external_ip = None;
-                    }
+                if let Some(info) = found {
+                    state.status = info.status;
+                    state.external_ip = info.external_ip;
+                } else {
+                    state.status = VmStatus::NotCreated;
+                    state.external_ip = None;
                 }
                 state.save(self.state_dir)?;
             }
@@ -195,8 +192,9 @@ impl GcpCmd<'_> {
             ));
         }
         let mut cfg = GcpVmConfig::load(self.state_dir).map_err(Error::from)?;
-        for pair in rest.chunks_exact(2) {
-            apply_setting(&mut cfg, &pair[0], &pair[1])?;
+        let (pairs, _) = rest.as_chunks::<2>();
+        for [key, val] in pairs {
+            apply_setting(&mut cfg, key, val)?;
         }
         cfg.save(self.state_dir).map_err(Error::from)?;
         Ok("gcp-vm: saved config".to_string())

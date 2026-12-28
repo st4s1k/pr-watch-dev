@@ -94,6 +94,7 @@ impl GcpVmConfig {
         state_dir.join(CONFIG_FILE)
     }
 
+    #[must_use]
     pub fn normalized(&self) -> Self {
         Self {
             enabled: self.enabled,

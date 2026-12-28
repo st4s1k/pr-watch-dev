@@ -51,6 +51,7 @@ mod cloudcheck;
 mod cloudcompare;
 mod cloudsession;
 mod cloudstart;
+mod cloudvm;
 mod cmds;
 mod commit_msg_hook;
 mod control;

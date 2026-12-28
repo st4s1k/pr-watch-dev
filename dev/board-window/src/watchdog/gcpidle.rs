@@ -40,14 +40,13 @@ impl GcpIdle {
         if clean.validate().is_err() {
             return;
         }
-        let live = match w.vm_status(&clean) {
-            Ok(info) => info,
-            Err(_) => {
-                if state.status != VmStatus::Running {
-                    return;
-                }
-                None
+        let live = if let Ok(info) = w.vm_status(&clean) {
+            info
+        } else {
+            if state.status != VmStatus::Running {
+                return;
             }
+            None
         };
         let running = match &live {
             Some(info) => {
@@ -136,7 +135,6 @@ impl RealGcpIdle {
     }
 
     fn with_client<T>(
-        &self,
         run: impl FnOnce(&dyn GcpClient) -> Result<T, GcpError>,
     ) -> Result<T, GcpError> {
         let auth_http = ReqwestGceHttp::new()?;
@@ -169,11 +167,11 @@ impl GcpIdleWorld for RealGcpIdle {
     }
 
     fn vm_status(&self, cfg: &GcpVmConfig) -> Result<Option<VmInfo>, GcpError> {
-        self.with_client(|client| client.get(cfg))
+        Self::with_client(|client| client.get(cfg))
     }
 
     fn stop_vm(&self, cfg: &GcpVmConfig) -> Result<(), GcpError> {
-        self.with_client(|client| client.stop(cfg))
+        Self::with_client(|client| client.stop(cfg))
     }
 
     fn say(&self, line: &str) {
