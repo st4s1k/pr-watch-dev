@@ -8,7 +8,14 @@ pub const WORKFLOW: &str = "linux-check.yml";
 pub const BRANCHES: &str = "ci/check/";
 pub const TRAIN_BRANCH: &str = "ci/check/train";
 pub const SHIP_BRANCH: &str = "ci/check/ship";
-pub const OWN_BRANCHES: [&str; 2] = ["ci/check/own-1", "ci/check/own-2"];
+pub const OWN_BRANCHES: [&str; 6] = [
+    "ci/check/own-1",
+    "ci/check/own-2",
+    "ci/check/own-3",
+    "ci/check/own-4",
+    "ci/check/own-5",
+    "ci/check/own-6",
+];
 pub const FIND_SECS: u64 = 120;
 pub const WAIT_SECS: u64 = 35 * 60;
 pub const POLL_SECS: u64 = 15;

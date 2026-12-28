@@ -84,8 +84,8 @@ login):
 - Off-Mac Linux CI checks (`board-window/src/ship/cicheck.rs`, `.github/workflows/linux-check.yml`). `Cargo::RUST_VERSION`
   pins `1.99.1` for every check on GitHub (`.github/actions/kept-build`). Before running cargo on this Mac, the merge train
   and `Shipping` push ready commits to `ci/check/train`. While another ship leads a merge train, a check
-  pushes to `ci/check/ship` instead. Ships that wait for the train are checked alone on `ci/check/own-1` and
-  `ci/check/own-2`, and a check nobody needs any more is cancelled. `linux-check.yml` runs the steps of `Cargo::cloud_steps` in parallel jobs.
+  pushes to `ci/check/ship` instead. Ships that wait for the train are checked alone on `ci/check/own-1` through
+  `ci/check/own-6`, and a check nobody needs any more is cancelled. `linux-check.yml` runs the steps of `Cargo::cloud_steps` in parallel jobs.
   `lint` runs the app's fmt and clippy for shipped code, all targets, and the dev build on a change of the app. A change of the board alone also compiles the app's window with it there. `guard`
   runs the `codeguard` code rules for every change and reads the `lint` kept build. `dev` runs the board's fmt and
   clippy, the dev tests, and fmt, clippy and tests of the two small crates (`dev/cargo-slot` and the ticket board's

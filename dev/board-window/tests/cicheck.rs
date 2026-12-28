@@ -2839,3 +2839,58 @@ fn transient_poll_errors_before_awake_deadline_retry_and_reach_green() {
     );
     assert!(wait_late.now.get() >= WAIT_SECS);
 }
+
+#[test]
+fn own_branches_match_max_cars_and_claim_six_distinct_locks() {
+    use prw_dev::ship::train::MAX_CARS;
+    use prw_dev::ship::trylock::TryLock;
+
+    assert_eq!(OWN_BRANCHES.len(), MAX_CARS);
+    assert_eq!(
+        OWN_BRANCHES,
+        [
+            "ci/check/own-1",
+            "ci/check/own-2",
+            "ci/check/own-3",
+            "ci/check/own-4",
+            "ci/check/own-5",
+            "ci/check/own-6",
+        ]
+    );
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("cicheck-own-slots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let locks: Vec<std::path::PathBuf> = OWN_BRANCHES
+        .iter()
+        .map(|branch| {
+            let name = branch.rsplit('/').next().unwrap();
+            dir.join(format!(".{name}.lock"))
+        })
+        .collect();
+    let unique: std::collections::BTreeSet<&std::path::PathBuf> = locks.iter().collect();
+    assert_eq!(unique.len(), 6);
+    for lock in &locks {
+        assert!(
+            TryLock::take(lock),
+            "first claim failed: {}",
+            lock.display()
+        );
+    }
+    for lock in &locks {
+        assert!(
+            !TryLock::take(lock),
+            "second claim must fail while held: {}",
+            lock.display()
+        );
+    }
+    for lock in &locks {
+        TryLock::free(lock);
+        assert!(
+            !lock.exists(),
+            "lock must be removed on free: {}",
+            lock.display()
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

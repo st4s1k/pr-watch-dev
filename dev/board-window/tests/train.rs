@@ -1917,7 +1917,29 @@ fn own_start_claims_slot_before_pre_check_and_frees_on_failure() {
             &base,
         ],
     );
-    let c1 = commit_file(&wt, "crates/core/src/a.rs", "pub fn a() {}\n", "Add a");
+    fs::write(
+        wt.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/core\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(wt.join("crates/core/src")).unwrap();
+    fs::write(
+        wt.join("crates/core/Cargo.toml"),
+        "[package]\nname = \"core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::write(wt.join("crates/core/src/lib.rs"), "pub fn a( ){}\n").unwrap();
+    queueworld::git(
+        &wt,
+        &[
+            "add",
+            "Cargo.toml",
+            "crates/core/Cargo.toml",
+            "crates/core/src/lib.rs",
+        ],
+    );
+    queueworld::git(&wt, &["commit", "-q", "-m", "Add a"]);
+    let c1 = queueworld::git(&wt, &["rev-parse", "HEAD"]);
     queueworld::git(
         &w.clone,
         &[
