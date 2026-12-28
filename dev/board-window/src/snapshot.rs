@@ -124,6 +124,7 @@ pub struct Snapshot {
     pub watchdog: Arc<Watchdog>,
     pub health: Arc<Result<Option<Vec<Found>>, Error>>,
     pub github_alerts: Arc<Vec<AlertNotice>>,
+    pub gcp_vm: Arc<crate::gcp::state::GcpVmSnap>,
     pub sessions: Arc<Sessions>,
     pub log: Arc<Result<Vec<String>, Error>>,
     pub usage: Arc<Usage>,
@@ -366,6 +367,7 @@ impl Snapshot {
             watchdog: Arc::new(Watchdog::default()),
             health: Arc::new(Ok(None)),
             github_alerts: Arc::new(vec![]),
+            gcp_vm: Arc::new(crate::gcp::state::GcpVmSnap::default()),
             sessions: Arc::new(Sessions::default()),
             log: Arc::new(Err(Error::Unread("not read".into()))),
             usage: Arc::new(Usage::default()),
@@ -470,6 +472,7 @@ impl Snapshot {
             watchdog: Arc::new(watchdog_of(r)),
             health: Arc::new(health_of(r)),
             github_alerts: Arc::new(typed(r, "github_alerts")),
+            gcp_vm: Arc::new(typed(r, "gcp_vm")),
             sessions: Arc::new(sessions_of(r)),
             log: Arc::new(made(&r["log"], "log")),
             usage: Arc::new(Self::usage_of(r)),
@@ -560,6 +563,7 @@ impl Snapshot {
             && same_arc(&self.watchdog, &other.watchdog)
             && (Arc::ptr_eq(&self.health, &other.health) || same_res(&self.health, &other.health))
             && same_arc(&self.github_alerts, &other.github_alerts)
+            && same_arc(&self.gcp_vm, &other.gcp_vm)
             && same_arc(&self.sessions, &other.sessions)
             && (Arc::ptr_eq(&self.log, &other.log) || same_res(&self.log, &other.log))
             && same_arc(&self.usage, &other.usage)

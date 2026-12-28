@@ -776,6 +776,9 @@ impl CloudChecks for Real {
     }
 
     fn ci_start(&self, sha: &str, stop: &dyn Fn() -> bool) -> CiStart<'_> {
+        if let Some(started) = super::gcpci::GcpCi::start_on_real(self, sha, stop) {
+            return started;
+        }
         if !RealCi::has_github_origin(self) {
             return Err(NotStarted::Unavailable("no github origin".to_string()));
         }

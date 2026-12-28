@@ -13,6 +13,7 @@ pub mod devchecks;
 pub mod each;
 pub mod flight;
 pub mod freeze;
+pub mod gcpci;
 pub mod git;
 pub mod handpush;
 pub mod held;

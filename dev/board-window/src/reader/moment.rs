@@ -378,6 +378,11 @@ impl Moment {
             .map(|text| crate::watchdog::alerts::AlertState::of(&text).notices)
             .unwrap_or_default();
         read.insert("github_alerts".into(), json!(github_alerts));
+        let has_gcp_key = (!DevHome::in_test()
+            || std::env::var_os("PRW_SECURITY_COMMAND").is_some())
+            && crate::gcp::auth::KeyStore::new(crate::gcp::auth::SystemStore).has_key();
+        let gcp_vm = crate::gcp::state::GcpVmSnap::read(&state, has_gcp_key, now.as_second());
+        read.insert("gcp_vm".into(), json!(gcp_vm));
         read.insert("sessions".into(), json!(people));
         read.insert("log".into(), json!(lines));
         let unit = used.week_unit;

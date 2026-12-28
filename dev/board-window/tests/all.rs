@@ -94,6 +94,7 @@ mod fonts;
 mod gateask;
 mod gatebox;
 mod gcp;
+mod gcp_checks;
 mod githooks;
 mod githooks_install;
 mod github_alerts;

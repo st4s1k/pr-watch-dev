@@ -1,3 +1,4 @@
+use super::config::GcpVmConfig;
 use super::GcpError;
 use crate::cmds::files;
 use jiff::tz::TimeZone;
@@ -126,5 +127,33 @@ impl GcpVmState {
         let text = serde_json::to_string_pretty(self)?;
         files::put_unique(&Self::path(state_dir), &text)
             .map_err(|err| GcpError::Invalid(err.to_string()))
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GcpVmSnap {
+    #[serde(default)]
+    pub config: GcpVmConfig,
+    #[serde(default)]
+    pub state: GcpVmState,
+    #[serde(default)]
+    pub has_key: bool,
+}
+
+impl GcpVmSnap {
+    pub fn read(state_dir: &Path, has_key: bool, now_secs: i64) -> Self {
+        let config = GcpVmConfig::load(state_dir).unwrap_or_default();
+        let mut state = GcpVmState::load(state_dir).unwrap_or_default();
+        state.rollover_if_needed(now_secs);
+        Self {
+            config,
+            state,
+            has_key,
+        }
+    }
+
+    pub fn budget_reached(&self) -> bool {
+        let cap = self.config.normalized().monthly_cap_usd;
+        self.state.budget_reached || (cap > 0.0 && self.state.estimated_usd >= cap)
     }
 }

@@ -318,6 +318,7 @@ impl StopAll<'_> {
             self.keep(&w.ends.work(&name), &name, STOPPED_BY_YOU);
         }
         self.tests_off(&Self::stamp_of(&w.ends.now()));
+        crate::watchdog::gcpidle::GcpIdle::stop_now_best_effort(w.tools);
         self.append(STOPPED, &format!("ended {}", Self::stamp_of(&w.ends.now())));
         self.say(
             "everything ended (stopped by you); Start (prw-dev run start) starts it all again",

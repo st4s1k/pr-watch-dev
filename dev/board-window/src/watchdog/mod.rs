@@ -7,6 +7,7 @@ pub mod daily;
 pub mod dark;
 pub mod doctor;
 pub mod flowlook;
+pub mod gcpidle;
 pub mod handover;
 pub mod health;
 pub mod healthlook;

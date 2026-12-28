@@ -2,6 +2,7 @@ use super::alerts::{GithubAlerts, RealAlerts};
 use super::clock::Clock;
 use super::daily::Daily;
 use super::dark::Dark;
+use super::gcpidle::{GcpIdle, RealGcpIdle};
 use super::health::Health;
 use super::releases::Releases;
 use super::sessions::Sessions;
@@ -495,6 +496,10 @@ impl Health for Real {
 
     fn sonar_net(&self) {
         SonarNet::run(&mut RealSonar::at(&self.tools));
+    }
+
+    fn gcp_idle(&self) {
+        GcpIdle::tick(&RealGcpIdle::at(&self.tools, false));
     }
 }
 

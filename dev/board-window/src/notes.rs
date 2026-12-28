@@ -197,6 +197,22 @@ fn notes(b: &Board) -> Vec<Note> {
             links,
         });
     }
+    if snap.gcp_vm.budget_reached() {
+        let cap = snap.gcp_vm.config.normalized().monthly_cap_usd;
+        let month = if snap.gcp_vm.state.month.is_empty() {
+            "current"
+        } else {
+            snap.gcp_vm.state.month.as_str()
+        };
+        all.push(Note::keyed(
+            Some(format!("gcp-budget:{month}")),
+            format!(
+                "GCP VM monthly spend cap reached (${:.2} of ${cap:.2}); checks fall back to GitHub CI",
+                snap.gcp_vm.state.estimated_usd
+            ),
+            Tone::Amber,
+        ));
+    }
     all.retain(|n| !b.seen.has(&n.key));
     all
 }

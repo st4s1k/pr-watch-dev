@@ -41,6 +41,7 @@ pub mod refactoraudit;
 pub mod refactorfind;
 pub mod releasebuild;
 pub mod releasecut;
+pub mod remotecargo;
 pub mod replycheck;
 pub mod say;
 pub mod screenguard;
@@ -116,6 +117,7 @@ pub const HELP: &[(&str, &str, &str)] = &[
     ("windows-test", "<worktree> '<nextest filter>'", "the chosen tests of the folder's HEAD on GitHub's Windows: linux-test with a filter, on a branch windows-test/<lane>-<folder>-<hash> and in the pr-watch-session prw-windows-test-<lane>-<folder>-<hash>. Same waiting, last lines (Windows: green, ...) and exit codes. GitHub refuses the dispatch (422) while the folder's rust.yml has no inputs: rebase onto main first. The whole log of the last run is in state/prw-windows-test-<lane>-<folder>-<hash>.out."),
     ("release-build", releasebuild::ARGS, releasebuild::HELP),
     ("gcp", gcp::ARGS, gcp::HELP),
+    ("remote-cargo", remotecargo::ARGS, remotecargo::HELP),
     ("refactor-find", "[--now | start]", "the Refactor finder pass: runs a daily code-quality diff scan of the last 24 h on origin/main across crates/ and dev/ (even when the Refactor lane is full), fills the Refactor lane to 3 from code-health measures when under 3, and runs a weekly deep read of the three worst app or dev crates (Refactor finder in Jobs). --now bypasses the 24 h diff cooldown. start: the devboard's Run now in session pr-watch-finder."),
     ("optimizer", "[start]", "the daily Optimizer pass: updates state/perf-scorecard.json, checks shipped fixes, opens S-bug tools items for failing steps and hook refusals, digs the top bottleneck, and auto-queues up to 2 dev-only tools items at high priority (Optimizer in Jobs). start: the devboard's Run now in session pr-watch-optimizer."),
     ("tests", "", "the tests job: each new release tested beside the builds, one at a time; what still fails in the rerun is queued for the tests runner.\nIts state is in state/tests-job.json. start starts it."),
@@ -317,6 +319,7 @@ fn on_another_machine(name: &str, tools: &Path, args: &[String]) -> Option<i32> 
         "linux-test" => Some(systemtest::System::Linux.main(tools, args)),
         "windows-test" => Some(systemtest::System::Windows.main(tools, args)),
         "release-build" => Some(releasebuild::main(tools, args)),
+        "remote-cargo" => Some(remotecargo::main(tools, args)),
         _ => None,
     }
 }
