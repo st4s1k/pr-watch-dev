@@ -427,14 +427,27 @@ fn gce_create_payload_and_firewall_enforce_security_spot_and_startup_timer() {
         json!([{"IPProtocol": "tcp", "ports": ["22"]}])
     );
     assert_eq!(fw["direction"], "INGRESS");
+    assert!(fw["description"]
+        .as_str()
+        .unwrap()
+        .contains("managed-by: pr-watch-dev"));
 
     assert_eq!(recorded[2].method, "POST");
     let body: Value = serde_json::from_str(recorded[2].body.as_deref().unwrap()).unwrap();
+    let expected_labels = json!({
+        "managed-by": "pr-watch-dev",
+        "component": "linux-check"
+    });
+    assert_eq!(body["labels"], expected_labels);
     assert_eq!(body["serviceAccounts"], json!([]));
     assert_eq!(body["scheduling"]["provisioningModel"], "SPOT");
-    assert_eq!(body["disks"][0]["autoDelete"], json!(false));
+    assert_eq!(body["disks"][0]["autoDelete"], json!(true));
     assert_eq!(body["disks"][0]["diskSizeGb"], Value::Null);
     assert_eq!(body["disks"][0]["initializeParams"]["diskSizeGb"], "100");
+    assert_eq!(
+        body["disks"][0]["initializeParams"]["labels"],
+        expected_labels
+    );
     assert!(body["disks"][0]["initializeParams"]["diskType"]
         .as_str()
         .unwrap()
@@ -451,6 +464,42 @@ fn gce_create_payload_and_firewall_enforce_security_spot_and_startup_timer() {
     assert!(startup.contains("OnUnitActiveSec=2min"));
     assert!(startup.contains("LIMIT_SECS=780"));
     assert!(startup.contains("/sbin/poweroff"));
+}
+
+#[test]
+fn gce_delete_removes_instance_and_ssh_firewall_rule() {
+    let cfg = GcpVmConfig {
+        enabled: true,
+        project: "my-prw-project".to_string(),
+        zone: "europe-west4-a".to_string(),
+        instance_name: "prw-linux-check".to_string(),
+        ..GcpVmConfig::default()
+    };
+    let http = FakeGceHttp::with_responses(vec![
+        HttpResponse {
+            status: 200,
+            body: "{}".to_string(),
+        },
+        HttpResponse {
+            status: 404,
+            body: "{}".to_string(),
+        },
+    ]);
+    let requests = Arc::clone(&http.requests);
+    let client = ComputeClient::new(http, StaticToken("bearer-2".to_string()));
+
+    client.delete(&cfg).unwrap();
+
+    let recorded = requests.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[0].method, "DELETE");
+    assert!(recorded[0]
+        .url
+        .ends_with("/zones/europe-west4-a/instances/prw-linux-check"));
+    assert_eq!(recorded[1].method, "DELETE");
+    assert!(recorded[1]
+        .url
+        .ends_with(&format!("/global/firewalls/{FIREWALL_RULE_NAME}")));
 }
 
 #[test]

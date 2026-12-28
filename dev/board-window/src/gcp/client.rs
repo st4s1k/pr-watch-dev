@@ -10,6 +10,8 @@ use std::time::Duration;
 pub const COMPUTE_API_BASE: &str = "https://compute.googleapis.com/compute/v1";
 pub const VM_NETWORK_TAG: &str = "prw-linux-check";
 pub const FIREWALL_RULE_NAME: &str = "prw-linux-check-ssh";
+pub const RESOURCE_LABEL_MANAGED_BY: &str = "pr-watch-dev";
+pub const RESOURCE_LABEL_COMPONENT: &str = "linux-check";
 pub const REMOTE_ROOT: &str = "/var/lib/prw-check";
 pub const REMOTE_HEARTBEAT: &str = "/var/lib/prw-check/heartbeat";
 pub const REMOTE_TARGET_DIR: &str = "/var/lib/prw-check/target";
@@ -246,9 +248,14 @@ systemctl enable --now prw-idle-poweroff.timer
                 "onHostMaintenance": "MIGRATE"
             })
         };
+        let labels = json!({
+            "managed-by": RESOURCE_LABEL_MANAGED_BY,
+            "component": RESOURCE_LABEL_COMPONENT
+        });
         json!({
             "name": clean.instance_name,
             "machineType": format!("zones/{}/machineTypes/{}", clean.zone, clean.machine_type),
+            "labels": labels.clone(),
             "serviceAccounts": [],
             "tags": {
                 "items": [VM_NETWORK_TAG]
@@ -256,12 +263,13 @@ systemctl enable --now prw-idle-poweroff.timer
             "disks": [
                 {
                     "boot": true,
-                    "autoDelete": false,
+                    "autoDelete": true,
                     "type": "PERSISTENT",
                     "initializeParams": {
                         "diskSizeGb": clean.disk_gb.to_string(),
                         "diskType": format!("zones/{}/diskTypes/pd-ssd", clean.zone),
-                        "sourceImage": "projects/ubuntu-os-cloud/global/images/family/ubuntu-2404-lts-amd64"
+                        "sourceImage": "projects/ubuntu-os-cloud/global/images/family/ubuntu-2404-lts-amd64",
+                        "labels": labels
                     }
                 }
             ],
@@ -303,6 +311,7 @@ systemctl enable --now prw-idle-poweroff.timer
     pub fn firewall_payload() -> Value {
         json!({
             "name": FIREWALL_RULE_NAME,
+            "description": format!("managed-by: {RESOURCE_LABEL_MANAGED_BY} (SSH access for PR Watch Linux build VM)"),
             "direction": "INGRESS",
             "network": "global/networks/default",
             "allowed": [
@@ -441,12 +450,20 @@ impl<H: GceHttp, T: TokenProvider> GcpClient for ComputeClient<H, T> {
     fn delete(&self, cfg: &GcpVmConfig) -> Result<(), GcpError> {
         cfg.validate()?;
         let resp = self.call("DELETE", &Self::instance_url(cfg), None)?;
-        if (200..300).contains(&resp.status) || resp.status == 404 {
+        if !(200..300).contains(&resp.status) && resp.status != 404 {
+            return Err(GcpError::Http {
+                status: resp.status,
+                body: resp.body,
+            });
+        }
+        let fw_url = format!("{}/{FIREWALL_RULE_NAME}", Self::firewalls_url(cfg));
+        let fw_resp = self.call("DELETE", &fw_url, None)?;
+        if (200..300).contains(&fw_resp.status) || fw_resp.status == 404 {
             return Ok(());
         }
         Err(GcpError::Http {
-            status: resp.status,
-            body: resp.body,
+            status: fw_resp.status,
+            body: fw_resp.body,
         })
     }
 
