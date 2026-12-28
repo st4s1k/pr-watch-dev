@@ -88,11 +88,17 @@ impl GceHttp for ReqwestGceHttp {
     ) -> Result<HttpResponse, GcpError> {
         let parsed = reqwest::Method::from_bytes(method.as_bytes())
             .map_err(|err| GcpError::Invalid(err.to_string()))?;
+        let needs_empty_body = matches!(
+            parsed,
+            reqwest::Method::POST | reqwest::Method::PUT | reqwest::Method::PATCH
+        );
         let mut req = self.client.request(parsed, url).bearer_auth(bearer);
         if let Some(payload) = body {
             req = req
                 .header("content-type", "application/json")
                 .body(payload.to_string());
+        } else if needs_empty_body {
+            req = req.header("content-length", "0").body(String::new());
         }
         let resp = req
             .send()
@@ -349,6 +355,47 @@ systemctl enable --now prw-idle-poweroff.timer
         )
     }
 
+    fn zone_operation_url(cfg: &GcpVmConfig, op_name: &str) -> String {
+        let clean = cfg.normalized();
+        format!(
+            "{COMPUTE_API_BASE}/projects/{}/zones/{}/operations/{op_name}",
+            clean.project, clean.zone
+        )
+    }
+
+    fn wait_zone_operation(&self, cfg: &GcpVmConfig, initial_body: &str) -> Result<(), GcpError> {
+        let Ok(mut op) = serde_json::from_str::<Value>(initial_body) else {
+            return Ok(());
+        };
+        check_operation_error(&op)?;
+        let Some(name) = op["name"].as_str().filter(|s| !s.trim().is_empty()) else {
+            return Ok(());
+        };
+        let op_name = name.to_string();
+        let url = Self::zone_operation_url(cfg, &op_name);
+        for _ in 0..30 {
+            if op["status"].as_str() == Some("DONE") {
+                return check_operation_error(&op);
+            }
+            let resp = self.call("GET", &url, None)?;
+            if !(200..300).contains(&resp.status) {
+                return Err(GcpError::Http {
+                    status: resp.status,
+                    body: resp.body,
+                });
+            }
+            op = serde_json::from_str(&resp.body)?;
+            check_operation_error(&op)?;
+            if op["status"].as_str() == Some("DONE") {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        Err(GcpError::Network(format!(
+            "GCP zone operation {op_name} did not finish in time"
+        )))
+    }
+
     fn call(
         &self,
         method: &str,
@@ -362,6 +409,20 @@ systemctl enable --now prw-idle-poweroff.timer
         };
         self.http.request(method, url, &bearer, encoded.as_deref())
     }
+}
+
+pub fn check_operation_error(op: &Value) -> Result<(), GcpError> {
+    if op.get("error").is_none() || op["error"].is_null() {
+        return Ok(());
+    }
+    let status = op["httpErrorStatusCode"]
+        .as_u64()
+        .and_then(|code| u16::try_from(code).ok())
+        .unwrap_or(400);
+    Err(GcpError::Http {
+        status,
+        body: op.to_string(),
+    })
 }
 
 pub fn parse_vm_info(body: &str) -> Result<VmInfo, GcpError> {
@@ -398,7 +459,7 @@ impl<H: GceHttp, T: TokenProvider> GcpClient for ComputeClient<H, T> {
         let payload = Self::create_payload(cfg, ssh_pub_key);
         let resp = self.call("POST", &Self::instances_url(cfg), Some(&payload))?;
         if (200..300).contains(&resp.status) {
-            return Ok(());
+            return self.wait_zone_operation(cfg, &resp.body);
         }
         Err(GcpError::Http {
             status: resp.status,

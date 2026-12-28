@@ -627,3 +627,115 @@ fn cli_dispatches_status_create_start_stop_delete_and_enforces_budget() {
     assert!(cmd.run(&["start".to_string()]).is_err());
     assert!(cmd.run(&["create".to_string()]).is_err());
 }
+
+#[test]
+fn reqwest_empty_post_sends_content_length_zero() {
+    use prw_dev::gcp::client::ReqwestGceHttp;
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 2048];
+        let n = stream.read(&mut buf).unwrap();
+        let req = String::from_utf8_lossy(&buf[..n]).to_string();
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+        req
+    });
+
+    let http = ReqwestGceHttp::new().unwrap();
+    let url = format!("http://{addr}/projects/p/zones/z/instances/i/stop");
+    let resp = http.request("POST", &url, "tok", None).unwrap();
+    assert_eq!(resp.status, 200);
+
+    let raw = server.join().unwrap().to_ascii_lowercase();
+    assert!(
+        raw.contains("content-length: 0"),
+        "empty POST must send Content-Length: 0, saw:\n{raw}"
+    );
+}
+
+#[test]
+fn gce_create_polls_zone_operation_and_propagates_operation_error() {
+    let cfg = GcpVmConfig {
+        enabled: true,
+        project: "my-prw-project".to_string(),
+        zone: "europe-west4-a".to_string(),
+        instance_name: "prw-linux-check".to_string(),
+        ..GcpVmConfig::default()
+    };
+    let http = FakeGceHttp::with_responses(vec![
+        HttpResponse {
+            status: 200,
+            body: json!({
+                "name": "operation-123",
+                "status": "RUNNING"
+            })
+            .to_string(),
+        },
+        HttpResponse {
+            status: 200,
+            body: json!({
+                "name": "operation-123",
+                "status": "DONE",
+                "httpErrorStatusCode": 403,
+                "error": {
+                    "errors": [{
+                        "code": "QUOTA_EXCEEDED",
+                        "message": "Quota 'C2_CPUS' exceeded. Limit: 8.0"
+                    }]
+                }
+            })
+            .to_string(),
+        },
+    ]);
+    let requests = Arc::clone(&http.requests);
+    let client = ComputeClient::new(http, StaticToken("bearer-op".to_string()));
+
+    let err = client
+        .create(
+            &cfg,
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyForPrwDevUnitTestsOnly123456 prw",
+        )
+        .unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("403"), "{msg}");
+    assert!(msg.contains("QUOTA_EXCEEDED"), "{msg}");
+
+    let recorded = requests.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[1].method, "GET");
+    assert!(recorded[1]
+        .url
+        .ends_with("/zones/europe-west4-a/operations/operation-123"));
+}
+
+#[test]
+fn gcp_http_error_summarizes_html_and_json_bodies() {
+    let html_err = GcpError::Http {
+        status: 411,
+        body: "<!DOCTYPE html><html lang=en><style>*{margin:0}</style><title>Error 411 (Length Required)</title><p><b>411.</b> POST requests require a <code>Content-length</code> header.</p></html>".to_string(),
+    };
+    let rendered = html_err.to_string();
+    assert!(!rendered.contains("<style>"), "{rendered}");
+    assert!(!rendered.contains("margin:0"), "{rendered}");
+    assert!(rendered.contains("Content-length"), "{rendered}");
+    assert!(rendered.len() <= 230, "{rendered}");
+
+    let json_err = GcpError::Http {
+        status: 400,
+        body: json!({
+            "error": {
+                "code": 400,
+                "message": "Invalid machine type"
+            }
+        })
+        .to_string(),
+    };
+    assert_eq!(
+        json_err.to_string(),
+        "GCP API HTTP 400: Invalid machine type"
+    );
+}

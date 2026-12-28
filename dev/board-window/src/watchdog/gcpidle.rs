@@ -59,6 +59,7 @@ impl GcpIdle {
         if !running {
             state.started_at_ts = None;
             state.last_billed_ts = None;
+            state.last_error = None;
             w.save_state(&state);
             return;
         }

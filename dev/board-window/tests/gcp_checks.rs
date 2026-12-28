@@ -451,6 +451,39 @@ fn watchdog_idle_tick_stops_after_idle_minutes_or_stop_all_and_updates_spend() {
     GcpIdle::tick(&stop_all_world);
     assert_eq!(*stop_all_world.stop_calls.lock().unwrap(), 1);
     assert_eq!(stop_all_world.load_state().status, VmStatus::Stopped);
+
+    let cleared_world = FakeIdleWorld {
+        now: AtomicI64::new(start + 900),
+        cfg: GcpVmConfig {
+            enabled: false,
+            project: "prw-test".to_string(),
+            idle_minutes: 10,
+            ..GcpVmConfig::default()
+        },
+        state: Mutex::new(GcpVmState {
+            month: GcpVmState::month_key(start),
+            status: VmStatus::Running,
+            started_at_ts: Some(start),
+            last_active_ts: Some(start),
+            last_billed_ts: Some(start + 840),
+            external_ip: Some("34.120.2.9".to_string()),
+            last_error: Some("GCP API HTTP 411: Length Required".to_string()),
+            ..GcpVmState::default()
+        }),
+        stopped_all: Mutex::new(false),
+        vm: Mutex::new(Some(VmInfo {
+            name: "prw-linux-check".to_string(),
+            status: VmStatus::Stopped,
+            external_ip: None,
+            preempted: false,
+        })),
+        stop_calls: Mutex::new(0),
+        said: Mutex::new(Vec::new()),
+    };
+    GcpIdle::tick(&cleared_world);
+    let after = cleared_world.load_state();
+    assert_eq!(after.status, VmStatus::Stopped);
+    assert_eq!(after.last_error, None);
 }
 
 #[test]
