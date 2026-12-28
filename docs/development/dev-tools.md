@@ -704,6 +704,8 @@ The disk filled twice in three days. About 40 cargo `target/` folders held 190 G
   rules. It keeps `dev/board-window/target/release` and skips only a target that a running process works in or names.
   It also prunes clean detached non-runner worktrees under the work folder that are idle for over 24 hours and have no
   active state or process.
+  It also deletes old `release-*` unpack folders under `~/.pr-watch-dev/leak-scan/rewrite/made/`. It keeps the 2 newest
+  folders and any folder modified within 2 hours.
   Under 30 GB free on the main disk a folder where only a `prw-dev run ship` of the commit it holds waits, with no unsaved edit (the ship and the shells
   above it are no use of the folder), goes too, hand hold or not, except its `dev/board-window/target/release`, so a red ship
   starts again. A cargo, rustc or test program in the folder keeps it.

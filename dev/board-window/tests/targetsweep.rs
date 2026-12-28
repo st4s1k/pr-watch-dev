@@ -1451,3 +1451,124 @@ fn tools_fix_is_held_while_tools_is_in_flight_and_freed_after() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn leak_release(made: &Path, name: &str, hours: u64) -> PathBuf {
+    let dir = made.join(name);
+    put(&dir.join("unpacked/app.bin"), "x");
+    age_tree(&dir, hours);
+    dir
+}
+
+#[test]
+fn leak_scan_sweep_keeps_two_newest_and_deletes_older_release_folders() {
+    let dir = temp("leak-scan-old");
+    let tools = dir.join("clone/dev");
+    let made = tools.join("leak-scan/rewrite/made");
+    let runs = [
+        leak_release(&made, "release-1", 10),
+        leak_release(&made, "release-2", 8),
+        leak_release(&made, "release-3", 6),
+        leak_release(&made, "release-4", 4),
+        leak_release(&made, "release-5", 3),
+    ];
+
+    let said = TargetSweep::net_at(&idle(0), &tools, &[dir.join("work")]);
+
+    assert!(!runs[0].exists(), "oldest release deleted");
+    assert!(!runs[1].exists(), "second oldest release deleted");
+    assert!(!runs[2].exists(), "third oldest release deleted");
+    assert!(runs[3].exists(), "second newest release kept");
+    assert!(runs[4].exists(), "newest release kept");
+    assert!(
+        said.contains("target-sweep: deleted 3 old leak-scan release folders, ")
+            && said.contains(" GB freed"),
+        "{said}"
+    );
+    assert!(
+        log(&tools)
+            .iter()
+            .any(|l| l.contains("target-sweep: deleted 3 old leak-scan release folders, ")),
+        "{:?}",
+        log(&tools)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn leak_scan_sweep_keeps_active_runs_modified_within_two_hours() {
+    let dir = temp("leak-scan-active");
+    let tools = dir.join("clone/dev");
+    let made = tools.join("leak-scan/rewrite/made");
+    let active_a = leak_release(&made, "release-a", 1);
+    let active_b = leak_release(&made, "release-b", 5);
+    put(&active_b.join("sub/fresh.bin"), "live");
+    let active_c = leak_release(&made, "release-c", 0);
+    let active_d = leak_release(&made, "release-d", 6);
+    fs::File::open(active_d.join("unpacked/app.bin"))
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(600))
+        .unwrap();
+
+    let said = TargetSweep::net_at(&idle(0), &tools, &[dir.join("work")]);
+
+    for kept in [&active_a, &active_b, &active_c, &active_d] {
+        assert!(kept.exists(), "active run stays: {}", kept.display());
+    }
+    assert!(said.is_empty(), "{said}");
+    assert!(log(&tools).is_empty(), "{:?}", log(&tools));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn leak_scan_sweep_leaves_other_entries_and_symlinks_untouched_and_handles_missing_dir() {
+    let dir = temp("leak-scan-safe");
+    let tools = dir.join("clone/dev");
+
+    let empty = TargetSweep::net_at(&idle(0), &tools, &[dir.join("work")]);
+    assert!(empty.is_empty(), "{empty}");
+    assert!(log(&tools).is_empty(), "{:?}", log(&tools));
+
+    let made = tools.join("leak-scan/rewrite/made");
+    let files = [
+        "files.json",
+        "gitleaks.json",
+        "index",
+        "marks",
+        "messages.json",
+        "paths.json",
+        "words-hits.tsv",
+        "release-notes.txt",
+    ];
+    for name in files {
+        put(&made.join(name), "keep");
+    }
+    let other_dir = made.join("other-dir");
+    put(&other_dir.join("keep.txt"), "keep");
+    age_tree(&other_dir, 10);
+
+    let external = dir.join("external-release");
+    put(&external.join("keep.txt"), "keep");
+    age_tree(&external, 10);
+    let link = made.join("release-link");
+    std::os::unix::fs::symlink(&external, &link).unwrap();
+
+    let r1 = leak_release(&made, "release-1", 10);
+    let r2 = leak_release(&made, "release-2", 8);
+    let r3 = leak_release(&made, "release-3", 6);
+
+    let said = TargetSweep::net_at(&idle(2), &tools, &[dir.join("work")]);
+
+    assert!(!r1.exists(), "oldest release deleted");
+    assert!(r2.exists() && r3.exists(), "two newest releases kept");
+    for name in files {
+        assert!(made.join(name).is_file(), "{name} stays");
+    }
+    assert!(other_dir.join("keep.txt").is_file(), "other dir stays");
+    assert!(link.symlink_metadata().is_ok(), "symlink stays");
+    assert!(external.join("keep.txt").is_file(), "symlink target stays");
+    assert!(
+        said.contains("target-sweep: deleted 1 old leak-scan release folder, "),
+        "{said}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

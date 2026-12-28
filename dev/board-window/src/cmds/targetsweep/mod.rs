@@ -1,5 +1,6 @@
 pub(crate) mod busy;
 pub(crate) mod disk;
+mod leakscan;
 mod room;
 mod worktrees;
 mod world;
@@ -506,6 +507,13 @@ impl TargetSweep {
         if let Err(why) = fs::write(&mark, "") {
             say(tools, &format!("target-sweep: {}: {why}", mark.display()));
         }
+        let leak_said = leakscan::LeakScan::sweep(tools, now);
+        let room = if leak_said.is_empty() {
+            room
+        } else {
+            Room::read(w, tools)
+        };
+        said.extend(leak_said);
         let mut seen: Option<Busy> = None;
         let mut entries = Self::folder_candidates(w, tools, places, room.main < LOW_GB, &mut seen);
         entries.extend(Self::clone_candidates(w, tools, &mut seen));
