@@ -243,7 +243,7 @@ impl HandPush {
         } else {
             SlotWait::Block
         };
-        let fallback = match Push::quick_checked(clock, release, sha, &checks, wait) {
+        let fallback = match Push::quick_checked(clock, git, release, sha, &checks, wait) {
             Ok(QuickEnd::Passed) => Steps::Rest,
             Ok(QuickEnd::Skipped) => Steps::All,
             Err(broke) => {

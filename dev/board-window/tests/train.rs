@@ -108,10 +108,10 @@ impl FakeTrain {
             TrainCheck::Red {
                 bad: vec!["clippy".to_string()],
                 log: "/t/train.log".to_string(),
-                failing: Failing::Cargo(Checks {
+                failing: Failing::Cargo(Box::new(Checks {
                     app: true,
                     ..Checks::default()
-                }),
+                })),
             }
         } else {
             TrainCheck::Green
@@ -322,10 +322,10 @@ fn red_alone(id: &str) -> Own {
     Own::Red(RedFail {
         bad: vec![format!("{id} alone")],
         log: format!("/t/{id}.log"),
-        failing: Failing::Cargo(Checks {
+        failing: Failing::Cargo(Box::new(Checks {
             devboard: true,
             ..Checks::default()
-        }),
+        })),
     })
 }
 
@@ -334,10 +334,10 @@ fn failed_alone(id: &str, sha: &str) -> TrainResult {
         sha: sha.to_string(),
         bad: vec![format!("{id} alone")],
         log: format!("/t/{id}.log"),
-        failing: Failing::Cargo(Checks {
+        failing: Failing::Cargo(Box::new(Checks {
             devboard: true,
             ..Checks::default()
-        }),
+        })),
     }
 }
 
@@ -557,10 +557,10 @@ fn red_clippy() -> TrainCheck {
     TrainCheck::Red {
         bad: vec!["clippy".to_string()],
         log: "/t/train.log".to_string(),
-        failing: Failing::Cargo(Checks {
+        failing: Failing::Cargo(Box::new(Checks {
             app: true,
             ..Checks::default()
-        }),
+        })),
     }
 }
 
@@ -2372,7 +2372,7 @@ fn train_check_ci_stops_before_ci_when_quick_fails() {
     }];
     let mac_checks = Checks {
         app: true,
-        needs_macos: true,
+        platform: prw_dev::ship::cargo::Platform::MacOs,
         ..Default::default()
     };
     let red = shipkit::with_kit(&mut w, |c| {
@@ -2383,7 +2383,7 @@ fn train_check_ci_stops_before_ci_when_quick_fails() {
         Ok(TrainCheck::Red {
             bad: vec!["clippy".into()],
             log: "/t/sessions/cargo.log".into(),
-            failing: Failing::Cargo(mac_checks.clone()),
+            failing: Failing::Cargo(Box::new(mac_checks.clone())),
         })
     );
     assert!(w.ci_calls.is_empty(), "{:?}", w.ci_calls);
@@ -2424,20 +2424,379 @@ fn own_quick_check_returns_red_before_own_start() {
         app: true,
         ..Default::default()
     };
-    let red = shipkit::with_kit(&mut w, |c| OwnReal::quick_for_own(c, c, "car1", &checks));
+    let red = shipkit::with_kit(&mut w, |c| OwnReal::quick_for_own(c, c, c, "car1", &checks));
     assert_eq!(
         red,
         Err(Some(Own::Red(RedFail {
             bad: vec!["fmt".into()],
             log: "/t/sessions/cargo.log".into(),
-            failing: Failing::Cargo(checks.clone()),
+            failing: Failing::Cargo(Box::new(checks.clone())),
         })))
     );
     assert!(w.ci_calls.is_empty(), "{:?}", w.ci_calls);
     assert_eq!(w.steps_of("cargo"), ["cargo fmt car1"]);
 
     let mut ok = shipkit::kit();
-    let passed = shipkit::with_kit(&mut ok, |c| OwnReal::quick_for_own(c, c, "car2", &checks));
+    let passed = shipkit::with_kit(&mut ok, |c| {
+        OwnReal::quick_for_own(c, c, c, "car2", &checks)
+    });
     assert_eq!(passed, Ok(()));
     assert_eq!(ok.steps_of("cargo"), ["cargo fmt car2"]);
+}
+
+#[test]
+fn own_quick_check_skips_when_slots_busy_and_records_quick_checked_on_pass() {
+    let checks = Checks {
+        app: true,
+        platform: prw_dev::ship::cargo::Platform::MacOs,
+        ..Default::default()
+    };
+
+    let mut busy = shipkit::kit();
+    busy.busy_slots = 2;
+    let skipped = shipkit::with_kit(&mut busy, |c| {
+        OwnReal::quick_for_own(c, c, c, "car-busy", &checks)
+    });
+    assert_eq!(skipped, Ok(()));
+    assert!(
+        busy.quick_checked.is_empty(),
+        "skipped quick check must not mark quick_checked: {:?}",
+        busy.quick_checked
+    );
+
+    let mut free = shipkit::kit();
+    let passed = shipkit::with_kit(&mut free, |c| {
+        OwnReal::quick_for_own(c, c, c, "car-free", &checks)
+    });
+    assert_eq!(passed, Ok(()));
+    assert_eq!(free.steps_of("cargo"), ["cargo quick car-free"]);
+    assert_eq!(free.quick_checked, ["car-free"]);
+
+    let repeat = shipkit::with_kit(&mut free, |c| {
+        OwnReal::quick_for_own(c, c, c, "car-free", &checks)
+    });
+    assert_eq!(repeat, Ok(()));
+    assert_eq!(
+        free.steps_of("cargo"),
+        ["cargo quick car-free"],
+        "already quick_checked sha must not rerun quick"
+    );
+}
+
+#[test]
+fn train_skips_quick_crate_tests_for_own_running_or_quick_checked_car_unless_two_cars_share_crate()
+{
+    use prw_dev::ship::cargo::Cargo;
+    use prw_dev::ship::steps::Steps;
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut tip_checked = shipkit::kit();
+    tip_checked.quick_checked = vec!["tip-done".into()];
+    tip_checked.ci_checks = vec![CiOutcome::Green {
+        tree: "tree1".into(),
+    }];
+    let mac = Checks {
+        app: true,
+        platform: prw_dev::ship::cargo::Platform::MacOs,
+        ..Default::default()
+    };
+    let green = shipkit::with_kit(&mut tip_checked, |c| {
+        TrainReal::check_ci(c, c, c, "tip-done", mac, &|| false)
+    });
+    assert_eq!(green, Ok(TrainCheck::Green));
+    assert_eq!(tip_checked.steps_of("cargo"), ["cargo fmt tip-done"]);
+
+    let car_a = Checks::of(&[
+        "dev/board-window/src/tray/mod.rs".to_string(),
+        "crates/features/pr/src/lib.rs".to_string(),
+        "skills-prw/pr-review/SKILL.md".to_string(),
+    ]);
+    let car_b = Checks::of(&["dev/cargo-slot/src/lib.rs".to_string()]);
+    let mut combined = Checks::of(&[
+        "dev/board-window/src/tray/mod.rs".to_string(),
+        "crates/features/pr/src/lib.rs".to_string(),
+        "skills-prw/pr-review/SKILL.md".to_string(),
+        "dev/cargo-slot/src/lib.rs".to_string(),
+    ]);
+    combined.skip_covered_quick(&[(car_a.clone(), true), (car_b, false)]);
+    assert_eq!(combined.skip_quick.crates, ["dev/board-window"]);
+    assert_eq!(combined.skip_quick.touched, ["crates/features/pr"]);
+    assert!(combined.skip_quick.skills);
+
+    let car_c = Checks::of(&["dev/board-window/src/app.rs".to_string()]);
+    let mut shared = Checks::of(&[
+        "dev/board-window/src/tray/mod.rs".to_string(),
+        "dev/board-window/src/app.rs".to_string(),
+    ]);
+    shared.skip_covered_quick(&[(car_a, true), (car_c, true)]);
+    assert!(
+        shared.skip_quick.crates.is_empty(),
+        "crate touched by two cars must still run quick tests: {:?}",
+        shared.skip_quick.crates
+    );
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("train-skip-quick-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let (cargo, calls) = (dir.join("cargo"), dir.join("calls"));
+    let meta = json!({
+        "workspace_root": dir.display().to_string(),
+        "packages": [
+            {"name": "prw-pr", "manifest_path": dir.join("crates/features/pr/Cargo.toml").display().to_string(), "features": {}},
+            {"name": "prw-guard", "manifest_path": dir.join("crates/features/guard/Cargo.toml").display().to_string(), "features": {}},
+            {"name": "codeguard", "manifest_path": dir.join("crates/codeguard/Cargo.toml").display().to_string(), "features": {}}
+        ]
+    });
+    fs::write(dir.join("meta.json"), meta.to_string()).unwrap();
+    fs::write(
+        &cargo,
+        "#!/bin/sh\nif [ \"$1\" = metadata ]; then cat \"${0%/*}/meta.json\"; exit 0; fi\necho \"$*\" >> \"${0%/*}/calls\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let old_cargo = std::env::var_os("CARGO");
+    std::env::set_var("CARGO", &cargo);
+    let run_steps = |steps: Steps| -> Vec<String> {
+        fs::write(&calls, "").unwrap();
+        let bad = Cargo {
+            root: &dir,
+            log: &dir.join("cargo.log"),
+            program: &cargo,
+        }
+        .run_only(steps, &combined, &mut |run| run(), &mut |_| {});
+        assert!(bad.is_empty(), "{bad:?}");
+        fs::read_to_string(&calls)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    };
+    let quick = run_steps(Steps::Quick);
+    let rest = run_steps(Steps::Rest);
+    match old_cargo {
+        Some(v) => std::env::set_var("CARGO", v),
+        None => std::env::remove_var("CARGO"),
+    }
+    assert!(
+        !quick
+            .iter()
+            .any(|c| c == "nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml"),
+        "covered board-window test must be skipped in quick: {quick:?}"
+    );
+    assert!(
+        quick
+            .iter()
+            .any(|c| c == "nextest run --no-fail-fast --manifest-path dev/cargo-slot/Cargo.toml"),
+        "uncovered cargo-slot test must still run in quick: {quick:?}"
+    );
+    assert!(
+        !quick.iter().any(|c| c.contains("package(=prw-pr)")),
+        "covered touched crate test must be skipped in quick: {quick:?}"
+    );
+    assert!(
+        !quick.iter().any(|c| c.contains("package(=prw-guard)")),
+        "covered skills guard test must be skipped in quick: {quick:?}"
+    );
+    assert!(
+        rest.iter().any(|c| c.contains("rdeps(=prw-pr)")),
+        "rest must keep full checks.touched rdeps narrowing: {rest:?}"
+    );
+}
+
+#[test]
+fn skipped_own_macos_car_is_not_covered_until_quick_checked() {
+    use prw_dev::ship::cargo::Platform;
+
+    let marker_file = "crates/window/src/app.rs";
+    let mut w = shipkit::kit();
+    w.changed_ranges = vec![
+        (
+            "origin/main...car-mac-marker".into(),
+            vec![marker_file.into()],
+        ),
+        (
+            "origin/main...car-linux".into(),
+            vec!["dev/cargo-slot/src/lib.rs".into()],
+        ),
+    ];
+    w.files = vec![(
+        marker_file.into(),
+        "#[cfg(target_os = \"macos\")]\npub fn mac() {}\n".into(),
+    )];
+
+    let car_mac = StackedCar {
+        car: real_car("", "app", "car-mac-marker", "Mac marker", "", "base"),
+        tip: "tip1".into(),
+    };
+    let car_linux = StackedCar {
+        car: real_car("", "tools", "car-linux", "Linux car", "", "base"),
+        tip: "tip2".into(),
+    };
+    let stacked = [car_mac.clone(), car_linux];
+
+    let mut checks = Checks {
+        app: true,
+        touched: vec!["crates/window".to_string()].into(),
+        crates: vec!["dev/cargo-slot"],
+        platform: Platform::MacOs,
+        ..Default::default()
+    };
+    shipkit::with_kit(&mut w, |c| {
+        TrainReal::narrow_quick_for_cars(
+            c,
+            &stacked,
+            |car| {
+                if car.sha == "car-mac-marker" {
+                    Some(Own::Green)
+                } else {
+                    Some(Own::Running)
+                }
+            },
+            &mut checks,
+        );
+    });
+    assert!(
+        checks.skip_quick.touched.is_empty(),
+        "macOS marker car with Own::Green but not quick_checked must not skip quick tests: {:?}",
+        checks.skip_quick.touched
+    );
+    assert_eq!(
+        checks.skip_quick.crates,
+        ["dev/cargo-slot"],
+        "Linux-safe car with Own::Running still skips quick crate tests"
+    );
+
+    w.quick_checked = vec!["car-mac-marker".into()];
+    let mut checked_again = Checks {
+        app: true,
+        touched: vec!["crates/window".to_string()].into(),
+        crates: vec!["dev/cargo-slot"],
+        platform: Platform::MacOs,
+        ..Default::default()
+    };
+    shipkit::with_kit(&mut w, |c| {
+        TrainReal::narrow_quick_for_cars(c, &stacked, |_| Some(Own::Green), &mut checked_again);
+    });
+    assert_eq!(
+        checked_again.skip_quick.touched,
+        ["crates/window"],
+        "macOS car with quick_checked skips quick tests"
+    );
+}
+
+#[test]
+fn partial_quick_check_with_skip_quick_does_not_record_quick_checked() {
+    use prw_dev::ship::cargo::{Platform, QuickSkip};
+
+    let mut partial = shipkit::kit();
+    partial.ci_checks = vec![CiOutcome::Unavailable("ci down".into())];
+    let checks = Checks {
+        app: true,
+        crates: vec!["dev/board-window"],
+        platform: Platform::MacOs,
+        skip_quick: QuickSkip {
+            crates: vec!["dev/board-window"],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let outcome = shipkit::with_kit(&mut partial, |c| {
+        TrainReal::check_ci(c, c, c, "tip-partial", checks, &|| false)
+    });
+    assert_eq!(outcome, Ok(TrainCheck::NoCi));
+    assert!(
+        partial.quick_checked.is_empty(),
+        "partial quick check must not record quick_checked: {:?}",
+        partial.quick_checked
+    );
+
+    let mut full = shipkit::kit();
+    full.ci_checks = vec![CiOutcome::Unavailable("ci down".into())];
+    let full_checks = Checks {
+        app: true,
+        crates: vec!["dev/board-window"],
+        platform: Platform::MacOs,
+        ..Default::default()
+    };
+    let full_outcome = shipkit::with_kit(&mut full, |c| {
+        TrainReal::check_ci(c, c, c, "tip-full", full_checks, &|| false)
+    });
+    assert_eq!(full_outcome, Ok(TrainCheck::NoCi));
+    assert_eq!(full.quick_checked, ["tip-full"]);
+}
+
+#[test]
+fn devboard_dep_car_prevents_skipping_board_crate_in_quick() {
+    let car_board = Checks::of(&["dev/board-window/src/tray/mod.rs".to_string()]);
+    let car_dep = Checks::of(&["crates/ui/src/lib.rs".to_string()]);
+    assert!(car_dep.devboard && car_dep.crates.is_empty());
+
+    let mut combined = Checks::of(&[
+        "dev/board-window/src/tray/mod.rs".to_string(),
+        "crates/ui/src/lib.rs".to_string(),
+    ]);
+    combined.skip_covered_quick(&[(car_board.clone(), true), (car_dep.clone(), false)]);
+    assert!(
+        combined.skip_quick.crates.is_empty(),
+        "uncovered BOARD_CRATES dep must prevent skipping dev/board-window in quick: {:?}",
+        combined.skip_quick.crates
+    );
+
+    let mut both_covered = Checks::of(&[
+        "dev/board-window/src/tray/mod.rs".to_string(),
+        "crates/ui/src/lib.rs".to_string(),
+    ]);
+    both_covered.skip_covered_quick(&[(car_board, true), (car_dep, true)]);
+    assert!(
+        both_covered.skip_quick.crates.is_empty(),
+        "two cars affecting devboard must still run dev/board-window in quick: {:?}",
+        both_covered.skip_quick.crates
+    );
+}
+
+#[test]
+fn replayed_cloud_checked_macos_train_tip_runs_fmt_only_before_ci() {
+    use prw_dev::ship::cargo::Platform;
+
+    let checks = Checks {
+        app: true,
+        platform: Platform::MacOs,
+        ..Default::default()
+    };
+
+    let mut green = shipkit::kit();
+    green.cloud_checked = vec!["tip-old".into()];
+    green.ci_checks = vec![CiOutcome::Green {
+        tree: "tree1".into(),
+    }];
+    let res = shipkit::with_kit(&mut green, |c| {
+        TrainReal::check_replayed_ci(c, c, c, "tip-old", "tip-moved", checks.clone(), &|| false)
+    });
+    assert_eq!(res, Ok(TrainCheck::Green));
+    assert_eq!(green.ci_calls, ["tip-moved"]);
+    assert_eq!(green.steps_of("cargo"), ["cargo fmt tip-moved"]);
+
+    let mut down = shipkit::kit();
+    down.cloud_checked = vec!["tip-old".into()];
+    down.ci_checks = vec![CiOutcome::Unavailable("ci down".into())];
+    let no_ci = shipkit::with_kit(&mut down, |c| {
+        TrainReal::check_replayed_ci(c, c, c, "tip-old", "tip-moved", checks.clone(), &|| false)
+    });
+    assert_eq!(no_ci, Ok(TrainCheck::NoCi));
+    assert_eq!(down.ci_calls, ["tip-moved"]);
+    assert_eq!(down.steps_of("cargo"), ["cargo fmt tip-moved"]);
+
+    let mut unchecked = shipkit::kit();
+    unchecked.ci_checks = vec![CiOutcome::Green {
+        tree: "tree2".into(),
+    }];
+    let full = shipkit::with_kit(&mut unchecked, |c| {
+        TrainReal::check_replayed_ci(c, c, c, "tip-old", "tip-moved", checks, &|| false)
+    });
+    assert_eq!(full, Ok(TrainCheck::Green));
+    assert_eq!(unchecked.ci_calls, ["tip-moved"]);
+    assert_eq!(unchecked.steps_of("cargo"), ["cargo quick tip-moved"]);
 }

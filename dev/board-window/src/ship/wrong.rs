@@ -8,7 +8,7 @@ const NAMED: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Failing {
-    Cargo(Checks),
+    Cargo(Box<Checks>),
     Dev,
 }
 

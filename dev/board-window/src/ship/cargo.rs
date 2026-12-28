@@ -4,7 +4,7 @@ use super::packages::Packages;
 use super::process::Process;
 use super::release::ShipRelease;
 use super::steps::{phases, phases_with, RepoLayout, Step, Steps};
-pub use super::steps::{CargoEnd, SlotWait};
+pub use super::steps::{CargoEnd, Platform, QuickSkip, SlotWait};
 use super::{short, wait_for_room, ShipWorld};
 use crate::diskfull::DiskFull;
 use crate::program::Program;
@@ -96,27 +96,32 @@ pub struct Checks {
     pub skills: Skills,
     pub crates: Vec<&'static str>,
     pub touched: Box<[String]>,
-    pub needs_macos: bool,
+    pub platform: Platform,
+    pub skip_quick: QuickSkip,
 }
 
 impl Checks {
+    pub fn needs_macos(&self) -> bool {
+        self.platform.needs_macos()
+    }
+
     pub fn of(files: &[String]) -> Checks {
-        let skills = if files.iter().any(|path| path.starts_with("skills-prw/")) {
-            Skills::Changed
-        } else {
-            Skills::None
-        };
         Checks {
             app: files.iter().any(|path| Cargo::is_rust(path)),
             guard: files.iter().any(|path| Cargo::is_devboard_source(path)),
             devboard: files.iter().any(|path| Checks::devboard_uses(path)),
-            skills,
+            skills: if files.iter().any(|path| path.starts_with("skills-prw/")) {
+                Skills::Changed
+            } else {
+                Skills::None
+            },
             crates: CRATES
                 .into_iter()
                 .filter(|dir| files.iter().any(|path| Checks::touches(dir, path)))
                 .collect(),
             touched: Checks::touched(files),
-            needs_macos: files.iter().any(|path| super::steps::is_macos_path(path)),
+            platform: Platform::of(files.iter().any(|path| super::steps::is_macos_path(path))),
+            ..Checks::default()
         }
     }
 
@@ -130,9 +135,14 @@ impl Checks {
                 skills: Skills::None,
                 crates: CRATES.to_vec(),
                 touched: Box::default(),
-                needs_macos: true,
+                platform: Platform::MacOs,
+                ..Checks::default()
             },
         }
+    }
+
+    pub fn skip_covered_quick(&mut self, cars: &[(Checks, bool)]) {
+        super::steps::skip_covered_quick(self, cars);
     }
 
     pub fn of_at(
@@ -143,10 +153,12 @@ impl Checks {
             return Checks::of_changed(None);
         };
         let mut checks = Checks::of(files);
-        if !checks.needs_macos {
-            checks.needs_macos = files
+        if !checks.needs_macos()
+            && files
                 .iter()
-                .any(|path| super::steps::has_macos_marker(path, &mut file_at));
+                .any(|path| super::steps::has_macos_marker(path, &mut file_at))
+        {
+            checks.platform = Platform::MacOs;
         }
         checks
     }

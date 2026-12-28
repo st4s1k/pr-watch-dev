@@ -2648,7 +2648,7 @@ fn ship_with_train_closes_joins_before_train_and_opens_after() {
                 sha: SHA.into(),
                 bad: vec!["cargo".into()],
                 log: String::new(),
-                failing: Failing::Cargo(Checks::default()),
+                failing: Failing::Cargo(Box::default()),
             },
         };
         Shipping::new(c, c, c, c, c, c).ship_with_train(&train, &lane(""), SHA, TITLE)
@@ -3387,5 +3387,34 @@ fn needs_macos_ship_keeps_quick_and_falls_back_to_rest() {
     assert_eq!(
         w.steps_of("cargo"),
         ["cargo quick abc1234def", "cargo rest abc1234def"]
+    );
+}
+
+#[test]
+fn shipping_skips_repeat_quick_check_for_already_quick_checked_sha() {
+    use prw_dev::ship::cicheck::CiOutcome;
+
+    let train = FakeShipTrain {
+        result: TrainResult::Conflict {
+            why: String::new(),
+            tip: None,
+        },
+        ..FakeShipTrain::no_ci()
+    };
+    let mut w = changed(&[("crates/adapters/src/notifier.rs", "pub fn notify() {}\n")]);
+    w.quick_checked = vec![SHA.into()];
+    w.github_origin = Some(true);
+    w.ci_checks = vec![CiOutcome::Green {
+        tree: "tree1".into(),
+    }];
+    assert_eq!(
+        shipkit::ship_with_train(&mut w, &train, &lane(""), SHA, TITLE),
+        Shipped::Shipped
+    );
+    assert_eq!(w.ci_calls, [SHA]);
+    assert!(
+        w.steps_of("cargo").is_empty(),
+        "already quick_checked sha must not rerun quick: {:?}",
+        w.steps
     );
 }

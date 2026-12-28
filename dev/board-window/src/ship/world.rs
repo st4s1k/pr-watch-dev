@@ -229,6 +229,17 @@ impl Real {
         DevHome::of(&self.q.tools).join("state").join(name)
     }
 
+    fn quick_checked_path(&self, sha: &str) -> PathBuf {
+        let full = self.out(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{sha}^{{commit}}"),
+        ]);
+        let name = if full.is_empty() { sha } else { full.as_str() };
+        self.state("quick-checked").join(name)
+    }
+
     pub(crate) fn git(&self, args: &[&str]) -> Ran {
         self.q.branch.run(&self.q.branch.repo, args, "")
     }
@@ -787,6 +798,16 @@ impl CloudChecks for Real {
 
     fn has_github_origin(&self) -> bool {
         RealCi::has_github_origin(self)
+    }
+
+    fn quick_checked(&self, sha: &str) -> bool {
+        self.quick_checked_path(sha).is_file()
+    }
+
+    fn note_quick_checked(&self, sha: &str) {
+        let path = self.quick_checked_path(sha);
+        let _ = path.parent().map(fs::create_dir_all);
+        let _ = files::put_unique(&path, "");
     }
 }
 

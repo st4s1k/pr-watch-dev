@@ -44,6 +44,10 @@ pub trait CloudChecks {
     fn has_github_origin(&self) -> bool {
         false
     }
+    fn quick_checked(&self, _sha: &str) -> bool {
+        false
+    }
+    fn note_quick_checked(&self, _sha: &str) {}
 }
 
 pub trait Git: DraftRelease + HandRefusal + CloudChecks {

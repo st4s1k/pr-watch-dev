@@ -389,7 +389,7 @@ impl<'a> Shipping<'a> {
         } else {
             let checks = self.checks_of(sha);
             if !checks.is_empty() {
-                let linux_only = self.git.has_github_origin() && !checks.needs_macos;
+                let linux_only = self.git.has_github_origin() && !checks.needs_macos();
                 let (pre, fallback) = if linux_only {
                     (
                         Push::fmt_checked(self.clock, self.release, sha, &checks),
@@ -399,6 +399,7 @@ impl<'a> Shipping<'a> {
                     (
                         Push::quick_checked(
                             self.clock,
+                            self.git,
                             self.release,
                             sha,
                             &checks,

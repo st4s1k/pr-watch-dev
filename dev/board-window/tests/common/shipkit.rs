@@ -127,10 +127,11 @@ pub struct Kit {
     pub clashes: Vec<Vec<String>>,
     pub hand_pushed: Vec<String>,
     pub cloud_checked: Vec<String>,
+    pub quick_checked: Vec<String>,
     pub ci_checks: Vec<CiOutcome>,
     pub ci_calls: Vec<String>,
     pub github_origin: Option<bool>,
-    pub had_ci: bool,
+    pub ci_started: usize,
     pub dev_ends: Vec<DevEnd>,
     pub dev_runs: Vec<String>,
     pub standing_log: Vec<(
@@ -252,10 +253,11 @@ pub fn kit() -> Kit {
         clashes: vec![],
         hand_pushed: vec![],
         cloud_checked: vec![],
+        quick_checked: vec![],
         ci_checks: vec![],
         ci_calls: vec![],
         github_origin: None,
-        had_ci: false,
+        ci_started: 0,
         dev_ends: vec![],
         dev_runs: vec![],
         standing_log: vec![],
@@ -557,7 +559,7 @@ impl CloudChecks for Roles {
         if w.ci_checks.is_empty() {
             return Err(NotStarted::Unavailable(String::new()));
         }
-        w.had_ci = true;
+        w.ci_started += 1;
         w.step("ci start".into());
         let outcome = w.ci_checks.remove(0);
         Ok(Box::new(FakeRun { kit: self, outcome }))
@@ -565,7 +567,16 @@ impl CloudChecks for Roles {
     fn has_github_origin(&self) -> bool {
         let w = self.borrow();
         w.github_origin
-            .unwrap_or(w.had_ci || !w.ci_checks.is_empty())
+            .unwrap_or(w.ci_started > 0 || !w.ci_checks.is_empty())
+    }
+    fn quick_checked(&self, sha: &str) -> bool {
+        self.borrow().quick_checked.iter().any(|s| s == sha)
+    }
+    fn note_quick_checked(&self, sha: &str) {
+        let mut w = self.borrow_mut();
+        if !w.quick_checked.iter().any(|s| s == sha) {
+            w.quick_checked.push(sha.to_string());
+        }
     }
 }
 

@@ -114,8 +114,40 @@ impl<'a> TrainReal<'a> {
         checks: Checks,
         stop: &dyn Fn() -> bool,
     ) -> Result<TrainCheck, RunCancelled> {
-        let pre = if checks.needs_macos {
-            Push::quick_checked(clock, release, tip, &checks, SlotWait::Block).map(|_| ())
+        Self::check_ci_mode(clock, git, release, tip, checks, false, stop)
+    }
+
+    pub fn check_replayed_ci(
+        clock: &dyn Clock,
+        git: &dyn Git,
+        release: &dyn ShipRelease,
+        old: &str,
+        tip: &str,
+        checks: Checks,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<TrainCheck, RunCancelled> {
+        Self::check_ci_mode(
+            clock,
+            git,
+            release,
+            tip,
+            checks,
+            git.cloud_checked(old),
+            stop,
+        )
+    }
+
+    fn check_ci_mode(
+        clock: &dyn Clock,
+        git: &dyn Git,
+        release: &dyn ShipRelease,
+        tip: &str,
+        checks: Checks,
+        linux_only: bool,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<TrainCheck, RunCancelled> {
+        let pre = if checks.needs_macos() && !linux_only && !git.quick_checked(tip) {
+            Push::quick_checked(clock, git, release, tip, &checks, SlotWait::Block).map(|_| ())
         } else {
             Push::fmt_checked(clock, release, tip, &checks)
         };
@@ -135,15 +167,38 @@ impl<'a> TrainReal<'a> {
             CiOutcome::Red { bad, log } => Ok(TrainCheck::Red {
                 bad,
                 log,
-                failing: Failing::Cargo(checks),
+                failing: Failing::Cargo(Box::new(checks)),
             }),
             CiOutcome::Unavailable(_) => Ok(TrainCheck::NoCi),
         }
     }
 
+    pub fn narrow_quick_for_cars(
+        git: &dyn Git,
+        stacked: &[StackedCar],
+        own_saved: impl Fn(&TrainCar) -> Option<Own>,
+        checks: &mut Checks,
+    ) {
+        let cars: Vec<(Checks, bool)> = stacked
+            .iter()
+            .map(|item| {
+                let car_files = git.changed_in(&format!("{MAIN}...{}", item.car.sha));
+                let car_checks = Checks::of_at(car_files.as_deref(), |path| {
+                    git.file_at(&item.car.sha, path)
+                });
+                let covered = git.quick_checked(&item.car.sha)
+                    || (!car_checks.needs_macos()
+                        && matches!(own_saved(&item.car), Some(Own::Running | Own::Green)));
+                (car_checks, covered)
+            })
+            .collect();
+        checks.skip_covered_quick(&cars);
+    }
+
     fn checked(
         &self,
         stacked: &[StackedCar],
+        replayed_from: Option<&str>,
         stop: &dyn Fn() -> bool,
     ) -> Result<TrainCheck, RunCancelled> {
         let Some(last) = stacked.last() else {
@@ -154,17 +209,32 @@ impl<'a> TrainReal<'a> {
         }
         let tip = &last.tip;
         let files = self.real.changed_in(&format!("{MAIN}...{tip}"));
-        let checks = Checks::of_at(files.as_deref(), |path| Git::file_at(self.real, tip, path));
+        let mut checks = Checks::of_at(files.as_deref(), |path| Git::file_at(self.real, tip, path));
         let already_checked = self.real.cloud_checked(tip)
             || (stacked.len() == 1
                 && tip != &last.car.sha
                 && self.real.cloud_checked(&last.car.sha)
                 && Push::moved(self.real, &last.car.sha, tip).is_empty());
+        let replayed_checked = replayed_from.is_some_and(|old| self.real.cloud_checked(old));
         if !checks.is_empty() && !already_checked {
             if !RealCi::has_github_origin(self.real) {
                 return Ok(TrainCheck::NoCi);
             }
-            match Self::check_ci(self.real, self.real, self.real, tip, checks, stop)? {
+            if checks.needs_macos() && !replayed_checked && !self.real.quick_checked(tip) {
+                Self::narrow_quick_for_cars(
+                    self.real,
+                    stacked,
+                    |car| self.own.saved(car),
+                    &mut checks,
+                );
+            }
+            let outcome = match replayed_from {
+                Some(old) => Self::check_replayed_ci(
+                    self.real, self.real, self.real, old, tip, checks, stop,
+                )?,
+                None => Self::check_ci(self.real, self.real, self.real, tip, checks, stop)?,
+            };
+            match outcome {
                 TrainCheck::Green => {}
                 other => return Ok(other),
             }
@@ -512,7 +582,7 @@ impl TrainWorld for TrainReal<'_> {
     }
 
     fn check_tip(&self, stacked: &[StackedCar]) -> Result<TrainCheck, RunCancelled> {
-        self.checked(stacked, &|| self.a_car_is_red_alone(stacked))
+        self.checked(stacked, None, &|| self.a_car_is_red_alone(stacked))
     }
 
     fn push_tip(&self, stacked: &[StackedCar]) -> Landed {
@@ -521,6 +591,7 @@ impl TrainWorld for TrainReal<'_> {
         };
         let mut cars = stacked.to_vec();
         let mut tip = last.tip.clone();
+        let mut last_checked = self.real.cloud_checked(&tip).then(|| tip.clone());
         let mut replays = 0;
         let _door = Door::take(
             self.real,
@@ -544,8 +615,14 @@ impl TrainWorld for TrainReal<'_> {
                 cars = moved;
                 tip = moved_tip;
                 if changed {
-                    match self.check_tip(&cars) {
-                        Ok(TrainCheck::Green) => {}
+                    match self.checked(&cars, last_checked.as_deref(), &|| {
+                        self.a_car_is_red_alone(&cars)
+                    }) {
+                        Ok(TrainCheck::Green) => {
+                            if self.real.cloud_checked(&tip) {
+                                last_checked = Some(tip.clone());
+                            }
+                        }
                         checked => {
                             return Landed::Rechecked {
                                 stacked: cars,

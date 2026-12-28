@@ -110,12 +110,14 @@ impl<'a> OwnReal<'a> {
 
     pub fn quick_for_own(
         clock: &dyn Clock,
+        cloud: &dyn CloudChecks,
         release: &dyn ShipRelease,
         sha: &str,
         checks: &Checks,
     ) -> Result<(), Option<Own>> {
-        let pre = if checks.needs_macos {
-            Push::quick_checked(clock, release, sha, checks, SlotWait::Block).map(|_| ())
+        let pre = if checks.needs_macos() {
+            Push::quick_checked(clock, cloud, release, sha, checks, SlotWait::SkipIfBusy)
+                .map(|_| ())
         } else {
             Push::fmt_checked(clock, release, sha, checks)
         };
@@ -149,7 +151,7 @@ impl<'a> OwnReal<'a> {
             self.turn.replace(Turn::Ready(checks));
             return;
         };
-        match Self::quick_for_own(self.real, self.real, &car.sha, &checks) {
+        match Self::quick_for_own(self.real, self.real, self.real, &car.sha, &checks) {
             Ok(()) => {}
             Err(Some(red)) => {
                 TryLock::free(&self.slot(branch));
@@ -250,7 +252,7 @@ impl<'a> OwnReal<'a> {
                 &Own::Red(RedFail {
                     bad,
                     log,
-                    failing: Failing::Cargo(going.checks),
+                    failing: Failing::Cargo(Box::new(going.checks)),
                 }),
             ),
             CiOutcome::Unavailable(_) => self.forget(car),

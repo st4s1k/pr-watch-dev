@@ -1,9 +1,9 @@
-use super::cargo::{Cargo, CargoEnd, Checks, SlotWait, BOARD_CRATE, CARGO_MISSING};
+use super::cargo::{Cargo, CargoEnd, Checks, Skills, SlotWait, BOARD_CRATE, CARGO_MISSING};
 use super::cicheck::{CiCheck, CiOutcome};
 use super::clock::Clock;
 use super::devchecks::{CheckParts, DevEnd};
 use super::flight::Flight;
-use super::git::Git;
+use super::git::{CloudChecks, Git};
 use super::held::{Door, Held};
 use super::queue::ShipQueue;
 use super::queueby::QueueBy;
@@ -90,20 +90,36 @@ impl Push {
         {
             return Checks::default();
         }
-        let board_unmoved = !ci_moved
-            && !delta.devboard
-            && delta.crates.is_empty()
-            && !Checks::build_with_board(&gained)
-            && !Checks::change_guards(&gained)
-            && !gained
+        let wide = ci_moved
+            || Checks::change_guards(&gained)
+            || gained
                 .iter()
                 .any(|path| ROOT_MANIFESTS.contains(&path.as_str()));
-        if !own.app && !own.skills.is_changed() && board_unmoved {
-            return Checks::default();
-        }
+        let board_unmoved = !wide
+            && !delta.devboard
+            && !delta.crates.contains(&BOARD_CRATE)
+            && !Checks::build_with_board(&gained);
         if own.devboard && delta.crates.contains(&BOARD_CRATE) && !own.crates.contains(&BOARD_CRATE)
         {
             own.crates.push(BOARD_CRATE);
+        }
+        if !wide {
+            let keep_app = delta.app
+                || delta.skills.is_changed()
+                || (own.devboard && delta.crates.contains(&BOARD_CRATE))
+                || paired;
+            own.crates.retain(|dir| {
+                (*dir == BOARD_CRATE && !board_unmoved) || delta.crates.contains(dir)
+            });
+            if board_unmoved {
+                own.devboard = false;
+            }
+            if !keep_app {
+                own.app = false;
+                own.skills = Skills::None;
+                own.touched = Box::default();
+            }
+            own.guard = own.devboard || !own.crates.is_empty();
         }
         own
     }
@@ -120,7 +136,9 @@ impl Push {
         }
         let checks = Self::moved(git, old, new);
         let needed = !checks.is_empty();
-        Self::fully_checked(clock, git, release, new, checks)?;
+        let linux_only =
+            git.has_github_origin() && (!checks.needs_macos() || git.cloud_checked(old));
+        Self::checked_with_mode(clock, git, release, new, checks, linux_only)?;
         Ok(needed)
     }
 
@@ -186,12 +204,13 @@ impl Push {
 
     pub(super) fn quick_checked(
         clock: &dyn Clock,
+        cloud: &dyn CloudChecks,
         release: &dyn ShipRelease,
         sha: &str,
         checks: &Checks,
         wait: SlotWait,
     ) -> Result<QuickEnd, Option<Broke>> {
-        if !Steps::Quick.any(checks) {
+        if cloud.quick_checked(sha) || !Steps::Quick.any(checks) {
             return Ok(QuickEnd::Passed);
         }
         let (end, log) = Self::cargo_here(clock, release, sha, checks, Steps::Quick, wait)?;
@@ -199,6 +218,9 @@ impl Push {
             CargoEnd::Skipped => Ok(QuickEnd::Skipped),
             CargoEnd::Ran(bad) => {
                 Self::verdict(release, sha, checks.clone(), bad, log)?;
+                if checks.skip_quick.is_empty() {
+                    cloud.note_quick_checked(sha);
+                }
                 Ok(QuickEnd::Passed)
             }
         }
@@ -228,15 +250,26 @@ impl Push {
         sha: &str,
         checks: Checks,
     ) -> Result<(), Option<Broke>> {
+        let linux_only = git.has_github_origin() && !checks.needs_macos();
+        Self::checked_with_mode(clock, git, release, sha, checks, linux_only)
+    }
+
+    fn checked_with_mode(
+        clock: &dyn Clock,
+        git: &dyn Git,
+        release: &dyn ShipRelease,
+        sha: &str,
+        checks: Checks,
+        linux_only: bool,
+    ) -> Result<(), Option<Broke>> {
         if checks.is_empty() || git.cloud_checked(sha) {
             return Ok(());
         }
-        let linux_only = git.has_github_origin() && !checks.needs_macos;
         let fallback = if linux_only {
             Self::fmt_checked(clock, release, sha, &checks)?;
             Steps::All
         } else {
-            Self::quick_checked(clock, release, sha, &checks, SlotWait::Block)?;
+            Self::quick_checked(clock, git, release, sha, &checks, SlotWait::Block)?;
             Steps::Rest
         };
         let cloud = CiCheck::settled(git.ci_check(sha, &|| false));
@@ -291,7 +324,7 @@ impl Push {
             sha: sha.to_string(),
             bad,
             log,
-            failing: Failing::Cargo(checks),
+            failing: Failing::Cargo(Box::new(checks)),
         }))
     }
 

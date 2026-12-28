@@ -40,6 +40,65 @@ pub(super) fn has_macos_marker(
         && file_at(path).is_some_and(|text| MACOS_MARKERS.iter().any(|m| text.contains(m)))
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Platform {
+    #[default]
+    Any,
+    MacOs,
+}
+
+impl Platform {
+    pub fn of(macos: bool) -> Self {
+        if macos {
+            Self::MacOs
+        } else {
+            Self::Any
+        }
+    }
+
+    pub fn needs_macos(self) -> bool {
+        self == Self::MacOs
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuickSkip {
+    pub crates: Vec<&'static str>,
+    pub touched: Vec<String>,
+    pub skills: bool,
+}
+
+impl QuickSkip {
+    pub fn is_empty(&self) -> bool {
+        self.crates.is_empty() && self.touched.is_empty() && !self.skills
+    }
+}
+
+pub(super) fn skip_covered_quick(checks: &mut Checks, cars: &[(Checks, bool)]) {
+    for &dir in &checks.crates {
+        let mut owners = cars
+            .iter()
+            .filter(|(car, _)| car.crates.contains(&dir) || (dir == BOARD_CRATE && car.devboard));
+        if let (Some((_, true)), None) = (owners.next(), owners.next()) {
+            checks.skip_quick.crates.push(dir);
+        }
+    }
+    for dir in &checks.touched {
+        let mut owners = cars
+            .iter()
+            .filter(|(car, _)| car.touched.iter().any(|t| t == dir));
+        if let (Some((_, true)), None) = (owners.next(), owners.next()) {
+            checks.skip_quick.touched.push(dir.clone());
+        }
+    }
+    if checks.skills.is_changed() {
+        let mut owners = cars.iter().filter(|(car, _)| car.skills.is_changed());
+        if let (Some((_, true)), None) = (owners.next(), owners.next()) {
+            checks.skip_quick.skills = true;
+        }
+    }
+}
+
 const FMT: (&str, &[&str]) = ("fmt", &["fmt", "--check"]);
 const CLIPPY: (&str, &[&str]) = (Lints::STEP, &Lints::ARGS);
 const GUARD_TEST: (&str, &[&str]) = (
@@ -131,10 +190,20 @@ pub(super) fn phases_with(
     if !checks.is_empty() && layout.guard {
         quick.push(owned(GUARD_TEST));
     }
-    if let Some(args) = packages.touched_test(&checks.touched, checks.skills.is_changed()) {
+    let quick_touched: Vec<String> = checks
+        .touched
+        .iter()
+        .filter(|dir| !checks.skip_quick.touched.contains(dir))
+        .cloned()
+        .collect();
+    let quick_skills = checks.skills.is_changed() && !checks.skip_quick.skills;
+    if let Some(args) = packages.touched_test(&quick_touched, quick_skills) {
         quick.push(("touched test", args));
     }
     for dir in &checks.crates {
+        if checks.skip_quick.crates.contains(dir) {
+            continue;
+        }
         let name = if *dir == BOARD_CRATE {
             "devboard test"
         } else {

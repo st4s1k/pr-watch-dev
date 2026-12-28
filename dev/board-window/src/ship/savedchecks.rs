@@ -1,4 +1,4 @@
-use super::cargo::{Checks, Skills, CRATES};
+use super::cargo::{Checks, Platform, Skills, CRATES};
 use super::wrong::Failing;
 use serde::{Deserialize, Serialize};
 
@@ -7,6 +7,13 @@ enum SavedSkills {
     #[default]
     None,
     Changed,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+enum SavedPlatform {
+    #[default]
+    Any,
+    MacOs,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -18,7 +25,7 @@ pub(super) struct SavedChecks {
     skills: SavedSkills,
     crates: Vec<String>,
     #[serde(default)]
-    needs_macos: bool,
+    platform: SavedPlatform,
 }
 
 impl SavedChecks {
@@ -30,7 +37,9 @@ impl SavedChecks {
     }
 
     pub(super) fn failing(saved: Option<Self>) -> Failing {
-        saved.map_or(Failing::Dev, |checks| Failing::Cargo(checks.into_checks()))
+        saved.map_or(Failing::Dev, |checks| {
+            Failing::Cargo(Box::new(checks.into_checks()))
+        })
     }
 
     fn from_checks(checks: &Checks) -> Self {
@@ -43,7 +52,10 @@ impl SavedChecks {
                 Skills::Changed => SavedSkills::Changed,
             },
             crates: checks.crates.iter().map(|c| (*c).to_string()).collect(),
-            needs_macos: checks.needs_macos,
+            platform: match checks.platform {
+                Platform::Any => SavedPlatform::Any,
+                Platform::MacOs => SavedPlatform::MacOs,
+            },
         }
     }
 
@@ -62,7 +74,11 @@ impl SavedChecks {
             },
             crates,
             touched: Box::default(),
-            needs_macos: self.needs_macos,
+            platform: match self.platform {
+                SavedPlatform::Any => Platform::Any,
+                SavedPlatform::MacOs => Platform::MacOs,
+            },
+            ..Checks::default()
         }
     }
 }

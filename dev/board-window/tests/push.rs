@@ -552,12 +552,27 @@ fn a_replayed_build_is_checked_again_only_where_the_new_code_and_its_own_meet() 
         ReplayCase {
             main_gained: "crates/prw/src/b.rs",
             own: &["dev/board-window/src/x.rs", "crates/prw/src/help.rs"],
-            expected: Some("cargo full dev/board-window item'"),
+            expected: Some("cargo full item'"),
         },
         ReplayCase {
             main_gained: "dev/cargo-slot/src/b.rs",
             own: &["dev/cargo-slot/src/a.rs"],
             expected: Some("cargo quick dev/cargo-slot item'"),
+        },
+        ReplayCase {
+            main_gained: "dev/cargo-slot/src/b.rs",
+            own: &["dev/ticketboard/crates/ticketboard/src/a.rs"],
+            expected: None,
+        },
+        ReplayCase {
+            main_gained: "dev/cargo-slot/src/b.rs",
+            own: &["dev/board-window/src/x.rs"],
+            expected: None,
+        },
+        ReplayCase {
+            main_gained: "dev/board-window/src/x.rs",
+            own: &["dev/cargo-slot/src/a.rs"],
+            expected: None,
         },
         ReplayCase {
             main_gained: "docs/a.md",
@@ -2913,7 +2928,7 @@ fn quick_steps_run_touched_crates_skills_and_dev_crates_disjoint_from_rest() {
 
 #[test]
 fn quick_touched_test_failure_blocks_ci_push_with_exact_test_name_across_shipping_train_and_own() {
-    use prw_dev::ship::cargo::Checks;
+    use prw_dev::ship::cargo::{Checks, Platform};
     use prw_dev::ship::ownchecks::{Own, OwnReal};
     use prw_dev::ship::shipped::Shipped;
     use prw_dev::ship::train::{RedFail, TrainCheck};
@@ -2922,7 +2937,7 @@ fn quick_touched_test_failure_blocks_ci_push_with_exact_test_name_across_shippin
 
     let fail = "touched test: prw-pr::review a_failing_test";
     let mut checks = Checks::of(&["crates/features/pr/src/review.rs".to_string()]);
-    checks.needs_macos = true;
+    checks.platform = Platform::MacOs;
 
     let mut train_w = kit();
     train_w.cargos = vec![vec![fail.into()]];
@@ -2937,7 +2952,7 @@ fn quick_touched_test_failure_blocks_ci_push_with_exact_test_name_across_shippin
         Ok(TrainCheck::Red {
             bad: vec![fail.into()],
             log: "/t/sessions/cargo.log".into(),
-            failing: Failing::Cargo(checks.clone()),
+            failing: Failing::Cargo(Box::new(checks.clone())),
         })
     );
     assert!(train_w.ci_calls.is_empty(), "{:?}", train_w.ci_calls);
@@ -2945,14 +2960,14 @@ fn quick_touched_test_failure_blocks_ci_push_with_exact_test_name_across_shippin
     let mut own_w = kit();
     own_w.cargos = vec![vec![fail.into()]];
     let own_red = shipkit::with_kit(&mut own_w, |c| {
-        OwnReal::quick_for_own(c, c, "car1", &checks)
+        OwnReal::quick_for_own(c, c, c, "car1", &checks)
     });
     assert_eq!(
         own_red,
         Err(Some(Own::Red(RedFail {
             bad: vec![fail.into()],
             log: "/t/sessions/cargo.log".into(),
-            failing: Failing::Cargo(checks.clone()),
+            failing: Failing::Cargo(Box::new(checks.clone())),
         })))
     );
     assert!(own_w.ci_calls.is_empty(), "{:?}", own_w.ci_calls);
@@ -3072,9 +3087,9 @@ fn needs_macos_paths_markers_and_none_keep_local_quick_and_rest_fallback() {
         "dev/board-window/src/tray/mod.rs",
     ] {
         let checks = Checks::of(&[path.to_string()]);
-        assert!(checks.needs_macos, "{path} must set needs_macos");
+        assert!(checks.needs_macos(), "{path} must set needs_macos");
     }
-    assert!(Checks::of_at(None, |_| None).needs_macos);
+    assert!(Checks::of_at(None, |_| None).needs_macos());
     for marker in [
         "#[cfg(target_os = \"macos\")]",
         "use objc2::rc::Retained;",
@@ -3088,14 +3103,14 @@ fn needs_macos_paths_markers_and_none_keep_local_quick_and_rest_fallback() {
         };
         let checks = Checks::of_at(Some(&[file.to_string()]), |_| Some(marker.to_string()));
         assert!(
-            checks.needs_macos,
+            checks.needs_macos(),
             "{marker} in {file} must set needs_macos"
         );
     }
     let safe = Checks::of_at(Some(&["crates/core/src/lib.rs".to_string()]), |_| {
         Some("pub fn ok() {}\n".to_string())
     });
-    assert!(!safe.needs_macos);
+    assert!(!safe.needs_macos());
 
     let mut w = moved(&["crates/window/src/app.rs"]);
     w.files = vec![(
@@ -3111,5 +3126,35 @@ fn needs_macos_paths_markers_and_none_keep_local_quick_and_rest_fallback() {
     assert_eq!(
         w.steps_of("cargo"),
         ["cargo quick item'", "cargo rest item'"]
+    );
+}
+
+#[test]
+fn replayed_cloud_checked_macos_commit_uses_linux_ci_without_mac_quick_slot() {
+    let mut green = moved(&["crates/adapters/src/notifier.rs"]);
+    green.cloud_checked = vec!["item".into()];
+    green.github_origin = Some(true);
+    green.ci_checks = vec![CiOutcome::Green {
+        tree: "tree1".into(),
+    }];
+    assert_eq!(
+        shipkit::push_and_note(&mut green, "tools", "item", None).as_deref(),
+        Some("item'")
+    );
+    assert_eq!(green.ci_calls, ["item'"]);
+    assert_eq!(green.steps_of("cargo"), ["cargo fmt item'"]);
+
+    let mut down = moved(&["crates/adapters/src/notifier.rs"]);
+    down.cloud_checked = vec!["item".into()];
+    down.github_origin = Some(true);
+    down.ci_checks = vec![CiOutcome::Unavailable("ci down".into())];
+    assert_eq!(
+        shipkit::push_and_note(&mut down, "tools", "item", None).as_deref(),
+        Some("item'")
+    );
+    assert_eq!(down.ci_calls, ["item'"]);
+    assert_eq!(
+        down.steps_of("cargo"),
+        ["cargo fmt item'", "cargo full item'"]
     );
 }
