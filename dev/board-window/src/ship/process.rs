@@ -1,9 +1,8 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const TAKEN: [&str; 22] = [
@@ -67,20 +66,7 @@ impl Process {
         command: &mut Command,
         limit: Duration,
     ) -> std::io::Result<Option<std::process::Output>> {
-        let child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let pid = child.id();
-        let (tx, rx) = mpsc::sync_channel(1);
-        std::thread::spawn(move || drop(tx.send(child.wait_with_output())));
-        if let Ok(out) = rx.recv_timeout(limit) {
-            out.map(Some)
-        } else {
-            unsafe { libc::kill(pid.cast_signed(), libc::SIGKILL) };
-            Ok(None)
-        }
+        prw_dev_reader::ship::process::Process::output_within(command, limit)
     }
 
     pub(crate) fn ended_within(child: &mut Child, limit: Duration) -> WaitEnd {

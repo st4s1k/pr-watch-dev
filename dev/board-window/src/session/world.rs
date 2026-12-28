@@ -15,7 +15,7 @@ use super::rampeak::RamPeak;
 use super::redact::Redact;
 use super::sessions::Sessions;
 use super::settingsline::SettingsLine;
-use super::sourcepick::{DiskSourceState, OnGate};
+use super::sourcepick::DiskSourceState;
 use super::sources::{Room, SessionSources, StageOrder};
 use super::state::SessionState;
 use super::texts::Texts;
@@ -36,16 +36,14 @@ use crate::memory::Memory;
 use crate::progress::lines::Lines;
 use crate::reader::agy::{AgyCatalog, AGY_TAKES_CLAUDE_KEY};
 use crate::reader::doctors::LANES;
-use crate::reader::gateheld::GateHeld;
-use crate::reader::holds::iso;
 use crate::reader::itemcosts;
 use crate::reader::log::PastLog;
-use crate::reader::settings::{job, HeldPool, LaneSet, Source, JOB_SETTINGS};
+use crate::reader::settings::{job, LaneSet, Source, JOB_SETTINGS};
 use crate::reader::sources::{Orders, Pool, Step, Way};
 use crate::reader::when::When;
 use crate::ship::lane::Lane;
 use crate::ship::leftovers::Leftovers;
-use crate::ship::macwait::{Hold, MacWait};
+use crate::ship::macwait::Hold;
 use crate::ship::world::Real as Ship;
 use crate::signals::Signals;
 use crate::warmseed::{RealSeed, WarmSeed};
@@ -384,44 +382,7 @@ impl Real {
             .unwrap_or_default()
     }
     pub fn source_state(state: &Path, now: Timestamp) -> DiskSourceState {
-        let orders = Orders::read(state).0;
-        let zoned = now.to_zoned(TimeZone::system());
-        let credit_used_up_at = object(&state.join("api-credit.json"))
-            .get("used_up_at")
-            .and_then(Value::as_str)
-            .and_then(|t| t.parse::<Timestamp>().ok())
-            .map(Timestamp::as_second);
-        let week_full = fs::read_to_string(state.join(".progress-usage"))
-            .ok()
-            .and_then(|text| {
-                serde_json::from_str::<Result<usage::figures::Figures, String>>(&text).ok()
-            })
-            .and_then(Result::ok)
-            .is_some_and(|line| line.week_used.unwrap_or(line.week) >= 100.0);
-        let gate_held = object(&state.join("gate-pools.json"))
-            .iter()
-            .filter(|(_, held)| GateHeld::lasts(held, &zoned))
-            .filter_map(|(word, held)| {
-                let step = Step::parse(word)?;
-                let goes_on = held
-                    .get("goes_on")
-                    .and_then(Value::as_str)
-                    .and_then(iso)
-                    .map(Timestamp::as_second);
-                Some(HeldPool { step, goes_on })
-            })
-            .collect();
-        DiskSourceState {
-            masters: Masters::of(state),
-            key_rests: Step::ALL.map(|step| KeyRest::until(state, step, now)),
-            quota: crate::reader::quota::read_file(state),
-            credit_used_up_at,
-            week_full,
-            gate_held,
-            on_gate: OnGate::of(orders.gate_fallback),
-            pinned: orders.pinned,
-            now,
-        }
+        prw_dev_reader::session::world::source_state(state, now)
     }
 }
 
@@ -637,7 +598,7 @@ impl SessionConfig for Real {
     fn mac_holds(&self, h: &mut Hold) -> bool {
         let mut ship = Ship::on(self.ship.q.clone(), self.ship.lane.clone());
         ship.loud = self.ship.loud;
-        MacWait::holds(&ship, h, "  ")
+        crate::ship::macwait::holds(&ship, h, "  ")
     }
 
     fn ram_used(&self) -> Option<u64> {

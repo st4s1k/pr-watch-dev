@@ -4328,6 +4328,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "prw-adapters",
  "prw-core",
+ "prw-dev-reader",
  "prw-errors",
  "prw-store",
  "prw-types",
@@ -4348,6 +4349,26 @@ dependencies = [
  "tray-icon",
  "winit",
  "zip",
+]
+
+[[package]]
+name = "prw-dev-reader"
+version = "0.0.0"
+dependencies = [
+ "ctor",
+ "jiff",
+ "lazy-regex",
+ "libc",
+ "notify",
+ "num-traits",
+ "prw-core",
+ "prw-store",
+ "prw-types",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tracing",
 ]
 
 [[package]]

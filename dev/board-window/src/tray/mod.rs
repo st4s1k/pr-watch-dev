@@ -2,7 +2,7 @@
 pub mod app;
 #[cfg(target_os = "macos")]
 pub mod icon;
-pub mod menu;
+pub use prw_dev_reader::tray::menu;
 
 #[cfg(target_os = "macos")]
 use crate::cmds::devhome::DevHome;

@@ -36,19 +36,7 @@ pub(crate) fn title_of_text(text: &str) -> String {
     close.map_or(String::new(), |i| rest[..i].to_string())
 }
 
-pub fn slug_of(title: &str) -> String {
-    let lower = title.to_lowercase();
-    let mut out = String::new();
-    for c in lower.chars() {
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            out.push(c);
-        } else if !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    let out: String = out.trim_start_matches('-').chars().take(40).collect();
-    out.trim_end_matches('-').to_string()
-}
+pub use prw_dev_reader::queue::text::slug_of;
 
 pub(crate) fn free_name(name: &str, taken: &mut dyn FnMut(&str) -> bool) -> String {
     let mut free = name.to_string();

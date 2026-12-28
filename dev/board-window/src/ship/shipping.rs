@@ -8,7 +8,7 @@ use super::each::Each;
 use super::flight::{Flight, ItemChange};
 use super::git::Git;
 use super::lane::Lane;
-use super::macwait::{Hold, MacWait};
+use super::macwait::Hold;
 use super::onmain::OnMain;
 use super::park::Park;
 use super::push::{Broke, Push, Who};
@@ -543,7 +543,7 @@ impl<'a> Shipping<'a> {
         };
         let mut fixed: HashMap<&'static str, bool> = HashMap::new();
         loop {
-            MacWait::hold_while(self.clock, self.release, &mut Hold::default());
+            super::macwait::hold_while(self.clock, self.release, &mut Hold::default());
             let mut joined = None;
             let pre_wrong = if !skip
                 && !state.cloud

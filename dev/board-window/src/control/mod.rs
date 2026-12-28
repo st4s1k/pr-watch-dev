@@ -13,13 +13,12 @@ pub mod start;
 pub mod status;
 pub(crate) mod stop;
 pub mod stopworld;
-pub mod worker;
+pub use prw_dev_reader::control::worker;
 
 use crate::cmds::devhome::DevHome;
 use crate::cmds::files::{self, Who};
 use crate::cmds::told::Told;
 use crate::error::Error;
-use crate::reader::doctors::LANES;
 use jiff::Zoned;
 pub use sessionhost::{
     attach_hint, mux, note_refusal, restart_detached, take_refused, EnvVar, ExecSpec, HostSessions,
@@ -252,25 +251,7 @@ impl World<'_> {
     }
 }
 
-pub(crate) fn tag_of(state: &str) -> String {
-    match state {
-        "bugs" | "testfix" | "tools" | "refactor" => format!("[{state}] "),
-        _ => String::new(),
-    }
-}
-
-pub(crate) fn lane_named(name: &str) -> Option<(&'static str, &'static str)> {
-    let row = LANES
-        .iter()
-        .find(|l| l.1 == name)
-        .or_else(|| LANES.iter().find(|l| l.2 == name))
-        .or_else(|| LANES.iter().find(|l| l.0 == name));
-    row.map(|l| (l.0, l.3))
-}
-
-pub(crate) fn id_of(name: &str) -> String {
-    lane_named(name).map_or(name, |l| l.0).to_string()
-}
+pub use prw_dev_reader::control::{id_of, lane_named, tag_of};
 
 pub(crate) fn lines(said: &[String]) -> Told {
     Told::said(said.iter().fold(String::new(), |mut out, l| {

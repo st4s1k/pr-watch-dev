@@ -9,9 +9,7 @@ use crate::reader::items::lanes;
 use std::fs;
 use std::path::PathBuf;
 
-pub trait CutSettler: Send + Sync {
-    fn settle(&self, id: &str, pick: &str, why: &str) -> Result<(), Error>;
-}
+pub use prw_dev_reader::run::CutSettler;
 
 pub struct RealCutSettler {
     pub tools: PathBuf,

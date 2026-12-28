@@ -5,7 +5,7 @@ use super::flight::Flight;
 use super::freeze::Freeze;
 use super::git::{CutEnd, Git, ReleaseState};
 use super::held::{Cut, CutLock, Held, LandingTurn, RunsSince};
-use super::macwait::{Hold, MacWait};
+use super::macwait::{self, Hold, MacWait};
 use super::push::Push;
 use super::queue::ShipQueue;
 use super::short;
@@ -110,35 +110,7 @@ impl ReleaseCut {
     }
 
     pub fn next_version(last: &str, changelog: &str, kind: &str) -> String {
-        let mut sections = changelog.lines().skip_while(|l| !l.starts_with("## "));
-        if !sections
-            .next()
-            .is_some_and(|top| top.starts_with("## Unreleased"))
-        {
-            return String::new();
-        }
-        let added = if kind.is_empty() {
-            sections
-                .take_while(|l| !l.starts_with("## "))
-                .any(|l| l.contains("**Added**"))
-        } else {
-            kind == "minor"
-        };
-        let mut numbers = last
-            .strip_prefix('v')
-            .unwrap_or(last)
-            .split('.')
-            .map(|n| n.parse::<u64>().unwrap_or(0));
-        let (major, minor, patch) = (
-            numbers.next().unwrap_or(0),
-            numbers.next().unwrap_or(0),
-            numbers.next().unwrap_or(0),
-        );
-        if added {
-            format!("v{major}.{}.0", minor + 1)
-        } else {
-            format!("v{major}.{minor}.{}", patch + 1)
-        }
+        prw_dev_reader::ship::release::ReleaseCut::next_version(last, changelog, kind)
     }
 
     pub fn waits(
@@ -168,7 +140,7 @@ impl ReleaseCut {
         crate::standing::update_current(|s, now| {
             s.set_stage(crate::standing::Stage::Release, "", now);
         });
-        MacWait::hold_while(clock, release, &mut Hold::default());
+        macwait::hold_while(clock, release, &mut Hold::default());
         git.fetch();
         let latest = git.newest_tag();
         if !latest.is_empty() {
@@ -211,7 +183,7 @@ impl ReleaseCut {
                 Outcome::Go => break (head, next, kind),
                 Outcome::Wait(why) => return release.say(&why),
                 Outcome::Yielded => {
-                    MacWait::hold_while(clock, release, &mut Hold::default());
+                    macwait::hold_while(clock, release, &mut Hold::default());
                     git.fetch();
                     head = git.main_head();
                 }

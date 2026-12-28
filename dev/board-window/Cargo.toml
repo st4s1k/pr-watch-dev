@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "crates/reader"]
+default-members = [".", "crates/reader"]
+
 # The dev board's window: its own crate, never shipped, not in crates/ (DECISIONS "The dev board is a window of its own").
 [package]
 name = "prw-dev"
@@ -62,6 +66,7 @@ await_holding_refcell_ref = "deny"
 unsafe_op_in_unsafe_fn = "warn"
 
 [dependencies]
+prw-dev-reader = { path = "crates/reader" }
 eframe = "0.37"
 prw-ui = { path = "../../../pr-watch/crates/ui" }
 prw-adapters = { path = "../../../pr-watch/crates/adapters" }

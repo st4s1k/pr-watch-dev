@@ -709,6 +709,12 @@ fn endsession_says_gone_for_a_pid_that_is_no_claude() {
 #[test]
 fn a_press_runs_a_moved_command_with_no_shell() {
     let t = tools("shell");
+    let program = prw_dev::program::Program::of(&t);
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_prw-dev"), &program).unwrap();
+    #[cfg(not(unix))]
+    fs::copy(env!("CARGO_BIN_EXE_prw-dev"), &program).unwrap();
     let shell = Shell { tools: t.clone() };
     shell
         .run(&words(&["gate-set", r#"{"mode":"calendar"}"#]))

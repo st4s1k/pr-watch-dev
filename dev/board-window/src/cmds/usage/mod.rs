@@ -5,8 +5,7 @@ pub mod falls;
 pub mod figures;
 pub mod gate;
 pub mod gatehook;
-pub(crate) mod kept;
-pub mod lines;
+pub use prw_dev_reader::cmds::usage::{kept, lines};
 pub mod logs;
 pub mod look;
 mod paceweek;
@@ -21,7 +20,6 @@ pub(crate) mod week;
 pub mod workday;
 
 use self::falls::Falls;
-use self::figures::Figures;
 use self::gate::GateRun;
 use self::logs::{Logs, Row};
 use self::report::Report;
@@ -124,7 +122,7 @@ impl World {
     }
 
     pub fn figures_text(&self, now: i64) -> String {
-        serde_json::to_string(&Figures::read(self, now))
+        serde_json::to_string(&figures::read(self, now))
             .unwrap_or_else(|e| json!({"Err": e.to_string()}).to_string())
     }
 

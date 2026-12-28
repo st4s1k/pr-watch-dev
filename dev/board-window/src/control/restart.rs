@@ -8,7 +8,7 @@ use crate::loops::passworld::NEW_CODE;
 use crate::program::Program;
 use serde_json::json;
 
-pub(crate) const RESTART_WHY: &str = "a restart on new code";
+pub(crate) use prw_dev_reader::control::restart::RESTART_WHY;
 const LOOK: u64 = 3;
 
 pub struct Restarts<'a> {

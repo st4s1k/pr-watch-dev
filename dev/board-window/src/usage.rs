@@ -27,10 +27,7 @@ pub struct UsageCard;
 
 impl UsageCard {
     pub fn active_pool(s: &Settings) -> Option<Pool> {
-        match Sources::in_use(s) {
-            Step::Agy(pool, Way::Subscription) => Some(pool),
-            _ => None,
-        }
+        s.active_pool()
     }
 
     pub fn pool_name(pool: Pool) -> &'static str {
@@ -728,10 +725,4 @@ impl UsageCard {
     }
 }
 
-pub fn money(usd: f64) -> String {
-    if usd.fract() == 0.0 {
-        format!("${usd:.0}")
-    } else {
-        format!("${usd:.2}")
-    }
-}
+pub use prw_dev_reader::usage::money;

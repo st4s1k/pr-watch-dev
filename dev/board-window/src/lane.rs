@@ -284,11 +284,7 @@ impl Lanes {
     }
 
     pub(crate) fn item_name(file: &str) -> String {
-        let name = file.rsplit('/').next().unwrap_or_default();
-        name.strip_suffix(".json")
-            .or_else(|| name.strip_suffix(".md"))
-            .unwrap_or(name)
-            .to_string()
+        crate::reader::items::item_name(file)
     }
 
     fn parked_row(l: &Lane, x: &ParkedRow, home: &Path) -> Row {

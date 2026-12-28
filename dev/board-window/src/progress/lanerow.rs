@@ -1,5 +1,4 @@
 use super::runningnow::ROOM;
-use crate::gatewords::GateWords;
 use crate::progress::lines::Lines;
 use crate::reader::gateheld::GatePause;
 use crate::reader::lanes::Stopped;
@@ -79,6 +78,6 @@ impl LaneRow<'_> {
     }
 
     fn room_wait(p: Option<&GatePause>) -> String {
-        p.map_or("Waits for room".into(), |p| GateWords::hold(p).0)
+        p.map_or("Waits for room".into(), GatePause::hold_words)
     }
 }

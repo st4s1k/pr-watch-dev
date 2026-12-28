@@ -45,9 +45,9 @@ pub enum Fix {
     Memory,
 }
 
-pub const FLAG: &str = "state/.settle-clear";
-pub const HANDOVER: &str = "state/settle-handover.md";
-pub const STALE_SECS: u64 = 300;
+pub use prw_dev_reader::settle::{
+    clear_flag, dock_owned, flag_modified, fresh_flag, is_fresh, FLAG, HANDOVER, STALE_SECS,
+};
 const GRANTS: &str = "state/.settle-grant";
 const LOG: &str = "state/settle-resume.log";
 const GRANT_WAIT_MS: u64 = 2000;
@@ -327,10 +327,6 @@ fn flag_owner() -> String {
     std::env::var("PR_WATCH_BACKGROUND").unwrap_or_default()
 }
 
-fn dock_owned(flag: &Path) -> bool {
-    fs::read_to_string(flag).is_ok_and(|owner| DevChat::is_name(owner.trim()))
-}
-
 pub fn clear_started(tools: &Path) {
     let flag = DevHome::of(tools).join(FLAG);
     if !dock_owned(&flag) {
@@ -440,40 +436,6 @@ fn resume(tools: &Path, session: &str) -> bool {
         },
     );
     took
-}
-
-pub fn flag_modified(tools: &Path) -> Option<std::time::SystemTime> {
-    let flag = DevHome::of(tools).join(FLAG);
-    let made = fs::metadata(&flag).and_then(|meta| meta.modified()).ok()?;
-    dock_owned(&flag).then_some(made)
-}
-
-pub fn clear_flag(tools: &Path) {
-    let flag = DevHome::of(tools).join(FLAG);
-    let _ = fs::remove_file(&flag);
-}
-
-pub fn is_fresh(
-    made: std::time::SystemTime,
-    busy_at: std::time::SystemTime,
-    now: std::time::SystemTime,
-) -> bool {
-    let young = now
-        .duration_since(made)
-        .map_or(true, |age| age.as_secs() <= STALE_SECS);
-    made >= busy_at && young
-}
-
-pub fn fresh_flag(
-    tools: &Path,
-    busy_at: std::time::SystemTime,
-    now: std::time::SystemTime,
-) -> bool {
-    let flag = DevHome::of(tools).join(FLAG);
-    let Some(made) = flag_modified(tools) else {
-        return false;
-    };
-    is_fresh(made, busy_at, now) && fs::remove_file(&flag).is_ok()
 }
 
 pub fn main(args: &[String]) -> i32 {

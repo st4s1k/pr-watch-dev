@@ -3,7 +3,7 @@ mod gatenow;
 pub mod holdwords;
 pub(crate) mod jobwords;
 mod lanerow;
-pub mod lines;
+pub use prw_dev_reader::progress::lines;
 mod look;
 mod options;
 mod runningnow;

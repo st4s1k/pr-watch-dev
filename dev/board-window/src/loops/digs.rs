@@ -9,45 +9,11 @@ use crate::session::flags::Flags;
 use crate::session::{End, Opts};
 use crate::topics::{self, state_word};
 use crate::Error;
-use serde::{Deserialize, Serialize};
+pub use prw_dev_reader::loops::digs::{in_order, rank, read_in_order, Dig, DIG};
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
-pub const DIG: &str = "pr-watch-dig";
 const MOST_TRIES: u32 = 2;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Dig {
-    pub topic: String,
-    pub brief: String,
-    pub queued: String,
-    pub tries: u32,
-    pub state: String,
-}
-
-impl Dig {
-    pub const QUEUED: &str = "queued";
-    pub const RUNNING: &str = "running";
-    pub const PARKED: &str = "parked";
-
-    pub fn file(queue: &Path, topic: &str) -> PathBuf {
-        queue.join(format!("digs/{topic}.json"))
-    }
-
-    pub fn write(&self, queue: &Path) -> io::Result<()> {
-        if !topics::valid_slug(&self.topic) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("invalid topic slug: {}", self.topic),
-            ));
-        }
-        let file = Self::file(queue, &self.topic);
-        fs::create_dir_all(queue.join("digs"))?;
-        let text = serde_json::to_string_pretty(self)?;
-        fs::write(file, text + "\n")
-    }
-}
 
 pub trait DigWorld {
     fn digs(&mut self) -> Vec<Dig>;
@@ -65,25 +31,12 @@ fn wrote_dig(before: Option<&str>, after: Option<&str>) -> bool {
     after.is_some() && after != before
 }
 
-fn rank(d: &Dig, open: bool) -> (bool, String, String) {
-    (!open, d.queued.clone(), d.topic.clone())
-}
-
 pub fn pick(digs: &[Dig], states: &dyn Fn(&str) -> String) -> Option<usize> {
     digs.iter()
         .enumerate()
         .filter(|(_, d)| d.state != Dig::PARKED)
         .min_by_key(|(_, d)| rank(d, state_word(&states(&d.topic)) == "open"))
         .map(|(at, _)| at)
-}
-
-pub fn in_order(digs: &[Dig], states: &dyn Fn(&str) -> String) -> Vec<Dig> {
-    let mut all = digs.to_vec();
-    all.sort_by_key(|d| {
-        let open = state_word(&states(&d.topic)) == "open";
-        (d.state == Dig::PARKED, rank(d, open))
-    });
-    all
 }
 
 fn end_dig(w: &mut dyn DigWorld, topic: &str, why: &str) {

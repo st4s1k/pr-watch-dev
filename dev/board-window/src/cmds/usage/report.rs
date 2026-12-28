@@ -1,5 +1,5 @@
 use super::falls::Falls;
-use super::figures::Figures;
+use super::figures;
 use super::logs::{Logs, Row};
 use super::runners::Runners;
 use super::series::Series;
@@ -42,7 +42,7 @@ impl Report {
             total(Report::midnight(w, now)),
             total(now - WEEK)
         )];
-        let figures = Figures::of(w, now, &rows);
+        let figures = figures::of(w, now, &rows);
         out.push(match &figures {
             Ok((f, _, _)) => f.second(),
             Err(why) => format!("  ({why})"),

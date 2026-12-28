@@ -120,23 +120,26 @@ mod t { fn x() -> Result<(), String> {} }
 
 #[test]
 fn each_part_holds_its_baseline() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let roots = [manifest.join("src"), manifest.join("crates/reader/src")];
     let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for path in sources(&src) {
-        let relative = path.strip_prefix(&src).unwrap();
-        let part = match relative.components().count() {
-            1 => "src".to_string(),
-            _ => relative
-                .components()
-                .next()
-                .unwrap()
-                .as_os_str()
-                .to_string_lossy()
-                .into_owned(),
-        };
-        let file = relative.to_string_lossy().into_owned();
-        let text = std::fs::read_to_string(&path).unwrap();
-        found.entry(part).or_default().extend(count(&file, &text));
+    for src in roots {
+        for path in sources(&src) {
+            let relative = path.strip_prefix(&src).unwrap();
+            let part = match relative.components().count() {
+                1 => "src".to_string(),
+                _ => relative
+                    .components()
+                    .next()
+                    .unwrap()
+                    .as_os_str()
+                    .to_string_lossy()
+                    .into_owned(),
+            };
+            let file = relative.to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            found.entry(part).or_default().extend(count(&file, &text));
+        }
     }
     let baseline: BTreeMap<String, usize> = serde_json::from_str(BASELINE).unwrap();
     let mut lines = Vec::new();
@@ -167,10 +170,13 @@ fn each_part_holds_its_baseline() {
 
 #[test]
 fn no_code_sends_to_a_chat() {
-    for file in sources(Path::new("src")) {
-        let text = std::fs::read_to_string(&file).expect("a source is readable");
-        for word in ["tell_dev", "session::tell"] {
-            assert!(!text.contains(word), "{} names {word}", file.display());
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for root in [manifest.join("src"), manifest.join("crates/reader/src")] {
+        for file in sources(&root) {
+            let text = std::fs::read_to_string(&file).expect("a source is readable");
+            for word in ["tell_dev", "session::tell"] {
+                assert!(!text.contains(word), "{} names {word}", file.display());
+            }
         }
     }
 }

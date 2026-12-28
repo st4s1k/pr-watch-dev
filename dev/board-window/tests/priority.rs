@@ -539,3 +539,59 @@ fn the_groom_does_not_change_a_dev_chat_urgent() {
         (Some(Priority::Urgent), Some("dev-chat"))
     );
 }
+
+#[test]
+fn prw_by_board_grants_maintainer_rights_for_priority_and_priority_move() {
+    let w = ready("priority-board-env");
+    for id in ["a-item", "b-item"] {
+        queued(&w, id, json!({"queued": Queue::now()}));
+    }
+    assert!(w.q.branch.save("added"));
+
+    let run = |args: &[&str], board: bool| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_prw-dev"));
+        cmd.arg("run")
+            .args(args)
+            .env("PR_WATCH_TOOLS", &w.q.tools)
+            .env_remove("QUEUE_BY");
+        if board {
+            cmd.env("PRW_BY", "board");
+        } else {
+            cmd.env_remove("PRW_BY");
+        }
+        cmd.output().expect("prw-dev runs")
+    };
+
+    let denied = run(&["priority", "tools", "a-item", "urgent"], false);
+    assert_eq!(denied.status.code(), Some(2));
+
+    let set_urgent = run(&["priority", "tools", "a-item", "urgent"], true);
+    assert_eq!(
+        set_urgent.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&set_urgent.stdout),
+        String::from_utf8_lossy(&set_urgent.stderr)
+    );
+    let kept = read(&w, "tools/a-item.json");
+    assert_eq!(
+        (kept.priority, kept.priority_by.as_deref()),
+        (Some(Priority::Urgent), Some("maintainer"))
+    );
+
+    let set_b = run(&["priority", "tools", "b-item", "urgent"], true);
+    assert_eq!(set_b.status.code(), Some(0));
+
+    let moved = run(
+        &["priority-move", "tools", "b-item", "before", "a-item"],
+        true,
+    );
+    assert_eq!(
+        moved.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&moved.stdout),
+        String::from_utf8_lossy(&moved.stderr)
+    );
+    assert_eq!(order(&w), ["b-item", "a-item"]);
+}

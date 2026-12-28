@@ -7,9 +7,8 @@ use jiff::{tz::TimeZone, Timestamp, Zoned};
 use serde_json::Value;
 
 const THREE_HOURS: i64 = 3 * 3600;
-const TWELVE_HOURS: i64 = 12 * 3600;
 
-pub const LISTS: [&str; 1] = ["bugs"];
+pub use prw_dev_reader::ship::freeze::LISTS;
 
 pub struct Freeze;
 
@@ -84,12 +83,7 @@ impl Freeze {
     }
 
     pub fn wait_end(tag_at: i64, gate_holds: bool) -> i64 {
-        tag_at
-            + if gate_holds {
-                THREE_HOURS
-            } else {
-                TWELVE_HOURS
-            }
+        prw_dev_reader::ship::freeze::Freeze::wait_end(tag_at, gate_holds)
     }
 
     fn until(end: i64, now: i64) -> String {

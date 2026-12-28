@@ -125,7 +125,7 @@ impl Real {
             log,
             root,
             command,
-            &mut || MacWait::waiting(&*ship, asked),
+            &mut || crate::ship::macwait::waiting(&*ship, asked),
             Duration::from_secs(POLL),
             append,
         )
@@ -292,7 +292,7 @@ impl TestsWorld for Real {
 
     fn holds(&mut self, hold: &mut Hold) -> bool {
         hold.told.clone_from(&self.asked.told);
-        let held = MacWait::holds(&self.ship, hold, "tests: ");
+        let held = crate::ship::macwait::holds(&self.ship, hold, "tests: ");
         self.asked.told.clone_from(&hold.told);
         held
     }

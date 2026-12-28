@@ -1,6 +1,5 @@
 use super::daily::GAP;
 use crate::cmds::devhome::DevHome;
-use crate::cmds::files::pretty;
 use crate::cmds::queueadd;
 use crate::github::{Github, Pages};
 use crate::queue::pairs::Pairs;
@@ -10,14 +9,13 @@ use crate::reader::jobclock::DAY;
 use crate::ship::world::Real as Ship;
 use crate::testsjob::item::Item;
 use prw_types::outside::{Outside, RULE};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub const FILE: &str = "github-alerts.json";
+pub use prw_dev_reader::watchdog::alerts::{AlertNotice, AlertState, BlockedEndpoint, FILE};
 pub const EVERY: i64 = GAP;
 pub const BACKOFF: i64 = DAY;
 pub const REPO: &str = "st4s1k/pr-watch";
@@ -26,45 +24,6 @@ pub const DEPENDABOT: &str = "dependabot";
 pub const SECRET_SCANNING: &str = "secret-scanning";
 const HOST: &str = "github.com";
 const TIMEOUT: Duration = Duration::from_secs(30);
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct AlertNotice {
-    pub key: String,
-    pub words: String,
-    #[serde(default)]
-    pub url: Option<String>,
-    #[serde(default)]
-    pub urgent: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct BlockedEndpoint {
-    pub status: u16,
-    pub at: i64,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct AlertState {
-    #[serde(default)]
-    pub at: i64,
-    #[serde(default)]
-    pub seen: BTreeSet<String>,
-    #[serde(default)]
-    pub blocked: BTreeMap<String, BlockedEndpoint>,
-    #[serde(default)]
-    pub notices: Vec<AlertNotice>,
-}
-
-impl AlertState {
-    pub fn of(text: &str) -> AlertState {
-        serde_json::from_str(text).unwrap_or_default()
-    }
-
-    pub fn to_json(&self) -> String {
-        let value = serde_json::to_value(self).unwrap_or(Value::Null);
-        format!("{}\n", pretty(&value))
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExistingAlertItem {

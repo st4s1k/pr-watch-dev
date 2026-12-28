@@ -21,12 +21,7 @@ impl GateWords {
     }
 
     pub fn hold(p: &GatePause) -> (String, Tone) {
-        let words = match (p.until.as_str(), p.next_look.as_str()) {
-            ("", "") => "Waits for room".to_string(),
-            ("", look) => format!("Waits for room · gate looks again {look}"),
-            (until, _) => format!("Waits for room until {until}"),
-        };
-        (words, Tone::Muted)
+        (p.hold_words(), Tone::Muted)
     }
 
     fn pct(n: f64) -> String {

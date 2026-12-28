@@ -792,3 +792,21 @@ fn one_item_left_is_said_as_one() {
     let words = assert_amber_line_under_controls(&h, "1 item");
     assert!(words.ends_with("1 item left"), "{words}");
 }
+
+#[test]
+fn the_gate_offers_specs_for_each_mode() {
+    let u = Usage::default();
+    let tz = TimeZone::UTC;
+    let keys = |mode| -> Vec<&str> {
+        prw_dev::gatebox::specs(mode, &u, &tz)
+            .iter()
+            .map(|s| s.key)
+            .collect()
+    };
+    assert_eq!(keys(Mode::Whole), Vec::<&str>::new());
+    assert_eq!(keys(Mode::Workdays), ["keep_day"]);
+    assert_eq!(
+        keys(Mode::Calendar),
+        ["points", "spend", "gap", "pause_start", "corner"]
+    );
+}

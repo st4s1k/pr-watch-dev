@@ -16,7 +16,7 @@ leak-timeout = "200ms"
 command = { command-line = "debug/dev-day-fixture", relative-to = "target" }
 
 [[profile.default.scripts]]
-filter = "all()"
+filter = "package(=prw-dev)"
 setup = ["day"]
 
 # Cloud runs use --profile ci with the root workspace's Unix stack wrapper and a 30 s grace period (2026-12-19).

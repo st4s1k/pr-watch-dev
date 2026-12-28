@@ -16,7 +16,7 @@ use crate::reader::settings::LaneSet;
 use crate::reader::Kept;
 use crate::session::waits::LOOK;
 use crate::session::End;
-use crate::ship::macwait::{Hold, MacWait};
+use crate::ship::macwait::Hold;
 use crate::ship::queueby::QueueBy;
 use crate::ship::world::Real as Ship;
 use std::cell::Ref;
@@ -265,7 +265,7 @@ impl ToolsWorld for Real {
 
     fn hold_while(&mut self) {
         let ship = self.tree.ship.borrow();
-        MacWait::hold_while(&*ship, &*ship, &mut Hold::default());
+        crate::ship::macwait::hold_while(&*ship, &*ship, &mut Hold::default());
     }
 
     fn claim(&mut self, item: &str) -> bool {

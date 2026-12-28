@@ -9,7 +9,7 @@ fn crate_with(name: &str, source: &str) -> PathBuf {
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(
         dir.join("Cargo.toml"),
-        "[package]\nname = \"fmtprobe\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+        "[workspace]\n\n[package]\nname = \"fmtprobe\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
     )
     .unwrap();
     fs::write(dir.join("src/lib.rs"), source).unwrap();

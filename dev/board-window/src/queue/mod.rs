@@ -10,7 +10,9 @@ pub mod landing;
 pub mod listing;
 pub mod pairs;
 pub mod partfiles;
-pub mod pictures;
+pub mod pictures {
+    pub use prw_dev_reader::queue::pictures::*;
+}
 pub mod priority;
 pub mod queuegit;
 pub mod ran;
@@ -42,7 +44,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-pub const BRANCH: &str = "queue";
+pub use prw_dev_reader::queue::BRANCH;
 
 static REPLACED: LazyLock<Option<fancy_regex::Regex>> = LazyLock::new(|| {
     fancy_regex::Regex::new(r"(?i)queued in the same commit|merged in the|merged into|folded into|split into|^split\b|move-out items dropped|re-planned|^unparked\b|passes on main|passes in|done, no session|^done\b|^fixed\b|\bbuilt (?:as|in [0-9a-f])\b|^built\b|(?<!drops a |\(|never |not )\bshipped\b|^in [0-9a-f]{7,40}\b")

@@ -44,9 +44,7 @@ pub struct Check {
     pub help: &'static str,
 }
 
-pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
+pub use prw_dev_reader::status::plural;
 
 pub fn checks(b: &Board) -> Vec<Check> {
     let snap = &b.snap;

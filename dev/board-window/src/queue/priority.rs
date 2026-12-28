@@ -25,9 +25,7 @@ pub(crate) struct LaneRow {
     pub(crate) who: &'static str,
 }
 
-pub const MAINTAINER: &str = "maintainer";
-pub const DEV_CHAT: &str = "dev-chat";
-pub const GROOM: &str = "groom";
+pub use prw_dev_reader::queue::priority::{DEV_CHAT, GROOM, MAINTAINER};
 pub const ARGS: &str =
     "<queue|bugs|testfix|tools|refactor> <item name or title start> <low|medium|high|urgent|groom>";
 pub const MOVE_ARGS: &str = "<queue|bugs|testfix|tools|refactor> <id> before|after <id>";

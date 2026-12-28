@@ -59,6 +59,7 @@ impl WindowTests {
 
     pub fn devpanes_touched(path: &str) -> bool {
         path.starts_with("dev/board-window/src/")
+            || path.starts_with("dev/board-window/crates/")
             || path.starts_with("crates/ui/")
             || path.starts_with("crates/window/")
     }

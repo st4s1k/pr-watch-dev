@@ -7,14 +7,14 @@ pub mod chatsize;
 pub mod check;
 pub mod claudemod;
 pub mod devedition;
-pub mod devhome;
+pub use prw_dev_reader::cmds::devhome;
 pub mod devsetup;
 pub mod digadd;
 pub mod digwait;
 pub mod docsweep;
 pub mod eguiversion;
 pub mod endsession;
-pub mod files;
+pub use prw_dev_reader::cmds::files;
 pub mod gateset;
 pub mod gcp;
 pub mod githubrelease;
@@ -271,18 +271,7 @@ fn block((name, args, help): &(&str, &str, &str)) -> String {
     format!("prw-dev run {name} {args}\n      {help}")
 }
 
-pub fn tools_folder() -> Option<PathBuf> {
-    std::env::var_os("PR_WATCH_TOOLS")
-        .or_else(|| std::env::var_os("PRW_DEV_TOOLS"))
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::current_exe()
-                .ok()
-                .and_then(|e| crate::program::Program::tools_of(&e))
-        })
-        .or_else(|| devhome::DevHome::mac().saved_tools())
-}
+pub use prw_dev_reader::cmds::tools_folder;
 
 pub fn trace_to(tools: &Path) {
     prw_core::trace::start(&devhome::DevHome::of(tools).join("state/trace.log"));
@@ -403,14 +392,24 @@ pub fn main(args: &[String]) -> i32 {
         "dig" => return digs::main(&tools, &args[1..]),
         "unpark" => return Unpark::main(&tools, &args[1..]),
         "priority" => {
+            let setter = if board {
+                Setter::Maintainer
+            } else {
+                Setter::of_env()
+            };
             return Priorities::of(&Queue::at(&tools))
-                .set(&args[1..], &Setter::of_env())
-                .print()
+                .set(&args[1..], &setter)
+                .print();
         }
         "priority-move" => {
+            let setter = if board {
+                Setter::Maintainer
+            } else {
+                Setter::of_env()
+            };
             return Priorities::of(&Queue::at(&tools))
-                .move_row(&args[1..], &Setter::of_env())
-                .print()
+                .move_row(&args[1..], &setter)
+                .print();
         }
         "part-built" => return PartBuilt::main(&tools, &args[1..]),
         "park" => return crate::ship::park::Park::main(&tools, &args[1..]),

@@ -10,12 +10,11 @@ use prw_dev::reader::parked::ParkedRow;
 use prw_dev::reader::procs::ps_lines;
 use prw_dev::reader::queue::QueueRow;
 use prw_dev::reader::releases::{
-    self, Blocker, BlockerState, Made, NextInputs, NextRelease, Released,
+    self, Blocker, BlockerState, Made, NextInputs, NextRelease, Released, StepSeg as Seg,
 };
 use prw_dev::reader::systems;
 use prw_dev::reader::{Kept, Moment};
 use prw_dev::Board;
-use prw_ui::stepbar::Seg;
 use serde_json::{json, Value};
 
 const TICKETBOARD: &str = "dev/ticketboard/ticketboard/.claude-plugin/plugin.json";

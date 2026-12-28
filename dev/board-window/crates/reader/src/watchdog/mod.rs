@@ -1,0 +1,25 @@
+pub mod alerts;
+pub mod flowlook;
+pub mod healthlook;
+pub mod moves;
+pub mod signal;
+pub mod world;
+
+pub mod daily {
+    pub const FINDER: &str = "pr-watch-finder";
+    pub const FINDER_TRIED: &str = ".watchdog-finder";
+    pub const OPTIMIZER: &str = "pr-watch-optimizer";
+    pub const OPTIMIZER_TRIED: &str = ".watchdog-optimizer";
+}
+
+pub mod handover {
+    pub const HANDOVER_SESSION: &str = "pr-watch-dev-handover";
+}
+
+pub mod pressure {
+    pub const PROC_WHY: &str = "process count high";
+}
+
+pub mod trouble {
+    pub const CUT: &str = "pr-watch-release-again";
+}

@@ -7,10 +7,9 @@ use crate::cmds::files::pretty;
 use crate::Error;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use serde_json::{json, Value};
+use serde_json::json;
 
-pub const EVERY: i64 = 600;
-pub const FILE: &str = "flow.json";
+pub use prw_dev_reader::watchdog::flowlook::{EVERY, FILE};
 
 pub struct FlowLook {
     pub at: i64,
@@ -20,17 +19,11 @@ pub struct FlowLook {
 
 impl FlowLook {
     pub(crate) fn of(text: &str) -> FlowLook {
-        let got: Value = serde_json::from_str(text).unwrap_or(Value::Null);
-        let signals = got["signals"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|s| serde_json::from_value(s.clone()).ok())
-            .collect();
+        let got = prw_dev_reader::watchdog::flowlook::FlowLook::of(text);
         FlowLook {
-            at: got["at"].as_i64().unwrap_or(0),
-            failed: got["failed"].as_str().unwrap_or("").to_string(),
-            signals,
+            at: got.at,
+            failed: got.failed,
+            signals: got.signals,
         }
     }
 

@@ -12,7 +12,7 @@ use crate::session::chain::Chain;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
-pub const RUNNERS: [&str; 5] = ["runner", "bugs", "testfix", "tools", "refactor"];
+pub use prw_dev_reader::cmds::setsetting::RUNNERS;
 const PARTS: [&str; 10] = [
     "plan.model",
     "plan.effort",

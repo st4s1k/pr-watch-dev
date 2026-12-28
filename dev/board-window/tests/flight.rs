@@ -1532,4 +1532,31 @@ mod drawn_workers {
             "stale gate wait without a gate hold draws no Waits for room chip"
         );
     }
+
+    #[test]
+    fn in_flight_text_for_l_reads_usually_about_the_real_median_in_week_pct() {
+        use prw_dev::reader::itemcosts::{estimate, Costs, ItemCost};
+        use prw_dev::reader::sources::Step;
+        let shipped =
+            |size: &str, kind: &str, day: u32, real: Option<f64>, est_pct: f64| ItemCost {
+                size: size.into(),
+                kind: kind.into(),
+                shipped: format!("2026-12-{day:02}T10:00:00Z"),
+                real_units: real,
+                real_pct: real.map(|r| r / 10.0),
+                estimate_pct: Some(est_pct),
+                ..ItemCost::default()
+            };
+        let rec: Costs = [
+            ("a".into(), shipped("L", "bug", 1, Some(3.5), 0.1)),
+            ("b".into(), shipped("L", "feature", 2, Some(3.9), 0.1)),
+            ("c".into(), shipped("L", "feature", 3, Some(3.91), 0.1)),
+            ("d".into(), shipped("L", "feature", 4, Some(4.2), 0.1)),
+        ]
+        .into_iter()
+        .collect();
+        let usual = estimate(&rec, &[], Step::Subscription, "L", "bug", ("", ""));
+        let text = prw_dev::flight::FlightPart::this_build_line(Some(0.1), usual, Some(1.0));
+        assert_eq!(text, "about 0.1 %, usually about 3.9 %");
+    }
 }

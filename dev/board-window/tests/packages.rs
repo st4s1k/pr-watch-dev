@@ -256,7 +256,9 @@ fn the_crates_that_make_the_devboard_tests_run_are_the_ones_it_depends_on() {
                 continue;
             };
             let dir = canon(Path::new(raw));
-            let inside = dir.strip_prefix(&app_root).unwrap();
+            let Ok(inside) = dir.strip_prefix(&app_root) else {
+                continue;
+            };
             let key = dir.display().to_string();
             if found.insert(inside.display().to_string()) {
                 next.push(known[&key].clone());

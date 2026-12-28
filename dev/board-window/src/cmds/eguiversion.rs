@@ -32,18 +32,20 @@ impl EguiVersion {
         let client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(5))
             .user_agent("pr-watch-egui-skill")
-            .build()?;
+            .build()
+            .map_err(crate::error::http_err)?;
         let one = |name: &str| -> Result<(String, String), Error> {
             let res = client
                 .get(format!("https://crates.io/api/v1/crates/{name}"))
-                .send()?;
+                .send()
+                .map_err(crate::error::http_err)?;
             if !res.status().is_success() {
                 return Err(Error::Failed(format!(
                     "crates.io said {} for {name}",
                     res.status().as_u16()
                 )));
             }
-            let body: serde_json::Value = res.json()?;
+            let body: serde_json::Value = res.json().map_err(crate::error::http_err)?;
             Ok((
                 name.to_string(),
                 body["crate"]["max_stable_version"]

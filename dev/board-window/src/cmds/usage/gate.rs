@@ -3,7 +3,7 @@ use super::look::Pace;
 use super::paceweek::PaceWeek;
 use super::pause::{Judged, Pause};
 use super::week::WeekAt;
-use super::workday::{Reserve, Workday};
+use super::workday::{reserve_now, Reserve, Workday};
 use super::World;
 use crate::reader::gaterule::{Gate, Mode};
 use crate::reader::sources::Step;
@@ -11,7 +11,7 @@ use crate::Error;
 use serde_json::Value;
 use std::path::Path;
 
-pub const WAITS: &str = "Build waits for room: ";
+pub use prw_dev_reader::cmds::usage::gate::WAITS;
 
 pub struct GateRun;
 
@@ -62,7 +62,7 @@ impl Ask<'_> {
         let PaceWeek { used, reset, .. } = *self.week;
         let (w, now) = (self.w, self.now);
         let r = if self.claude {
-            Reserve::now(w, &self.week.rows, used, reset, now, self.g)
+            reserve_now(w, &self.week.rows, used, reset, now, self.g)
         } else {
             let end = Workday::end(w, now);
             Reserve::pool(now, reset, self.g.keep_day, end, &w.tz)
@@ -162,7 +162,7 @@ impl GateRun {
     }
 
     pub fn whole(x: f64) -> String {
-        format!("{:.0}", x + 0.0).replace("-0", "0")
+        prw_dev_reader::cmds::usage::gate::GateRun::whole(x)
     }
 
     pub fn figures(why: &str) -> String {

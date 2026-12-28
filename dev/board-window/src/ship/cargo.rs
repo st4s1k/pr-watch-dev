@@ -213,7 +213,12 @@ impl Checks {
             .and_then(|rest| rest.strip_prefix('/'))
             .is_some_and(|rest| {
                 Path::new(rest).extension().is_some_and(|e| e == "rs")
-                    || ["Cargo.toml", "Cargo.lock", "clippy.toml"].contains(&rest)
+                    || Path::new(rest)
+                        .file_name()
+                        .and_then(OsStr::to_str)
+                        .is_some_and(|name| {
+                            matches!(name, "Cargo.toml" | "Cargo.lock" | "clippy.toml")
+                        })
                     || rest == ".config/nextest.toml"
             })
     }

@@ -13,7 +13,6 @@ use crate::cmds::files::Who;
 use crate::cmds::lanemark::LaneMark;
 use crate::cmds::survived::Survived;
 use crate::cmds::targetsweep::TargetSweep;
-use crate::cmds::usage::kept::KeptUsage;
 use crate::cmds::{files, groomcheck, healthcheck};
 use crate::control::holds::{Holds, Kind, Pause, Stop, ALL};
 use crate::control::runners::{LoopSessions, WATCHDOG};
@@ -25,11 +24,9 @@ use crate::loops::pass::Pass;
 use crate::reader::log::PastLog;
 use crate::reader::procs::{self, Proc};
 use crate::reader::sessions::work_of;
-use crate::reader::sources::{Pool, Step, Way};
 use crate::reader::Kept;
 use crate::session::cmd::SessionCmd;
 use crate::session::flags::Flags;
-use crate::session::pool::KeyRest;
 use crate::session::{End, Opts};
 use crate::ship::cargo::Cargo;
 use crate::ship::clock::Clock as _;
@@ -562,17 +559,4 @@ pub fn dev_chat_provider_in(
     None
 }
 
-pub fn claude_has_room_in(home: &Path, now: jiff::Timestamp) -> bool {
-    !KeyRest::is_there(&home.join("state"), Step::Subscription)
-        && KeptUsage::read(home, now).is_none_or(|kept| kept.has_room())
-}
-
-pub fn agy_has_room_in(state: &Path, now: jiff::Timestamp) -> bool {
-    let ds = crate::session::world::Real::source_state(state, now);
-    [
-        Step::Agy(Pool::Claude, Way::Subscription),
-        Step::Agy(Pool::Gemini, Way::Subscription),
-    ]
-    .iter()
-    .any(|&step| ds.step_ready(step))
-}
+pub use prw_dev_reader::watchdog::world::{agy_has_room_in, claude_has_room_in};

@@ -74,15 +74,17 @@ impl Login {
         };
         let client = reqwest::blocking::Client::builder()
             .timeout(TIMEOUT)
-            .build()?;
+            .build()
+            .map_err(crate::error::http_err)?;
         let answer = client
             .get(ADDRESS)
             .bearer_auth(token)
             .header("anthropic-beta", "oauth-2025-04-20")
-            .send()?;
+            .send()
+            .map_err(crate::error::http_err)?;
         if !answer.status().is_success() {
             return Err(Error::Failed(format!("HTTP {}", answer.status().as_u16())));
         }
-        Ok(answer.json()?)
+        answer.json().map_err(crate::error::http_err)
     }
 }

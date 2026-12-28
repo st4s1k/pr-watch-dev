@@ -1,5 +1,5 @@
 #[allow(dead_code)]
-#[path = "src/stamp.rs"]
+#[path = "crates/reader/src/stamp.rs"]
 mod stamp;
 use std::path::Path;
 

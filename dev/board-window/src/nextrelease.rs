@@ -101,7 +101,13 @@ impl NextReleaseStrip {
         state.set_open(open);
         let openness = state.openness(ui.ctx());
         state.store(ui.ctx());
-        let segs = nr.steps();
+        let segs = nr.steps().map(|seg| match seg {
+            crate::reader::releases::StepSeg::Done => Seg::Done,
+            crate::reader::releases::StepSeg::Now => Seg::Now,
+            crate::reader::releases::StepSeg::Held => Seg::Held,
+            crate::reader::releases::StepSeg::Wait => Seg::Wait,
+            crate::reader::releases::StepSeg::Skip => Seg::Skip,
+        });
         if Self::header_row(ui, nr, segs, openness, t) {
             b.fold(FOLD);
         }

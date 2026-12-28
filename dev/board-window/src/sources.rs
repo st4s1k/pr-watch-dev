@@ -5,7 +5,6 @@ use crate::reader::settings::{Settings, Source, JOBS, LANES};
 use crate::reader::sources::{Pool, Step, Way};
 use crate::reader::when::When;
 use crate::run::cmd;
-use crate::session::chain::Chain;
 use crate::settings::{head_name, owner, red_pick};
 use crate::tables::{inset, Table, HEAD_HIGH};
 use crate::Board;
@@ -124,9 +123,7 @@ impl Sources {
     }
 
     pub fn in_use(s: &Settings) -> Step {
-        let base = Self::stage_settings(s, "", "build");
-        s.first_step_for(Source::Order, "build", &base.0, &base.1, Timestamp::now())
-            .0
+        s.in_use()
     }
 
     const NO_SOURCE_ON: &str = "no source on";
@@ -184,49 +181,15 @@ impl Sources {
     }
 
     pub fn stage_settings(s: &Settings, key: &str, stage: &str) -> Base {
-        if JOBS.iter().any(|(k, ..)| *k == key) {
-            let Some(j) = s.jobs.get(key) else {
-                return (crate::session::Settings::default(), vec![]);
-            };
-            let cells = j.cells();
-            let row = cells
-                .iter()
-                .find_map(|(step, cell)| (*step == Step::Subscription).then(|| cell.clone()))
-                .unwrap_or_default();
-            return (row, cells);
-        }
-        let Some(lane) = s.lanes.get(key) else {
-            return (crate::session::Settings::default(), vec![]);
-        };
-        let cells = lane.cells(&s.by_size, stage, "M");
-        let row = cells
-            .iter()
-            .find_map(|(step, cell)| (*step == Step::Subscription).then(|| cell.clone()))
-            .unwrap_or_default();
-        (row, cells)
+        s.stage_settings(key, stage)
     }
 
     pub fn off_subscription(s: &Settings, settings_key: &str) -> bool {
-        if Self::picked(s, settings_key).is_none() {
-            return false;
-        }
-        let now = Timestamp::now();
-        if JOBS.iter().any(|(k, ..)| *k == settings_key) {
-            return s
-                .first_step_open(settings_key, Chain::stage(settings_key), "M", now)
-                .0
-                != Step::Subscription;
-        }
-        s.first_step_open(settings_key, "plan", "M", now).0 != Step::Subscription
-            && s.first_step_open(settings_key, "build", "M", now).0 != Step::Subscription
+        s.off_subscription(settings_key)
     }
 
     pub fn lanes_off_subscription(s: &Settings) -> Vec<String> {
-        s.lanes
-            .keys()
-            .filter(|k| Self::off_subscription(s, k))
-            .map(|k| if k.is_empty() { "queue" } else { k }.to_string())
-            .collect()
+        s.lanes_off_subscription()
     }
 
     fn picked(s: &Settings, key: &str) -> Option<Source> {

@@ -1,6 +1,6 @@
 pub mod analyze;
 pub mod engine;
-pub mod scorecard;
+pub use prw_dev_reader::cmds::optimizer::scorecard;
 
 use super::digadd::DigAdd;
 use super::files::{self, put_unique};

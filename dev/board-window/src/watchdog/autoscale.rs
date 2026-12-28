@@ -9,7 +9,6 @@ use crate::diskfull::DiskFull;
 use crate::progress::Progress;
 use crate::reader::items::Listed;
 use crate::reader::settings::Settings;
-use crate::rowstate::RowState;
 use crate::ship::world::Real as Ship;
 use crate::snapshot::Snapshot as BoardSnapshot;
 use crate::sources::Sources;
@@ -392,7 +391,7 @@ impl ScaleWorld for RealAutoScale<'_> {
                 let found = board_lanes.iter().find(|l| l.key == info.state);
                 let running = found.is_some_and(|l| l.runner.as_ref().is_ok_and(|r| r.running));
                 let lane_holds = LaneHolds {
-                    paused: RowState::paused_in(&holds, info.state).is_some(),
+                    paused: holds.by_you(info.state).is_some(),
                     stopped: holds.stops.contains_key(info.state),
                 };
                 let buildable_waiting = found.map_or(0, |l| {

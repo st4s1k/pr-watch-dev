@@ -1,7 +1,6 @@
 use crate::boardstore::BoardStore;
 use crate::cells::ROW_HIGH;
 use crate::cloudvm::CloudVmForm;
-use crate::cmds::groomcut::{CutSettler, RealCutSettler};
 use crate::discard::Discard;
 use crate::fonts;
 use crate::gcp::auth::{KeyStore, SecretStore, SystemStore};
@@ -13,7 +12,7 @@ use crate::reader::flight::Flight;
 use crate::reader::stagelog::Want;
 use crate::reader::stages::StageName;
 use crate::reader::suitelog::{self, SuiteLog};
-use crate::run::{self, Cmd, Done, Recorder, Runner};
+use crate::run::{self, Cmd, CutSettler, Done, Recorder, Runner, ShellCutSettler};
 use crate::sessionview::{self, Target};
 use crate::snapshot::Snapshot;
 use crate::sources::Sources;
@@ -600,7 +599,7 @@ impl Board {
             tools: tools.to_path_buf(),
         });
         let mut board = Board::running(Value::Null, shell);
-        board.cut_settler = Arc::new(RealCutSettler {
+        board.cut_settler = Arc::new(ShellCutSettler {
             tools: tools.to_path_buf(),
         });
         board.gcp_store = Arc::new(SystemStore);

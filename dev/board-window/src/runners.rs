@@ -32,45 +32,8 @@ const SHARE_SHORT: &str = "Share";
 const INSET_X: f32 = 6.0;
 const BTNS_GAP: f32 = 4.0;
 
-pub const APP_FEATURES: &str = "App features";
-pub const APP_BUGS: &str = "App bugs";
+pub use prw_dev_reader::runners::{resume_calls, session_name, APP_BUGS, APP_FEATURES, RUNNERS};
 pub const AUTO_SCALE: &str = "Auto-scale workers";
-
-pub const RUNNERS: [(&str, &str); 5] = [
-    ("", APP_FEATURES),
-    ("bugs", APP_BUGS),
-    ("testfix", "Tests"),
-    ("tools", "Tools"),
-    ("refactor", "Refactor"),
-];
-
-pub fn session_name(lane: &str, label: &str) -> String {
-    if lane == "handover" {
-        return "Dev chat hand-over".to_string();
-    }
-    if let Some((_, name, _)) = crate::reader::settings::JOBS
-        .iter()
-        .find(|(key, ..)| *key == label)
-    {
-        return if lane == crate::reader::sessions::SWEEP_LANE {
-            format!("{name} sweep")
-        } else {
-            name.to_string()
-        };
-    }
-    let lane = crate::control::worker::LaneWorker::of_key(lane).map_or(lane, |b| {
-        if b.row.1 == "queue" {
-            ""
-        } else {
-            b.row.1
-        }
-    });
-    let lane = RUNNERS
-        .iter()
-        .find(|(key, _)| *key == lane)
-        .map_or("", |(_, name)| *name);
-    format!("{lane} {label}").trim().to_string()
-}
 
 pub fn auto_scale_switch_w(ui: &Ui) -> f32 {
     SplitRow::sum_w(
@@ -189,17 +152,6 @@ pub fn runners(ui: &mut Ui, b: &mut Board) {
             View::under(ui, b, "runners");
         },
     );
-}
-
-pub fn resume_calls(snap: &Snapshot) -> Cmd {
-    if RowState::top_paused(snap) {
-        cmd(&["resume"])
-    } else {
-        crate::rowstate::LANES
-            .iter()
-            .map(|lane| vec!["resume".to_string(), lane.to_string()])
-            .collect()
-    }
 }
 
 pub(crate) fn stop_now(b: &Board, cmd: Cmd) -> Ask {
