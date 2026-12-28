@@ -1,4 +1,7 @@
 use crate::common;
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use common::World;
 use prw_core::releasefeed::ReleaseFeed;
 use prw_core::HostError;
@@ -202,15 +205,51 @@ fn make_stub_dmg(dir: &Path, tag: &str) -> (PathBuf, PathBuf) {
     (dmg, sha)
 }
 
+struct SignedTestKey {
+    pair: Ed25519KeyPair,
+    prev: Option<std::ffi::OsString>,
+}
+
+impl SignedTestKey {
+    fn new() -> Self {
+        let pair = Ed25519KeyPair::generate().unwrap();
+        let prev = std::env::var_os("PRW_UPDATE_PUBLIC_KEY");
+        std::env::set_var(
+            "PRW_UPDATE_PUBLIC_KEY",
+            STANDARD.encode(pair.public_key().as_ref()),
+        );
+        Self { pair, prev }
+    }
+
+    fn sign_sha(&self, sha: &Path) -> PathBuf {
+        let bytes = fs::read(sha).unwrap();
+        let sig = self.pair.sign(&bytes);
+        let path = PathBuf::from(format!("{}.sig", sha.display()));
+        fs::write(&path, format!("{}\n", STANDARD.encode(sig.as_ref()))).unwrap();
+        path
+    }
+}
+
+impl Drop for SignedTestKey {
+    fn drop(&mut self) {
+        match &self.prev {
+            Some(v) => std::env::set_var("PRW_UPDATE_PUBLIC_KEY", v),
+            None => std::env::remove_var("PRW_UPDATE_PUBLIC_KEY"),
+        }
+    }
+}
+
 #[test]
 #[cfg_attr(not(target_os = "macos"), ignore = "macOS only: hdiutil makes the dmg")]
 fn dev_edition_installs_from_dev_dmg_without_running_cargo() {
+    let key = SignedTestKey::new();
     let w = World::new("devedition-dmg-install");
     let mut fake = FakeEdition::new(&w);
     fake.real_dmg = true;
     let assets_dir = w.path().join("assets");
     fs::create_dir_all(&assets_dir).unwrap();
     let (dmg, sha) = make_real_dmg(&assets_dir, "v1.12.0");
+    let sig = key.sign_sha(&sha);
 
     let fake_bin = w.path().join("fake-bin");
     fs::create_dir_all(&fake_bin).unwrap();
@@ -238,10 +277,12 @@ fn dev_edition_installs_from_dev_dmg_without_running_cargo() {
             "PR-Watch-v1.12.0.dmg.sha256",
             "PR-Watch-Dev-v1.12.0.dmg",
             "PR-Watch-Dev-v1.12.0.dmg.sha256",
+            "PR-Watch-Dev-v1.12.0.dmg.sha256.sig",
         ],
     )]))
     .with_asset("PR-Watch-Dev-v1.12.0.dmg", dmg)
-    .with_asset("PR-Watch-Dev-v1.12.0.dmg.sha256", sha);
+    .with_asset("PR-Watch-Dev-v1.12.0.dmg.sha256", sha)
+    .with_asset("PR-Watch-Dev-v1.12.0.dmg.sha256.sig", sig);
 
     let result = DevEdition::run_with(&feed, &fake, &fake.tools, &fake.apps, Mode::Install);
 
@@ -294,6 +335,7 @@ fn dev_edition_errors_with_tag_when_newest_release_lacks_dev_dmg() {
 
 #[test]
 fn dev_edition_installs_only_on_newer_release_tag() {
+    let key = SignedTestKey::new();
     let w = World::new("devedition-install-newer");
     let fake = FakeEdition::new(&w);
     fake.write_installed_version("v1.11.0\n");
@@ -313,12 +355,14 @@ fn dev_edition_installs_only_on_newer_release_tag() {
     let assets_dir = w.path().join("assets");
     fs::create_dir_all(&assets_dir).unwrap();
     let (dmg, sha) = make_stub_dmg(&assets_dir, "v1.12.0");
+    let sig = key.sign_sha(&sha);
     let feed_newer = FakeFeed::new(&json!([
         release_json(
             "v1.12.0",
             &[
                 "PR-Watch-Dev-v1.12.0.dmg",
                 "PR-Watch-Dev-v1.12.0.dmg.sha256",
+                "PR-Watch-Dev-v1.12.0.dmg.sha256.sig",
             ],
         ),
         release_json(
@@ -330,7 +374,8 @@ fn dev_edition_installs_only_on_newer_release_tag() {
         ),
     ]))
     .with_asset("PR-Watch-Dev-v1.12.0.dmg", dmg)
-    .with_asset("PR-Watch-Dev-v1.12.0.dmg.sha256", sha);
+    .with_asset("PR-Watch-Dev-v1.12.0.dmg.sha256", sha)
+    .with_asset("PR-Watch-Dev-v1.12.0.dmg.sha256.sig", sig);
 
     let old_bundle = fake.apps.join("PR Watch (Devboard).app");
     fs::create_dir_all(&old_bundle).unwrap();
@@ -382,20 +427,24 @@ fn restart_targets_skips_own_pid_and_detects_in_process_self() {
 
 #[test]
 fn run_with_scopes_old_bundle_cleanup_to_apps_and_world_extra_dirs() {
+    let key = SignedTestKey::new();
     let w = World::new("devedition-cleanup-scope");
     let fake = FakeEdition::new(&w);
     let assets_dir = w.path().join("assets");
     fs::create_dir_all(&assets_dir).unwrap();
     let (dmg1, sha1) = make_stub_dmg(&assets_dir, "v1.12.0");
+    let sig1 = key.sign_sha(&sha1);
     let feed1 = FakeFeed::new(&json!([release_json(
         "v1.12.0",
         &[
             "PR-Watch-Dev-v1.12.0.dmg",
             "PR-Watch-Dev-v1.12.0.dmg.sha256",
+            "PR-Watch-Dev-v1.12.0.dmg.sha256.sig",
         ],
     )]))
     .with_asset("PR-Watch-Dev-v1.12.0.dmg", dmg1)
-    .with_asset("PR-Watch-Dev-v1.12.0.dmg.sha256", sha1);
+    .with_asset("PR-Watch-Dev-v1.12.0.dmg.sha256", sha1)
+    .with_asset("PR-Watch-Dev-v1.12.0.dmg.sha256.sig", sig1);
 
     let extra = w.path().join("extra-apps");
     fs::create_dir_all(fake.apps.join("PR Watch (Devboard).app")).unwrap();
@@ -406,15 +455,18 @@ fn run_with_scopes_old_bundle_cleanup_to_apps_and_world_extra_dirs() {
     assert!(extra.join("PR Watch (Devboard).app").exists());
 
     let (dmg2, sha2) = make_stub_dmg(&assets_dir, "v1.13.0");
+    let sig2 = key.sign_sha(&sha2);
     let feed2 = FakeFeed::new(&json!([release_json(
         "v1.13.0",
         &[
             "PR-Watch-Dev-v1.13.0.dmg",
             "PR-Watch-Dev-v1.13.0.dmg.sha256",
+            "PR-Watch-Dev-v1.13.0.dmg.sha256.sig",
         ],
     )]))
     .with_asset("PR-Watch-Dev-v1.13.0.dmg", dmg2)
-    .with_asset("PR-Watch-Dev-v1.13.0.dmg.sha256", sha2);
+    .with_asset("PR-Watch-Dev-v1.13.0.dmg.sha256", sha2)
+    .with_asset("PR-Watch-Dev-v1.13.0.dmg.sha256.sig", sig2);
 
     let mut with_extra = FakeEdition::new(&w);
     with_extra.extras = vec![extra.clone()];
@@ -450,21 +502,25 @@ fn dev_edition_removes_old_devboard_bundle_and_prw_dev_cli_runs_without_window()
 
 #[test]
 fn dev_edition_saves_tools_path_and_tools_folder_falls_back_to_it() {
+    let key = SignedTestKey::new();
     let w = World::new("devedition-saved-tools");
     let fake = FakeEdition::new(&w);
     let dev_home = w.path().join("dev-home");
     let assets_dir = w.path().join("assets");
     fs::create_dir_all(&assets_dir).unwrap();
     let (dmg, sha) = make_stub_dmg(&assets_dir, "v1.12.0");
+    let sig = key.sign_sha(&sha);
     let feed = FakeFeed::new(&json!([release_json(
         "v1.12.0",
         &[
             "PR-Watch-Dev-v1.12.0.dmg",
             "PR-Watch-Dev-v1.12.0.dmg.sha256",
+            "PR-Watch-Dev-v1.12.0.dmg.sha256.sig",
         ],
     )]))
     .with_asset("PR-Watch-Dev-v1.12.0.dmg", dmg)
-    .with_asset("PR-Watch-Dev-v1.12.0.dmg.sha256", sha);
+    .with_asset("PR-Watch-Dev-v1.12.0.dmg.sha256", sha)
+    .with_asset("PR-Watch-Dev-v1.12.0.dmg.sha256.sig", sig);
 
     let prev_tools = std::env::var_os("PR_WATCH_TOOLS");
     let prev_dev_tools = std::env::var_os("PRW_DEV_TOOLS");
