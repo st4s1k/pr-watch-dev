@@ -806,16 +806,29 @@ impl Sessions for Real {
                 run.env_remove(key);
             }
         }
-        if gemini.is_empty() {
-            run.stderr(
-                fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&err)
-                    .map_or_else(|_| Stdio::null(), Stdio::from),
-            );
-        } else {
-            run.stderr(Stdio::piped()).env("GEMINI_API_KEY", &gemini);
+        let mut secrets = Vec::new();
+        if !gemini.is_empty() {
+            secrets.push(gemini.clone());
+        }
+        if let Some((_, ref value)) = credential {
+            if !value.is_empty() && !secrets.contains(value) {
+                secrets.push(value.clone());
+            }
+        }
+        for env_key in [
+            "GEMINI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+        ] {
+            if let Ok(value) = std::env::var(env_key) {
+                if !value.is_empty() && !secrets.contains(&value) {
+                    secrets.push(value);
+                }
+            }
+        }
+        run.stderr(Stdio::piped());
+        if !gemini.is_empty() {
+            run.env("GEMINI_API_KEY", &gemini);
         }
         self.aim_env(&mut run, label, on_agy, credential);
         Signals::trap();
@@ -828,8 +841,8 @@ impl Sessions for Real {
                 let _ = fs::write(&pid, format!("{}\n", claude.id()));
                 let peak = (label == "build").then(RamPeak::start);
                 let kept = claude.stderr.take().map(|stderr| {
-                    let (to, key) = (PathBuf::from(&err), gemini.clone());
-                    std::thread::spawn(move || Redact::copy(stderr, &to, &key))
+                    let (to, secrets) = (PathBuf::from(&err), secrets.clone());
+                    std::thread::spawn(move || Redact::copy(stderr, &to, &secrets))
                 });
                 match Outside::wait(&mut claude) {
                     Ok(code) => exit_code = code,

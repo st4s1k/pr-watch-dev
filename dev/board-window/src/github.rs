@@ -2,15 +2,19 @@ use crate::ship::prw::Prw;
 use crate::Error;
 use prw_adapters::github::GithubApi;
 use prw_core::githost::GitHost;
-use reqwest::blocking::{Client, RequestBuilder};
+use reqwest::blocking::{Client, RequestBuilder, Response};
 use reqwest::header::HeaderMap;
 use reqwest::Method;
 use serde_json::Value;
 use std::fmt::Write;
+use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
 const PAGES: usize = 100;
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub const API_BODY_LIMIT: u64 = 16 * 1024 * 1024;
+pub const DOWNLOAD_BODY_LIMIT: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, PartialEq)]
 pub enum Pages {
@@ -21,6 +25,9 @@ pub enum Pages {
 pub struct Github {
     api: GithubApi,
     client: Client,
+    local_client: Client,
+    body_limit: u64,
+    download_limit: u64,
 }
 
 impl Default for Github {
@@ -30,15 +37,35 @@ impl Default for Github {
 }
 
 impl Github {
-    pub fn new() -> Self {
-        let client = Client::builder()
+    fn build_client(https_only: bool) -> Client {
+        Client::builder()
+            .https_only(https_only)
+            .connect_timeout(CONNECT_TIMEOUT)
             .user_agent("prw-dev")
             .build()
-            .unwrap_or_else(|_| Client::new());
+            .unwrap_or_else(|_| Client::new())
+    }
+
+    pub fn new() -> Self {
         Self {
             api: GithubApi::new(),
-            client,
+            client: Self::build_client(true),
+            local_client: Self::build_client(false),
+            body_limit: API_BODY_LIMIT,
+            download_limit: DOWNLOAD_BODY_LIMIT,
         }
+    }
+
+    #[must_use]
+    pub fn with_body_limit(mut self, limit: u64) -> Self {
+        self.body_limit = limit;
+        self
+    }
+
+    #[must_use]
+    pub fn with_download_limit(mut self, limit: u64) -> Self {
+        self.download_limit = limit;
+        self
     }
 
     pub fn signed_in(&self, host: &str) -> bool {
@@ -78,10 +105,62 @@ impl Github {
         ]
     }
 
+    fn is_loopback_http(url: &str) -> bool {
+        reqwest::Url::parse(url).is_ok_and(|parsed| {
+            if parsed.scheme() != "http" {
+                return false;
+            }
+            let Some(host) = parsed.host_str() else {
+                return false;
+            };
+            if host.eq_ignore_ascii_case("localhost") {
+                return true;
+            }
+            let bare = host
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(host);
+            bare.parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+        })
+    }
+
+    fn allow_local_http(url: &str) -> bool {
+        std::env::var("PRW_GITHUB_API").is_ok_and(|base| !base.trim().is_empty())
+            && Self::is_loopback_http(url)
+    }
+
+    fn read_bytes(resp: Response, limit: u64, label: &str) -> Result<Vec<u8>, Error> {
+        if resp.content_length().is_some_and(|len| len > limit) {
+            return Err(Error::Failed(format!(
+                "GitHub {label}: response body exceeded {limit} bytes"
+            )));
+        }
+        let mut buf = Vec::new();
+        resp.take(limit.saturating_add(1))
+            .read_to_end(&mut buf)
+            .map_err(|why| Error::Failed(format!("GitHub {label}: {why}")))?;
+        if u64::try_from(buf.len()).unwrap_or(u64::MAX) > limit {
+            return Err(Error::Failed(format!(
+                "GitHub {label}: response body exceeded {limit} bytes"
+            )));
+        }
+        Ok(buf)
+    }
+
+    fn read_text(resp: Response, limit: u64, label: &str) -> Result<String, Error> {
+        let bytes = Self::read_bytes(resp, limit, label)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
     fn request(&self, host: &str, method: Method, path: &str, timeout: Duration) -> RequestBuilder {
         let url = Self::url(host, path);
-        let mut req = self
-            .client
+        let client = if Self::allow_local_http(&url) {
+            &self.local_client
+        } else {
+            &self.client
+        };
+        let mut req = client
             .request(method, &url)
             .timeout(timeout)
             .header("X-GitHub-Api-Version", "2022-11-28");
@@ -107,8 +186,7 @@ impl Github {
                 resp.status().as_u16()
             )));
         }
-        resp.text()
-            .map_err(|why| Error::Failed(format!("GitHub {path}: {why}")))
+        Self::read_text(resp, self.body_limit, path)
     }
 
     pub fn get_optional(
@@ -131,9 +209,7 @@ impl Github {
                 resp.status().as_u16()
             )));
         }
-        resp.text()
-            .map(Some)
-            .map_err(|why| Error::Failed(format!("GitHub {path}: {why}")))
+        Self::read_text(resp, self.body_limit, path).map(Some)
     }
 
     pub fn get_bytes(
@@ -154,9 +230,7 @@ impl Github {
                 resp.status().as_u16()
             )));
         }
-        resp.bytes()
-            .map(|b| b.to_vec())
-            .map_err(|why| Error::Failed(format!("GitHub {url}: {why}")))
+        Self::read_bytes(resp, self.download_limit, url)
     }
 
     pub fn find_in_pages<F>(
@@ -183,9 +257,7 @@ impl Github {
                 )));
             }
             let next = next_link(resp.headers());
-            let body = resp
-                .text()
-                .map_err(|why| Error::Failed(format!("GitHub {current}: {why}")))?;
+            let body = Self::read_text(resp, self.body_limit, &current)?;
             let page: Vec<Value> = serde_json::from_str(&body)
                 .map_err(|why| Error::Unread(format!("GitHub {current}: {why}")))?;
             if let Some(found) = page.into_iter().find(&mut matches) {
@@ -228,9 +300,7 @@ impl Github {
                 )));
             }
             let next = next_link(resp.headers());
-            let body = resp
-                .text()
-                .map_err(|why| Error::Failed(format!("GitHub {current}: {why}")))?;
+            let body = Self::read_text(resp, self.body_limit, &current)?;
             let page: Vec<Value> = serde_json::from_str(&body)
                 .map_err(|why| Error::Unread(format!("GitHub {current}: {why}")))?;
             all.extend(page);
@@ -267,8 +337,7 @@ impl Github {
                 resp.status().as_u16()
             )));
         }
-        resp.text()
-            .map_err(|why| Error::Failed(format!("GitHub {path}: {why}")))
+        Self::read_text(resp, self.body_limit, path)
     }
 
     pub fn upload_asset(

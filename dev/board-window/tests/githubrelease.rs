@@ -926,3 +926,95 @@ fn inspect_release_state_distinguishes_published_draft_missing_and_error() {
     server.join().unwrap();
     assert_eq!(seen.lock().unwrap().len(), 6);
 }
+
+#[test]
+fn github_rejects_non_https_urls_when_https_only_is_active() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+    std::env::remove_var("PRW_GITHUB_API");
+    let gh = Github::new();
+    let err = gh
+        .get("github.com", &format!("{base}/x"), Duration::from_secs(2))
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("builder error"),
+        "expected https_only builder error, got: {err}"
+    );
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    std::env::set_var("PRW_GITHUB_API", &base);
+    let remote_err = gh
+        .get("github.com", "http://example.com/x", Duration::from_secs(2))
+        .unwrap_err();
+    assert!(
+        remote_err.to_string().contains("builder error"),
+        "expected https_only builder error for remote http url, got: {remote_err}"
+    );
+}
+
+#[test]
+fn github_caps_oversize_text_and_bytes_responses() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+    let big = "a".repeat(256);
+    let big_for_server = big.clone();
+    let server = thread::spawn(move || {
+        for mode in 0..3 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = read_http_request(&mut stream);
+            let response = if mode == 1 {
+                format!(
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{big_for_server}\r\n0\r\n\r\n",
+                    big_for_server.len()
+                )
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{big_for_server}",
+                    big_for_server.len()
+                )
+            };
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+
+    std::env::set_var("PRW_GITHUB_API", &base);
+    let gh = Github::new().with_body_limit(64).with_download_limit(64);
+    let err_len = gh
+        .get("github.com", "oversize-len", Duration::from_secs(5))
+        .unwrap_err();
+    assert!(
+        err_len
+            .to_string()
+            .contains("response body exceeded 64 bytes"),
+        "{err_len}"
+    );
+    let err_chunked = gh
+        .get("github.com", "oversize-chunked", Duration::from_secs(5))
+        .unwrap_err();
+    assert!(
+        err_chunked
+            .to_string()
+            .contains("response body exceeded 64 bytes"),
+        "{err_chunked}"
+    );
+    let err_bytes = gh
+        .get_bytes(
+            "github.com",
+            "oversize-bytes",
+            "application/octet-stream",
+            Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(
+        err_bytes
+            .to_string()
+            .contains("response body exceeded 64 bytes"),
+        "{err_bytes}"
+    );
+    server.join().unwrap();
+}

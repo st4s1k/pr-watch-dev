@@ -325,3 +325,24 @@ fn the_test_home_carries_the_installed_session_host() {
     assert_eq!(fs::read_to_string(&carried).unwrap(), "host-bytes");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn real_user_home_works_concurrently_across_threads() {
+    let expected = prw_dev::cmds::devhome::DevHome::real_user_home().expect("home path");
+    assert!(!expected.as_os_str().is_empty());
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let expected = expected.clone();
+            std::thread::spawn(move || {
+                for _ in 0..50 {
+                    let got = prw_dev::cmds::devhome::DevHome::real_user_home();
+                    assert_eq!(got.as_ref(), Some(&expected));
+                }
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().unwrap();
+    }
+}

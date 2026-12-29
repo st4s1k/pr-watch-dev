@@ -47,15 +47,47 @@ impl DevHome {
     #[cfg(unix)]
     pub fn real_user_home() -> Option<PathBuf> {
         use std::ffi::CStr;
+        use std::mem::MaybeUninit;
         use std::os::unix::ffi::OsStrExt;
-        let bytes = unsafe {
-            let entry = libc::getpwuid(libc::getuid());
-            if entry.is_null() || (*entry).pw_dir.is_null() {
-                return None;
-            }
-            CStr::from_ptr((*entry).pw_dir).to_bytes().to_vec()
+        use std::ptr;
+
+        let uid = unsafe { libc::getuid() };
+        let initial = match unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) } {
+            n if n > 0 => usize::try_from(n).unwrap_or(1024).clamp(1024, 64 * 1024),
+            _ => 1024,
         };
-        Some(PathBuf::from(OsStr::from_bytes(&bytes)))
+        let mut buf = vec![0 as libc::c_char; initial];
+        let max_buf = 1024 * 1024;
+        loop {
+            let mut pwd = MaybeUninit::<libc::passwd>::uninit();
+            let mut result: *mut libc::passwd = ptr::null_mut();
+            let rc = unsafe {
+                libc::getpwuid_r(
+                    uid,
+                    pwd.as_mut_ptr(),
+                    buf.as_mut_ptr(),
+                    buf.len(),
+                    &raw mut result,
+                )
+            };
+            if rc == 0 {
+                if result.is_null() {
+                    return None;
+                }
+                let pwd = unsafe { pwd.assume_init() };
+                if pwd.pw_dir.is_null() {
+                    return None;
+                }
+                let bytes = unsafe { CStr::from_ptr(pwd.pw_dir).to_bytes().to_vec() };
+                return Some(PathBuf::from(OsStr::from_bytes(&bytes)));
+            }
+            if rc == libc::ERANGE && buf.len() < max_buf {
+                let next = buf.len().saturating_mul(2).min(max_buf);
+                buf.resize(next, 0);
+                continue;
+            }
+            return None;
+        }
     }
 
     #[cfg(not(unix))]

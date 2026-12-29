@@ -131,11 +131,11 @@ impl HostSessions {
         let child = value["pid"]
             .as_i64()
             .and_then(|n| i32::try_from(n).ok())
-            .filter(|p| *p > 0);
+            .filter(|p| *p > 1);
         let host = value["host_pid"]
             .as_i64()
             .and_then(|n| i32::try_from(n).ok())
-            .filter(|p| *p > 0);
+            .filter(|p| *p > 1);
         SessionPids { child, host }
     }
 
@@ -261,13 +261,14 @@ impl SessionHost for HostSessions {
             }
             if !forced && Instant::now() >= soft_deadline {
                 if let Some(p) = pids.child {
-                    unsafe {
-                        libc::kill(-p, libc::SIGKILL);
-                    }
+                    crate::cmds::files::kill_pgrp(p, libc::SIGKILL);
                 }
                 if let Some(h) = pids.host {
-                    unsafe {
-                        libc::kill(h, libc::SIGKILL);
+                    let own = i32::try_from(std::process::id()).unwrap_or(0);
+                    if h > 1 && h != own {
+                        unsafe {
+                            libc::kill(h, libc::SIGKILL);
+                        }
                     }
                 }
                 forced = true;

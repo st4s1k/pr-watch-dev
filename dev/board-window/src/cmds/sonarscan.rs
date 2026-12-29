@@ -126,7 +126,7 @@ pub struct Cleanup {
 impl Drop for Cleanup {
     fn drop(&mut self) {
         if let Some(pid) = self.scan {
-            unsafe { libc::kill(-pid, libc::SIGTERM) };
+            crate::cmds::files::kill_pgrp(pid, libc::SIGTERM);
         }
         let revoke = format!("{{\"name\":\"{}\"}}", self.name);
         let _ = Command::new(&self.sonar)
@@ -255,7 +255,7 @@ pub fn scan(
             return Ok(Some(status.success()));
         }
         if KILLED.load(Ordering::SeqCst) {
-            unsafe { libc::kill(-child.id().cast_signed(), libc::SIGTERM) };
+            crate::cmds::files::kill_pgrp(child.id().cast_signed(), libc::SIGTERM);
             let _ = child.wait();
             guard.scan = None;
             return Ok(None);

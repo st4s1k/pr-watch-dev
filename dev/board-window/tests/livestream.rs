@@ -363,3 +363,34 @@ fn an_antigravity_stream_writes_its_tokens_and_turns() {
     assert_eq!(line.fields["tokens_in"], 28505);
     assert_eq!(line.fields["tokens_out"], 133);
 }
+
+#[test]
+fn live_stream_redacts_secrets_in_screen_and_logs() {
+    let d = folder("redact-live");
+    let anthropic = concat!("sk-", "ant-", "api03-1234567890abcdef123456");
+    let gemini = concat!("AIza", "Sy1234567890abcdef1234567890");
+    let bearer = concat!("bear", "er_tok_1234567890abcdef");
+    let gh_pat = concat!("ghp", "_1234567890abcdef1234567890abcdef1234");
+    let stream = vec![
+        said(&json!([
+            {"type": "text", "text": format!("ANTHROPIC_API_KEY={anthropic}")},
+            {"type": "text", "text": format!("GEMINI_API_KEY={gemini}")},
+            {"type": "text", "text": format!("Authorization: Bearer {bearer}")},
+            {"type": "text", "text": format!("using {gh_pat} now")}
+        ])),
+        json!({"type": "result", "result": format!("done with {gh_pat}\n"), "session_id": "s1"})
+            .to_string(),
+    ];
+    let (screen, _) = run(&d, stream, "/w", "build");
+    let live_log = read(&d, "live.log");
+    let dot_live = read(&d, "answer.txt.live");
+    let combined = format!("{}\n{live_log}\n{dot_live}", screen.join("\n"));
+    for secret in [anthropic, gemini, bearer, gh_pat] {
+        assert!(
+            !combined.contains(secret),
+            "leaked {secret} in:\n{combined}"
+        );
+    }
+    assert!(live_log.contains("<secret>"), "{live_log}");
+    assert!(dot_live.contains("<secret>"), "{dot_live}");
+}

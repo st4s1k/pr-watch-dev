@@ -100,10 +100,8 @@ impl Yielding {
 
     extern "C" fn dies(how: libc::c_int) {
         let group = RUN.load(Ordering::SeqCst);
+        crate::cmds::files::kill_pgrp(group, libc::SIGTERM);
         unsafe {
-            if group > 0 {
-                libc::kill(-group, libc::SIGTERM);
-            }
             libc::signal(how, libc::SIG_DFL);
             libc::raise(how);
         }
@@ -116,7 +114,7 @@ impl Yielding {
     }
 
     fn signal(group: i32, how: libc::c_int) {
-        unsafe { libc::kill(-group, how) };
+        crate::cmds::files::kill_pgrp(group, how);
     }
 
     fn lines_of(log: &Path) -> Vec<String> {

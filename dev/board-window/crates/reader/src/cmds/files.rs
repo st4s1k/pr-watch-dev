@@ -36,10 +36,25 @@ pub fn agy_brain(home: &Path) -> Option<PathBuf> {
 }
 
 pub fn alive(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
     unsafe {
         libc::kill(pid, 0) == 0
             || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
+}
+
+pub fn safe_pgrp(pgid: i32, own_pgrp: i32) -> Option<i32> {
+    (pgid > 1 && pgid != own_pgrp).then_some(pgid)
+}
+
+pub fn kill_pgrp(pgid: i32, signal: libc::c_int) -> bool {
+    let own = unsafe { libc::getpgrp() };
+    let Some(target) = safe_pgrp(pgid, own) else {
+        return false;
+    };
+    unsafe { libc::kill(-target, signal) == 0 }
 }
 
 pub fn age_of(path: &Path) -> Option<u64> {

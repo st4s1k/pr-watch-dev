@@ -163,3 +163,28 @@ fn start_exec_passes_structured_env_and_argv_without_shell_interpretation() {
     host.kill("hs-exec");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn alive_rejects_non_positive_pids() {
+    assert!(!prw_dev::cmds::files::alive(0));
+    assert!(!prw_dev::cmds::files::alive(-1));
+    assert!(!prw_dev::cmds::files::alive(-42));
+    assert!(prw_dev::cmds::files::alive(
+        std::process::id().cast_signed()
+    ));
+}
+
+#[test]
+fn kill_guard_rejects_non_positive_init_and_own_pgrp() {
+    let own = unsafe { libc::getpgrp() };
+    assert_eq!(prw_dev::cmds::files::safe_pgrp(-5, own), None);
+    assert_eq!(prw_dev::cmds::files::safe_pgrp(0, own), None);
+    assert_eq!(prw_dev::cmds::files::safe_pgrp(1, own), None);
+    assert_eq!(prw_dev::cmds::files::safe_pgrp(own, own), None);
+    let other = if own == 99_999 { 99_998 } else { 99_999 };
+    assert_eq!(prw_dev::cmds::files::safe_pgrp(other, own), Some(other));
+    assert!(!prw_dev::cmds::files::kill_pgrp(-1, libc::SIGKILL));
+    assert!(!prw_dev::cmds::files::kill_pgrp(0, libc::SIGKILL));
+    assert!(!prw_dev::cmds::files::kill_pgrp(1, libc::SIGKILL));
+    assert!(!prw_dev::cmds::files::kill_pgrp(own, libc::SIGKILL));
+}

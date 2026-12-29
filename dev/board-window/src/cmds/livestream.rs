@@ -160,7 +160,8 @@ pub fn follow(lines: impl Iterator<Item = String>, answer_file: &Path, label: &s
         spend,
     } = to;
     let mut say = |kind: &str, said: &str| {
-        let line = step_line(&at(), kind, said);
+        let clean = prw_core::redact::Redact::redact(said);
+        let line = step_line(&at(), kind, &clean);
         print(&line);
         append(live, &line);
         append(&beside(answer_file, ".live"), &line);

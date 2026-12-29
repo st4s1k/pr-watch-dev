@@ -1625,3 +1625,87 @@ fn a_claude_refusal_rests_the_subscription_an_hour_and_antigravity_goes_on() {
     assert!(!h.tools.join("state/login-failed").exists());
     assert!(h.out("agy").starts_with("gemini-4-neon"), "{}", h.log());
 }
+
+#[test]
+fn claude_stderr_redacts_api_keys_bearer_tokens_and_github_pats() {
+    let h = home("claude-stderr-redact");
+    let anthropic_val = concat!("custom-", "anthropic-", "key-99887766");
+    let anthropic_tok = concat!("sk-", "ant-", "api03-1234567890abcdef123456");
+    let gemini_tok = concat!("AIza", "Sy1234567890abcdef1234567890");
+    let bearer_tok = concat!("bear", "er_tok_1234567890abcdef");
+    let gh_pat = concat!("ghp", "_1234567890abcdef1234567890abcdef1234");
+    let leaking_claude = format!(
+        "#!/bin/sh\necho '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\",\"model\":\"claude-opus-5-5\"}}'\necho '{{\"type\":\"result\",\"result\":\"READY - build\",\"session_id\":\"s1\"}}'\necho \"active=$ANTHROPIC_API_KEY raw={anthropic_tok}\" >&2\necho \"gemini={gemini_tok} Bearer {bearer_tok} {gh_pat}\" >&2\n"
+    );
+    program(&h.top.join("bin/claude"), &leaking_claude);
+    fs::write(h.tools.join("state/api-key.on"), "x").unwrap();
+    order_of(&h, &["api", "subscription"]);
+    let (repo, end) = (
+        h.repo.display().to_string(),
+        h.top.join("end.json").display().to_string(),
+    );
+    let ran = h.run_with(
+        &["session", "build", &repo, &end, "x"],
+        &[("KEYCHAIN", anthropic_val)],
+    );
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stderr),
+        h.log()
+    );
+    let errs: Vec<String> = fs::read_dir(h.tools.join("sessions"))
+        .unwrap()
+        .flatten()
+        .map(|file| file.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "err"))
+        .map(|path| fs::read_to_string(path).unwrap())
+        .collect();
+    let joined = errs.join("\n");
+    for secret in [anthropic_val, anthropic_tok, gemini_tok, bearer_tok, gh_pat] {
+        assert!(!joined.contains(secret), "leaked {secret} in:\n{joined}");
+    }
+    assert!(joined.contains("***"), "{joined}");
+    assert!(joined.contains("<secret>"), "{joined}");
+}
+
+#[test]
+fn redact_line_and_copy_scrub_active_secrets_and_token_patterns() {
+    use prw_dev::session::redact::Redact;
+
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("redact-unit-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let dst = dir.join("stderr.err");
+
+    let active_anthropic = concat!("active-", "ant-", "secret-7766");
+    let active_gemini = concat!("active-", "gem-", "secret-5544");
+    let anthropic_tok = concat!("sk-", "ant-", "api03-1234567890abcdef123456");
+    let gemini_tok = concat!("AIza", "Sy1234567890abcdef1234567890");
+    let bearer_tok = concat!("bear", "er_tok_1234567890abcdef");
+    let gh_pat = concat!("github_", "pat_1234567890abcdef1234567890");
+
+    let input = format!(
+        "k1={active_anthropic} k2={active_gemini}\nANTHROPIC_API_KEY={anthropic_tok} GEMINI_API_KEY={gemini_tok}\nAuthorization: Bearer {bearer_tok} {gh_pat}\n"
+    );
+    let cleaned_line = Redact::line(&input, &[active_anthropic, active_gemini]);
+    Redact::copy(
+        std::io::Cursor::new(input.as_bytes()),
+        &dst,
+        &[active_anthropic.to_string(), active_gemini.to_string()],
+    );
+    let copied = fs::read_to_string(&dst).unwrap();
+    assert_eq!(cleaned_line, copied);
+    for secret in [
+        active_anthropic,
+        active_gemini,
+        anthropic_tok,
+        gemini_tok,
+        bearer_tok,
+        gh_pat,
+    ] {
+        assert!(!copied.contains(secret), "leaked {secret} in:\n{copied}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
