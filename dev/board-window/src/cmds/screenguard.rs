@@ -1,3 +1,5 @@
+use crate::guard::segments;
+use crate::guardshell::GuardShell;
 use crate::nowindow::NoWindow;
 use fancy_regex::{Regex, RegexBuilder};
 use prw_core::cli::call::Call;
@@ -51,6 +53,10 @@ static POLL_LOOP: LazyLock<Option<Regex>> = LazyLock::new(|| {
     ))
 });
 
+const LARGE_CRATES: [&str; 3] = ["prw-dev", "prw-window", "ticket-workflow"];
+const SCOPED_NEXTEST_FILTER: &str =
+    "-E 'kind(lib) | kind(bin) | test(/^<touched_mod>::/)' --no-tests=pass";
+
 pub struct ScreenGuard;
 
 impl ScreenGuard {
@@ -61,28 +67,226 @@ impl ScreenGuard {
             .ok()
     }
 
-    fn commands(command: &str) -> String {
+    fn expanded(command: &str) -> String {
         let no_heredoc = HEREDOC
             .as_ref()
             .map_or(std::borrow::Cow::Borrowed(command), |re| {
                 re.replace_all(command, "$1")
             });
-        let inner = INNER
-            .as_ref()
-            .map_or(std::borrow::Cow::Borrowed(no_heredoc.as_ref()), |re| {
-                re.replace_all(&no_heredoc, |c: &fancy_regex::Captures| {
+        match INNER.as_ref() {
+            Some(re) => re
+                .replace_all(&no_heredoc, |c: &fancy_regex::Captures| {
                     format!("; {} ;", c.get(1).or(c.get(2)).map_or("", |m| m.as_str()))
                 })
-            });
+                .into_owned(),
+            None => no_heredoc.into_owned(),
+        }
+    }
+
+    fn commands(command: &str) -> String {
+        let inner = Self::expanded(command);
         let no_quotes = QUOTED
             .as_ref()
-            .map_or(std::borrow::Cow::Borrowed(inner.as_ref()), |re| {
+            .map_or(std::borrow::Cow::Borrowed(inner.as_str()), |re| {
                 re.replace_all(&inner, "''")
             });
         COMMENT.as_ref().map_or_else(
             || no_quotes.to_string(),
             |re| re.replace_all(&no_quotes, "$1").into_owned(),
         )
+    }
+
+    fn is_small_crate_manifest(path: &str) -> bool {
+        let norm = path.replace('\\', "/");
+        let Some(prefix) = norm.strip_suffix("Cargo.toml") else {
+            return false;
+        };
+        let dir = prefix.trim_end_matches('/');
+        if dir.is_empty() || dir == "." || dir == ".." {
+            return false;
+        }
+        let leaf = dir.rsplit('/').next().unwrap_or(dir);
+        if leaf == "board-window"
+            || dir.ends_with("crates/window")
+            || dir.ends_with("crates/ticket-workflow")
+            || matches!(leaf, "pr-watch" | "pr-watch-dev")
+            || (dir.contains("pr-watch-work")
+                && !dir.contains("/crates/")
+                && !dir.contains("/dev/"))
+        {
+            return false;
+        }
+        true
+    }
+
+    fn is_narrowing_flag(arg: &str) -> bool {
+        matches!(
+            arg,
+            "-E" | "--filter-expr"
+                | "--lib"
+                | "--bins"
+                | "--bin"
+                | "--test"
+                | "--example"
+                | "--examples"
+                | "--bench"
+                | "--benches"
+                | "--no-run"
+                | "--list"
+        ) || (arg.starts_with("-E") && arg.len() > 2)
+            || arg.starts_with("--filter-expr=")
+            || arg.starts_with("--bin=")
+            || arg.starts_with("--test=")
+            || arg.starts_with("--example=")
+            || arg.starts_with("--bench=")
+    }
+
+    fn cargo_nextest_run_args(args: &[String]) -> Option<&[String]> {
+        let mut i = 0;
+        while i < args.len() {
+            let arg = args[i].as_str();
+            if arg == "nextest" {
+                let rest = &args[i + 1..];
+                if rest.iter().any(|w| w == "run") {
+                    return Some(rest);
+                }
+                return None;
+            }
+            if arg.starts_with('+') {
+                i += 1;
+                continue;
+            }
+            if matches!(arg, "--color" | "--config" | "-Z" | "-C") {
+                i += 2;
+                continue;
+            }
+            if arg.starts_with('-') {
+                i += 1;
+                continue;
+            }
+            return None;
+        }
+        None
+    }
+
+    fn strip_time_wrappers(words: &[String]) -> &[String] {
+        let mut i = 0;
+        while i < words.len() {
+            let raw = words[i].as_str();
+            let base = raw.rsplit('/').next().unwrap_or(raw);
+            match base {
+                "time" => i += 1,
+                "timeout" => {
+                    i += 1;
+                    while i < words.len() && words[i].starts_with('-') {
+                        let opt = words[i].as_str();
+                        i += if matches!(opt, "-k" | "-s" | "--kill-after" | "--signal") {
+                            2
+                        } else {
+                            1
+                        };
+                    }
+                    if i < words.len() {
+                        i += 1;
+                    }
+                }
+                _ => break,
+            }
+        }
+        &words[i..]
+    }
+
+    fn unfiltered_nextest(command: &str) -> Option<String> {
+        let expanded = Self::expanded(command);
+        for words in segments(&expanded) {
+            let stripped = Self::strip_time_wrappers(&words);
+            let Some((cmd, args)) = GuardShell::unwrap_command(stripped) else {
+                continue;
+            };
+            if cmd != "cargo" {
+                continue;
+            }
+            let Some(nextest_args) = Self::cargo_nextest_run_args(args) else {
+                continue;
+            };
+            let mut narrowed = false;
+            let mut workspace = false;
+            let mut packages: Vec<String> = Vec::new();
+            let mut manifest_path: Option<String> = None;
+            let mut i = 0;
+            while i < nextest_args.len() {
+                let arg = nextest_args[i].as_str();
+                if arg == "--" {
+                    break;
+                }
+                if Self::is_narrowing_flag(arg) {
+                    narrowed = true;
+                    break;
+                }
+                match arg {
+                    "--workspace" | "--all" => {
+                        workspace = true;
+                        i += 1;
+                    }
+                    "-p" | "--package" => {
+                        if let Some(pkg) = nextest_args.get(i + 1) {
+                            packages.push(pkg.clone());
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    "--manifest-path" => {
+                        if let Some(path) = nextest_args.get(i + 1) {
+                            manifest_path = Some(path.clone());
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    _ => {
+                        if let Some(pkg) = arg
+                            .strip_prefix("--package=")
+                            .or_else(|| arg.strip_prefix("-p="))
+                            .or_else(|| arg.strip_prefix("-p").filter(|rest| !rest.is_empty()))
+                        {
+                            packages.push(pkg.to_string());
+                        } else if let Some(path) = arg.strip_prefix("--manifest-path=") {
+                            manifest_path = Some(path.to_string());
+                        }
+                        i += 1;
+                    }
+                }
+            }
+            if narrowed {
+                continue;
+            }
+            let large_pkg = packages.iter().find_map(|pkg| {
+                let base = pkg.split(['@', ':']).next().unwrap_or(pkg);
+                LARGE_CRATES.contains(&base).then_some(base.to_string())
+            });
+            let small_manifest = manifest_path
+                .as_deref()
+                .is_some_and(Self::is_small_crate_manifest);
+            let whole_workspace = workspace || (packages.is_empty() && !small_manifest);
+            if !whole_workspace && large_pkg.is_none() {
+                continue;
+            }
+            let (target, prefix) = if let Some(pkg) = large_pkg {
+                (pkg.clone(), format!("-p {pkg} "))
+            } else if let Some(path) = manifest_path.as_deref() {
+                (path.to_string(), format!("--manifest-path {path} "))
+            } else {
+                ("the whole workspace".to_string(), "-p <crate> ".to_string())
+            };
+            return Some(format!(
+                "Refused: unfiltered `cargo nextest run` on {target} runs a multi-thousand-test suite (13-42 min); ship/CI runs the full suite. \
+                 Scope large crates (`prw-dev`, `prw-window`, `ticket-workflow`) with: \
+                 `cargo nextest run {prefix}{SCOPED_NEXTEST_FILTER}` \
+                 (or run `-p <small-crate>` for normal crates)."
+            ));
+        }
+        None
     }
 
     fn runs(words: &str) -> String {
@@ -138,6 +342,9 @@ impl ScreenGuard {
             return "Refused: a runner session runs no while/until polling loops with sleep. \
     Run foreground bounded checks, or stop and report why you could not check."
                 .to_string();
+        }
+        if let Some(why) = Self::unfiltered_nextest(command) {
+            return why;
         }
         String::new()
     }

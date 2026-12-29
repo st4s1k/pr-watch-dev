@@ -1,4 +1,6 @@
-use prw_dev::loops::prompts::{On, CARGO_NOTE, REFACTOR_OWN, TESTS_HEAD, TESTS_NOTE};
+use prw_dev::loops::prompts::{
+    On, CARGO_NOTE, LARGE_CRATE_TEST_OVERRIDE, REFACTOR_OWN, TESTS_HEAD, TESTS_NOTE,
+};
 
 const DEV: &str = "/w/pr-watch-work/dev";
 
@@ -47,7 +49,7 @@ fn the_build_prompt_is_the_prompt_then_the_runner_note() {
         ),
         "{both}"
     );
-    assert!(both.ends_with("one item behind).\n\nTESTS, BUILDING.md's Rules for building, word for word:\nRULES\n\nYour item: Fix X.\nTest: unit test."), "{both}");
+    assert!(both.ends_with(&format!("one item behind).\n\nTESTS, BUILDING.md's Rules for building, word for word:\nRULES{LARGE_CRATE_TEST_OVERRIDE}\n\nYour item: Fix X.\nTest: unit test.")), "{both}");
 }
 
 #[test]
@@ -61,7 +63,7 @@ fn each_lane_has_its_words_on_tests() {
         .build_prompt("P", "SECTION X", "Fix X.\nTest: add test.", "");
         assert!(
             prompt.contains(&format!(
-                "{TESTS_HEAD}SECTION X\n\nYour item: Fix X.\nTest: add test."
+                "{TESTS_HEAD}SECTION X{LARGE_CRATE_TEST_OVERRIDE}\n\nYour item: Fix X.\nTest: add test."
             )),
             "{lane}"
         );
@@ -448,5 +450,29 @@ fn builder_prompts_and_building_md_require_full_edited_crate_tests_before_ready(
             text.contains("READY"),
             "{name} must tie the full edited-crate test run to READY"
         );
+    }
+    for (name, text) in [
+        ("prompt.md", include_str!("../../../runner/prompt.md")),
+        (
+            "prompt-agy.md",
+            include_str!("../../../runner/prompt-agy.md"),
+        ),
+        (
+            "prompt-tools.md",
+            include_str!("../../../runner/prompt-tools.md"),
+        ),
+        ("CARGO_NOTE", CARGO_NOTE),
+        ("LARGE_CRATE_TEST_OVERRIDE", LARGE_CRATE_TEST_OVERRIDE),
+    ] {
+        for needle in [
+            "-p <edited-crate>",
+            "-p prw-dev-reader",
+            "prw-dev",
+            "prw-window",
+            "ticket-workflow",
+            "-E 'kind(lib) | kind(bin) | test(/^<touched_mod>::/)' --no-tests=pass",
+        ] {
+            assert!(text.contains(needle), "{name} missing '{needle}':\n{text}");
+        }
     }
 }

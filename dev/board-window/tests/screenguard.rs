@@ -384,3 +384,59 @@ fn detached_background_commands_and_sleep_polling_loops_are_refused() {
         assert_eq!(guarded(command), "", "{command}");
     }
 }
+
+#[test]
+fn unfiltered_nextest_on_workspace_or_large_crates_is_refused_while_scoped_and_small_crates_pass() {
+    let scoped = "-E 'kind(lib) | kind(bin) | test(/^<touched_mod>::/)' --no-tests=pass";
+    for command in [
+        "cargo nextest run",
+        "$HOME/.cargo/bin/cargo nextest run",
+        "\"$HOME/.cargo/bin/cargo\" nextest run --workspace",
+        "cargo nextest run --manifest-path dev/board-window/Cargo.toml",
+        "\"$HOME/.cargo/bin/cargo\" nextest run --manifest-path board-window/Cargo.toml",
+        "cargo nextest run --manifest-path Cargo.toml",
+        "cargo nextest run --manifest-path ./Cargo.toml",
+        "cargo nextest run -p prw-dev",
+        "cargo nextest run --package prw-window",
+        "cargo nextest run -p=ticket-workflow",
+        "cargo nextest run --package=prw-dev",
+        "cargo nextest run --manifest-path dev/board-window/Cargo.toml -p prw-dev",
+        "cargo nextest run -p prw-core --workspace",
+        "cd dev && \"$HOME/.cargo/bin/cargo\" nextest run -p ticket-workflow",
+        "sh -c 'cargo nextest run -p prw-window'",
+        "timeout 300 cargo nextest run -p prw-dev",
+    ] {
+        let said = guarded(command);
+        assert!(
+            said.starts_with("Refused: unfiltered `cargo nextest run`"),
+            "{command}: {said}"
+        );
+        assert!(said.contains(scoped), "{command}: {said}");
+    }
+
+    for command in [
+        "cargo nextest run -p prw-core",
+        "cargo nextest run -p prw-dev-reader",
+        "cargo nextest run --manifest-path dev/board-window/Cargo.toml -p prw-dev-reader",
+        "cargo nextest run --manifest-path dev/board-window/crates/reader/Cargo.toml",
+        "cargo nextest run --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml",
+        "cargo nextest run --manifest-path dev/cargo-slot/Cargo.toml",
+        "cargo nextest run -p codeguard",
+        "cargo nextest run -p prw-dev -E 'kind(lib) | kind(bin) | test(/^screenguard::/)' --no-tests=pass",
+        "cargo nextest run --manifest-path dev/board-window/Cargo.toml --filter-expr 'test(/^screenguard::/)'",
+        "cargo nextest run -p prw-window --lib",
+        "cargo nextest run -p prw-window --bins",
+        "cargo nextest run -p prw-window --bin prw-window",
+        "cargo nextest run -p ticket-workflow --test all",
+        "cargo nextest run -p prw-window --examples",
+        "cargo nextest run -p prw-window --example demo",
+        "cargo nextest run -p prw-window --benches",
+        "cargo nextest run -p prw-window --bench perf",
+        "cargo nextest run -p prw-dev --no-run",
+        "cargo nextest run --workspace --list",
+        "git commit -m \"cargo nextest run -p prw-dev\"",
+        "echo cargo nextest run",
+    ] {
+        assert_eq!(guarded(command), "", "{command}");
+    }
+}
