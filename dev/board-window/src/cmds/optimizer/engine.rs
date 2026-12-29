@@ -1,4 +1,4 @@
-use super::analyze::{Analyzer, Finding};
+use super::analyze::{Analyzer, Finding, FindingKind};
 use super::scorecard::{Scorecard, TrackedFix};
 use crate::decisionlist::DecisionList;
 use crate::queue::checks::Checks;
@@ -85,7 +85,18 @@ impl OptimizerEngine {
         Some((slug(&title), title, text))
     }
 
-    pub fn topic_for(f: &Finding, day: &str, extra_note: &str) -> (String, String, String) {
+    pub fn topic_for(
+        f: &Finding,
+        day: &str,
+        spans_day: Option<&str>,
+        extra_note: &str,
+    ) -> (String, String, String) {
+        let is_app = matches!(f.kind, FindingKind::AppHunt | FindingKind::AppSpan);
+        let stamp = if is_app {
+            spans_day.filter(|d| !d.trim().is_empty()).unwrap_or(day)
+        } else {
+            day
+        };
         let kind = f.kind_word();
         let topic = slug(&format!("trace-{kind}-{}", f.what));
         let gain = f.gain();
@@ -94,20 +105,33 @@ impl OptimizerEngine {
         } else {
             format!("\n{extra_note}\n")
         };
+        let (source_line, cmd_brief) = if is_app {
+            (
+                "`prw logs spans --json` shows the app's spans.".to_string(),
+                "check prw logs spans --json".to_string(),
+            )
+        } else {
+            (
+                format!(
+                    "`prw-dev run trace sums --day {stamp}` and `prw-dev run trace tokens --day {stamp}` show the day's spans."
+                ),
+                format!("check prw-dev run trace sums and tokens --day {stamp}"),
+            )
+        };
         let text = format!(
             "# {topic}\n\n\
-             Trace of {day}: {} hit {gain} (budget {}).\n\
-             State: open. Opened: {day}\n\
+             Trace of {stamp}: {} hit {gain} (budget {}).\n\
+             State: open. Opened: {stamp}\n\
              Trace: {}\n\
              {note_block}\n\
              ## Facts\n\n\
-             - Found by the optimizer over the trace of {day}: {kind} {}, {gain} (budget {}).\n\
-             - `prw-dev run trace sums --day {day}` and `prw-dev run trace tokens --day {day}` show the day's spans.\n\
+             - Found by the optimizer over the trace of {stamp}: {kind} {}, {gain} (budget {}).\n\
+             - {source_line}\n\
              - Follows: DECISIONS \"{DECISION}\"\n",
             f.what, f.budget, f.key, f.what, f.budget
         );
         let brief = format!(
-            "Investigate {} ({gain}, budget {}) from trace of {day}; check prw-dev run trace sums and tokens --day {day}",
+            "Investigate {} ({gain}, budget {}) from trace of {stamp}; {cmd_brief}",
             f.what, f.budget
         );
         (topic, text, brief)
@@ -475,7 +499,8 @@ impl OptimizerEngine {
                             .to_string();
                     }
                 }
-                let (topic_slug, topic_text, brief) = Self::topic_for(top, day, &note);
+                let (topic_slug, topic_text, brief) =
+                    Self::topic_for(top, day, analysis.spans_day.as_deref(), &note);
                 if auto_queued_any {
                     w.close_topic(
                         &topic_slug,

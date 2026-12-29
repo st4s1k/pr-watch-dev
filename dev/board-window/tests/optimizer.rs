@@ -1775,3 +1775,89 @@ fn same_day_rerun_rereads_live_spans_verifies_fix_picks_next_bottleneck_without_
     );
     assert_eq!(w.card.judged_spans_day, "2026-12-25");
 }
+
+#[test]
+fn app_trace_topics_stamp_spans_day_and_prw_logs_spans_command() {
+    use prw_dev::cmds::optimizer::analyze::Finding;
+
+    for kind in [FindingKind::AppHunt, FindingKind::AppSpan] {
+        let f = Finding {
+            kind,
+            key: "app:frames".into(),
+            what: "frames".into(),
+            number: 80,
+            budget: 20,
+            unit: "slow frames".into(),
+        };
+        let (_, text, brief) = OptimizerEngine::topic_for(&f, "2026-12-26", Some("2026-12-25"), "");
+        assert!(text.contains("Trace of 2026-12-25:"), "{text}");
+        assert!(text.contains("Opened: 2026-12-25"), "{text}");
+        assert!(text.contains("prw logs spans --json"), "{text}");
+        assert!(!text.contains("2026-12-26"), "{text}");
+        assert!(!text.contains("prw-dev run trace"), "{text}");
+        assert!(brief.contains("2026-12-25"), "{brief}");
+        assert!(brief.contains("prw logs spans --json"), "{brief}");
+        assert!(!brief.contains("2026-12-26"), "{brief}");
+        assert!(!brief.contains("prw-dev run trace"), "{brief}");
+
+        for missing in [None, Some(""), Some("   ")] {
+            let (_, fallback_text, fallback_brief) =
+                OptimizerEngine::topic_for(&f, "2026-12-26", missing, "");
+            assert!(fallback_text.contains("2026-12-26"), "{fallback_text}");
+            assert!(
+                fallback_text.contains("prw logs spans --json"),
+                "{fallback_text}"
+            );
+            assert!(fallback_brief.contains("2026-12-26"), "{fallback_brief}");
+        }
+    }
+
+    let dev = Finding {
+        kind: FindingKind::Step,
+        key: "step:cargo".into(),
+        what: "cargo".into(),
+        number: 25,
+        budget: 15,
+        unit: "min".into(),
+    };
+    let (_, dev_text, dev_brief) =
+        OptimizerEngine::topic_for(&dev, "2026-12-26", Some("2026-12-25"), "");
+    assert!(dev_text.contains("Trace of 2026-12-26:"), "{dev_text}");
+    assert!(
+        dev_text.contains("prw-dev run trace sums --day 2026-12-26"),
+        "{dev_text}"
+    );
+    assert!(
+        dev_text.contains("prw-dev run trace tokens --day 2026-12-26"),
+        "{dev_text}"
+    );
+    assert!(
+        dev_brief.contains("prw-dev run trace sums and tokens --day 2026-12-26"),
+        "{dev_brief}"
+    );
+}
+
+#[test]
+fn optimizer_pass_uses_app_spans_day_and_command_when_opening_app_topic() {
+    let mut w = FakeWorld::base();
+    w.today = "2026-12-27".into();
+    w.dig_reply = Some("SCOPE: needs-maintainer\nApp frame spike.\nREADY optimizer\n".into());
+    let spans = app_spans_day(
+        "2026-12-25",
+        Some("v1.2.0"),
+        180_000.0,
+        None,
+        1.0,
+        2_000.0,
+        200.0,
+    );
+    OptimizerEngine::pass(&mut w, "", "2026-12-26", Some(&spans), "");
+    assert_eq!(w.topics.len(), 1);
+    let (_, ref text, ref brief) = w.topics[0];
+    assert!(text.contains("2026-12-25"), "{text}");
+    assert!(text.contains("prw logs spans --json"), "{text}");
+    assert!(!text.contains("2026-12-26"), "{text}");
+    assert!(!text.contains("prw-dev run trace"), "{text}");
+    assert!(brief.contains("2026-12-25"), "{brief}");
+    assert!(brief.contains("prw logs spans --json"), "{brief}");
+}
