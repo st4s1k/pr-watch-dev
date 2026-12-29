@@ -925,3 +925,49 @@ fn a_frame_of_a_covered_or_minimized_window_is_not_seen_and_a_shown_one_is() {
         "a shown frame is not seen"
     );
 }
+
+#[test]
+fn slow_read_backoff_gap_is_capped_and_does_not_stall_wake_reads() {
+    use prw_dev_ui::snapshot::Snapshot;
+    use std::sync::atomic::AtomicUsize;
+
+    assert_eq!(live::next_gap(Duration::from_millis(50)), live::MIN_GAP);
+    assert_eq!(
+        live::next_gap(Duration::from_millis(800)),
+        Duration::from_millis(1600)
+    );
+    assert_eq!(live::next_gap(Duration::from_secs(240)), live::MAX_GAP);
+
+    let w = World::new("capped-gap");
+    let dial = Dial::new();
+    let count = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&count);
+    let cap = Duration::from_millis(400);
+    let live = live::start_capped(
+        w.path(),
+        None,
+        live::Pace::ALWAYS_SEEN,
+        dial.passed(),
+        cap,
+        move |_, _| {
+            let n = seen.fetch_add(1, Ordering::SeqCst) + 1;
+            if n == 1 {
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+            Ok(Arc::new(Snapshot::of(&json!({ "now": n.to_string() }))))
+        },
+    );
+    assert_eq!(n(live.rx.recv_timeout(Duration::from_secs(5)).unwrap()), 1);
+    let wake_at = Instant::now();
+    live.wake.send(()).unwrap();
+    assert_eq!(
+        n(live.rx.recv_timeout(Duration::from_millis(1500)).unwrap()),
+        2,
+        "wake read must not stall for uncapped 2x slow read (3s)"
+    );
+    let waited = wake_at.elapsed();
+    assert!(
+        waited < Duration::from_millis(1500),
+        "wake read waited {waited:?}, exceeding capped backoff"
+    );
+}

@@ -19,6 +19,15 @@ const QUIET: Duration = Duration::from_millis(60);
 const SEEN_FOR: Duration = Duration::from_secs(2);
 const POLL_EVERY: Duration = Duration::from_millis(50);
 const WATCHED: [&str; 4] = ["state", "queue", "sessions", "topics"];
+pub const MAX_GAP: Duration = Duration::from_secs(5);
+
+pub fn backoff_gap(spent: Duration, max_gap: Duration) -> Duration {
+    MIN_GAP.max(spent.saturating_mul(2)).min(max_gap)
+}
+
+pub fn next_gap(spent: Duration) -> Duration {
+    backoff_gap(spent, MAX_GAP)
+}
 
 fn same(a: &Reading, b: &Reading) -> bool {
     match (a, b) {
@@ -117,7 +126,7 @@ fn watching(tools: &Path, poll: bool, eyes: Eyes) -> Option<Box<dyn Watcher + Se
 
 pub fn start(tools: &Path, ctx: Option<Context>) -> Live {
     crate::quota_beat::QuotaBeat::start(tools);
-    run(tools, ctx, false, Pace::LIVE, since_now(), read)
+    run(tools, ctx, false, Pace::LIVE, since_now(), MAX_GAP, read)
 }
 
 pub fn start_built(tools: &Path, ctx: Option<Context>, built: Option<&str>) -> Live {
@@ -130,6 +139,7 @@ pub fn start_built(tools: &Path, ctx: Option<Context>, built: Option<&str>) -> L
         false,
         Pace::LIVE,
         since_now(),
+        MAX_GAP,
         move |tools, kept| read_built(tools, kept, built.as_deref(), binary.as_deref()),
     )
 }
@@ -139,7 +149,15 @@ pub fn start_with(
     ctx: Option<Context>,
     read: impl Fn(&Path, &mut Kept) -> Reading + Send + 'static,
 ) -> Live {
-    run(tools, ctx, true, Pace::ALWAYS_SEEN, since_now(), read)
+    run(
+        tools,
+        ctx,
+        true,
+        Pace::ALWAYS_SEEN,
+        since_now(),
+        MAX_GAP,
+        read,
+    )
 }
 
 pub fn start_paced(
@@ -149,7 +167,18 @@ pub fn start_paced(
     passed: Passed,
     read: impl Fn(&Path, &mut Kept) -> Reading + Send + 'static,
 ) -> Live {
-    run(tools, ctx, true, pace, passed, read)
+    run(tools, ctx, true, pace, passed, MAX_GAP, read)
+}
+
+pub fn start_capped(
+    tools: &Path,
+    ctx: Option<Context>,
+    pace: Pace,
+    passed: Passed,
+    max_gap: Duration,
+    read: impl Fn(&Path, &mut Kept) -> Reading + Send + 'static,
+) -> Live {
+    run(tools, ctx, true, pace, passed, max_gap, read)
 }
 
 fn since_now() -> Passed {
@@ -163,6 +192,7 @@ fn run(
     poll: bool,
     pace: Pace,
     passed: Passed,
+    max_gap: Duration,
     read: impl Fn(&Path, &mut Kept) -> Reading + Send + 'static,
 ) -> Live {
     let (wake, woken) = sync_channel::<()>(1);
@@ -219,7 +249,7 @@ fn run(
             let reading = read(&tools, &mut kept);
             last = Some(Instant::now());
             let spent = began.elapsed();
-            gap = MIN_GAP.max(spent * 2);
+            gap = backoff_gap(spent, max_gap);
             let ms = u64::try_from(spent.as_micros().div_ceil(1000)).unwrap_or(u64::MAX);
             timed.store(ms, Ordering::Relaxed);
             if shown.as_ref().is_some_and(|last| same(last, &reading)) {
