@@ -421,9 +421,11 @@ pub fn start(tools: &Path, day: Option<&str>, host: &dyn SessionHost) -> Result<
 fn pass(tools: &Path, day: &str, trace: &str) {
     let app_spans = read_app_spans(tools);
     let cargo_log = read_test_log_for_day(tools, day);
-    OptimizerEngine::pass(
+    let prior = TraceViews::archived_prior(&DevHome::of(tools).join("state/archive"), day);
+    OptimizerEngine::pass_with_prior(
         &mut Real(Ship::at(tools, "")),
         trace,
+        &prior,
         day,
         app_spans.as_ref(),
         &cargo_log,

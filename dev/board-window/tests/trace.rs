@@ -18,6 +18,15 @@ fn day() -> Vec<Line> {
 fn views(lines: &[Line]) -> TraceViews<'_> {
     TraceViews {
         lines,
+        prior: &[],
+        zone: TimeZone::UTC,
+    }
+}
+
+fn views_with_prior<'a>(lines: &'a [Line], prior: &'a [Line]) -> TraceViews<'a> {
+    TraceViews {
+        lines,
+        prior,
         zone: TimeZone::UTC,
     }
 }
@@ -149,4 +158,60 @@ fn start_spans_sum_by_their_step() {
             "- · start:room · 1 · 2.0 min · 0 failed",
         ]
     );
+}
+
+#[test]
+fn prior_day_children_subtract_from_cross_midnight_parent_without_double_counting_or_pid_wrap() {
+    let prior_raw = [
+        r#"2026-12-26T23:00:00Z {"name":"wait","ms":3000000,"id":"42801.2","parent":"42801.1","for":"train","lane":"app"}"#,
+        r#"2026-12-26T23:50:00Z {"name":"cargo","ms":600000,"id":"42801.3","parent":"42801.1","lane":"app","result":"pass"}"#,
+        r#"2026-12-26T23:51:00Z {"name":"stream","ms":600000,"id":"42801.4","parent":"42801.1","lane":"app"}"#,
+        r#"2026-12-26T05:00:00Z {"name":"cargo","ms":1800000,"id":"42801.9","parent":"42801.1","lane":"app","result":"pass"}"#,
+    ]
+    .join("\n");
+    let day_raw = [
+        r#"2026-12-26T22:55:00Z {"name":"ship","ms":4800000,"id":"42801.1","lane":"app","result":"shipped"}"#,
+        r#"2026-12-27T00:00:10Z {"name":"cargo","ms":900000,"id":"42801.5","parent":"42801.1","lane":"app","result":"pass"}"#,
+    ]
+    .join("\n");
+    let prior: Vec<Line> = prior_raw.lines().filter_map(Line::parse).collect();
+    let lines: Vec<Line> = day_raw.lines().filter_map(Line::parse).collect();
+    assert_eq!(
+        views_with_prior(&lines, &prior).sums(),
+        [
+            "app · cargo · 1 · 15.0 min · 0 failed",
+            "app · ship · 1 · 5.0 min · 0 failed",
+        ]
+    );
+}
+
+#[test]
+fn trace_run_day_loads_prior_archive_to_subtract_pre_midnight_children() {
+    let root =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("trace-prior-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let tools = root.join("dev");
+    let archive = tools.join("state/archive");
+    fs::create_dir_all(&archive).unwrap();
+    fs::write(
+        archive.join("trace-2026-12-26.log"),
+        r#"2026-12-26T23:00:00Z {"name":"wait","ms":3000000,"id":"42801.2","parent":"42801.1","for":"train","lane":"app"}"#,
+    )
+    .unwrap();
+    fs::write(
+        archive.join("trace-2026-12-27.log"),
+        r#"2026-12-26T22:55:00Z {"name":"ship","ms":3300000,"id":"42801.1","lane":"app","result":"shipped"}"#,
+    )
+    .unwrap();
+    let out = TraceViews::run(
+        &tools,
+        &[
+            "sums".to_string(),
+            "--day".to_string(),
+            "2026-12-27".to_string(),
+        ],
+    )
+    .unwrap();
+    assert_eq!(out, "app · ship · 1 · 5.0 min · 0 failed");
+    let _ = fs::remove_dir_all(&root);
 }

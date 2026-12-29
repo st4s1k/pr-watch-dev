@@ -386,7 +386,27 @@ impl Analyzer {
         last_spans_day: &str,
         cargo_log: &str,
     ) -> Analysis {
-        let trace = TraceDay(lines);
+        Self::analyze_with_prior(
+            lines,
+            &[],
+            day,
+            budgets,
+            app_spans,
+            last_spans_day,
+            cargo_log,
+        )
+    }
+
+    pub fn analyze_with_prior(
+        lines: &[Line],
+        prior: &[Line],
+        day: &str,
+        budgets: &Budgets,
+        app_spans: Option<&Value>,
+        last_spans_day: &str,
+        cargo_log: &str,
+    ) -> Analysis {
+        let trace = TraceDay::with_prior(lines, prior);
         let mut observed = BTreeMap::new();
         let mut findings = Vec::new();
         let mut ship_min = Percentile::default();

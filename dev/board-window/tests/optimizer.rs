@@ -1631,3 +1631,42 @@ fn optimizer_reads_decisions_and_prompts_from_pr_watch_dev_and_logs_when_missing
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn analyze_and_pass_with_prior_subtract_pre_midnight_children_without_double_counting_or_pid_wrap()
+{
+    let prior_trace = [
+        r#"2026-12-26T20:00:00Z {"name":"wait","ms":5400000,"id":"42801.2","parent":"42801.1","for":"train","lane":"app"}"#,
+        r#"2026-12-26T21:30:00Z {"name":"cargo","ms":2981795,"id":"42801.3","parent":"42801.1","lane":"app","result":"pass"}"#,
+        r#"2026-12-26T02:00:00Z {"name":"cargo","ms":1800000,"id":"42801.9","parent":"42801.1","lane":"app","result":"pass"}"#,
+    ]
+    .join("\n");
+    let day_trace = [
+        r#"2026-12-26T19:17:50Z {"name":"ship","ms":11298000,"id":"42801.1","lane":"app","result":"shipped"}"#,
+        r#"2026-12-27T00:01:00Z {"name":"cargo","ms":2652000,"id":"42801.4","parent":"42801.1","lane":"app","result":"pass"}"#,
+    ]
+    .join("\n");
+    let prior: Vec<Line> = prior_trace.lines().filter_map(Line::parse).collect();
+    let lines: Vec<Line> = day_trace.lines().filter_map(Line::parse).collect();
+    let analysis = Analyzer::analyze_with_prior(
+        &lines,
+        &prior,
+        "2026-12-27",
+        &Budgets::default(),
+        None,
+        "",
+        "",
+    );
+    assert_eq!(analysis.metrics.ship_min.p95, 4);
+    assert_eq!(analysis.metrics.wait_train_min, Percentile::default());
+    assert!(!analysis.observed.contains_key("step:wait:train"));
+    assert!(!analysis.findings.iter().any(|f| f.key == "step:ship"));
+
+    let mut w = FakeWorld::base();
+    OptimizerEngine::pass_with_prior(&mut w, &day_trace, &prior_trace, "2026-12-27", None, "");
+    assert_eq!(w.card.days.last().unwrap().ship_min.p95, 4);
+    assert_eq!(
+        w.card.days.last().unwrap().wait_train_min,
+        Percentile::default()
+    );
+}

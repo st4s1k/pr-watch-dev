@@ -1,6 +1,14 @@
 use prw_core::trace::Line;
+use prw_types::clock;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
+
+const PID_WINDOW_PAD_MS: i64 = 1_000;
+
+struct SpanWindow {
+    start: i64,
+    end: i64,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tally {
@@ -11,9 +19,20 @@ pub struct Tally {
     pub usd: f64,
 }
 
-pub struct TraceDay<'a>(pub &'a [Line]);
+pub struct TraceDay<'a> {
+    lines: &'a [Line],
+    prior: &'a [Line],
+}
 
-impl TraceDay<'_> {
+impl<'a> TraceDay<'a> {
+    pub fn new(lines: &'a [Line]) -> Self {
+        Self { lines, prior: &[] }
+    }
+
+    pub fn with_prior(lines: &'a [Line], prior: &'a [Line]) -> Self {
+        Self { lines, prior }
+    }
+
     pub fn text_of<'l>(line: &'l Line, key: &str) -> &'l str {
         line.fields.get(key).and_then(Value::as_str).unwrap_or("")
     }
@@ -44,12 +63,47 @@ impl TraceDay<'_> {
 
     fn child_ms(&self) -> HashMap<&str, u64> {
         let mut kids: HashMap<&str, u64> = HashMap::new();
-        for line in self.0 {
+        for line in self.lines {
             if line.name == "stream" {
                 continue;
             }
             if let Some(parent) = line.parent.as_deref().filter(|p| !p.is_empty()) {
                 *kids.entry(parent).or_default() += line.ms;
+            }
+        }
+        if !self.prior.is_empty() {
+            let mut parents: HashMap<&str, Vec<SpanWindow>> = HashMap::new();
+            for line in self.lines {
+                if line.id.is_empty() {
+                    continue;
+                }
+                if let Some(start) = clock::parse_ms(&line.at) {
+                    let dur = i64::try_from(line.ms).unwrap_or(i64::MAX);
+                    parents
+                        .entry(line.id.as_str())
+                        .or_default()
+                        .push(SpanWindow {
+                            start: start.saturating_sub(PID_WINDOW_PAD_MS),
+                            end: start.saturating_add(dur).saturating_add(PID_WINDOW_PAD_MS),
+                        });
+                }
+            }
+            for line in self.prior {
+                if line.name == "stream" {
+                    continue;
+                }
+                let Some(parent) = line.parent.as_deref().filter(|p| !p.is_empty()) else {
+                    continue;
+                };
+                let Some(windows) = parents.get(parent) else {
+                    continue;
+                };
+                let Some(at) = clock::parse_ms(&line.at) else {
+                    continue;
+                };
+                if windows.iter().any(|w| at >= w.start && at <= w.end) {
+                    *kids.entry(parent).or_default() += line.ms;
+                }
             }
         }
         kids
@@ -75,7 +129,7 @@ impl TraceDay<'_> {
     ) -> Vec<(K, Vec<u64>)> {
         let kids = self.child_ms();
         let mut grouped: BTreeMap<K, Vec<u64>> = BTreeMap::new();
-        for line in self.0 {
+        for line in self.lines {
             let self_ms = Self::self_ms_of(line, &kids);
             if let Some((key, value)) = extract(line, self_ms) {
                 grouped.entry(key).or_default().push(value);
@@ -87,7 +141,7 @@ impl TraceDay<'_> {
     pub fn tally<K: Ord>(&self, key: impl Fn(&Line) -> Option<K>) -> Vec<(K, Tally)> {
         let kids = self.child_ms();
         let mut sums: BTreeMap<K, Tally> = BTreeMap::new();
-        for line in self.0 {
+        for line in self.lines {
             let Some(key) = key(line) else { continue };
             let tally = sums.entry(key).or_default();
             tally.count += 1;
@@ -108,7 +162,7 @@ impl TraceDay<'_> {
     }
 
     fn of_sessions(&self, value: &str) -> HashMap<&str, &str> {
-        self.0
+        self.lines
             .iter()
             .filter(|line| line.name == "session")
             .map(|line| (Self::text_of(line, "session"), Self::text_of(line, value)))
@@ -136,7 +190,7 @@ impl TraceDay<'_> {
     pub fn by_lane_and_step(&self) -> Vec<((String, String), Tally)> {
         let by_session = self.of_sessions("lane");
         let by_sid: HashMap<&str, &str> = self
-            .0
+            .lines
             .iter()
             .filter(|line| line.name == "stream")
             .filter_map(|line| {

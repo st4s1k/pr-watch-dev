@@ -3,8 +3,9 @@ use crate::cmds::devhome::DevHome;
 use crate::error::IoAt;
 use crate::queue::text::slug_of;
 use crate::Error;
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::Timestamp;
+use jiff::{Timestamp, Zoned};
 use num_traits::ToPrimitive;
 use prw_core::trace::Line;
 use prw_types::clock;
@@ -19,8 +20,14 @@ pub const USAGE: &str =
 const SLOWEST: usize = 10;
 const IN_THE_ROW: [&str; 5] = ["result", "verdict", "stage", "for", "hook"];
 
+struct DayLines {
+    lines: Vec<Line>,
+    prior: Vec<Line>,
+}
+
 pub struct TraceViews<'a> {
     pub lines: &'a [Line],
+    pub prior: &'a [Line],
     pub zone: TimeZone,
 }
 
@@ -124,7 +131,7 @@ impl<'a> TraceViews<'a> {
     }
 
     pub fn sums(&self) -> Vec<String> {
-        let mut sums = TraceDay(self.lines).by_lane_and_step();
+        let mut sums = TraceDay::with_prior(self.lines, self.prior).by_lane_and_step();
         sums.sort_by_key(|(_, tally)| Reverse(tally.ms));
         sums.iter()
             .map(|((lane, step), tally)| {
@@ -152,7 +159,7 @@ impl<'a> TraceViews<'a> {
     }
 
     pub fn tokens(&self) -> Vec<String> {
-        let mut kinds = TraceDay(self.lines).by_kind();
+        let mut kinds = TraceDay::with_prior(self.lines, self.prior).by_kind();
         kinds.sort_by_key(|(_, tally)| Reverse(tally.tokens));
         kinds
             .iter()
@@ -166,13 +173,37 @@ impl<'a> TraceViews<'a> {
             .collect()
     }
 
-    fn read(tools: &Path, day: Option<&str>) -> Result<Vec<Line>, Error> {
+    pub(crate) fn prior_day(day: &str) -> Option<String> {
+        let date: Date = day.parse().ok()?;
+        date.yesterday().ok().map(|prev| prev.to_string())
+    }
+
+    pub(crate) fn archived_prior(archive: &Path, day: &str) -> String {
+        Self::prior_day(day)
+            .and_then(|prev| Self::archived(archive, &prev).ok())
+            .unwrap_or_default()
+    }
+
+    fn read(tools: &Path, day: Option<&str>) -> Result<DayLines, Error> {
         let state = DevHome::of(tools).join("state");
-        let text = match day {
-            None => fs::read_to_string(state.join("trace.log")).unwrap_or_default(),
-            Some(day) => Self::archived(&state.join("archive"), day)?,
+        let archive = state.join("archive");
+        let (text, prior_text) = match day {
+            None => {
+                let today = Zoned::now().date().to_string();
+                let text = fs::read_to_string(state.join("trace.log")).unwrap_or_default();
+                let prior = Self::archived_prior(&archive, &today);
+                (text, prior)
+            }
+            Some(day) => {
+                let text = Self::archived(&archive, day)?;
+                let prior = Self::archived_prior(&archive, day);
+                (text, prior)
+            }
         };
-        Ok(text.lines().filter_map(Line::parse).collect())
+        Ok(DayLines {
+            lines: text.lines().filter_map(Line::parse).collect(),
+            prior: prior_text.lines().filter_map(Line::parse).collect(),
+        })
     }
 
     pub(crate) fn archived(archive: &Path, day: &str) -> Result<String, Error> {
@@ -204,9 +235,10 @@ impl<'a> TraceViews<'a> {
         }
         let (view, rest) = words.split_first().ok_or_else(usage)?;
         let rest = rest.join(" ");
-        let lines = TraceViews::read(tools, day)?;
+        let day_lines = TraceViews::read(tools, day)?;
         let views = TraceViews {
-            lines: &lines,
+            lines: &day_lines.lines,
+            prior: &day_lines.prior,
             zone: TimeZone::system(),
         };
         let rows = match (*view, rest.as_str()) {

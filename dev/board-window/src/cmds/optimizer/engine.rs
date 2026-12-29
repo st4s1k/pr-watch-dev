@@ -273,6 +273,17 @@ impl OptimizerEngine {
         app_spans: Option<&Value>,
         cargo_log: &str,
     ) {
+        Self::pass_with_prior(w, trace_text, "", day, app_spans, cargo_log);
+    }
+
+    pub fn pass_with_prior(
+        w: &mut dyn OptimizerWorld,
+        trace_text: &str,
+        prior_text: &str,
+        day: &str,
+        app_spans: Option<&Value>,
+        cargo_log: &str,
+    ) {
         let mut card = match w.read_scorecard() {
             Ok(card) => card,
             Err(why) => {
@@ -281,8 +292,10 @@ impl OptimizerEngine {
             }
         };
         let lines: Vec<Line> = trace_text.lines().filter_map(Line::parse).collect();
-        let analysis = Analyzer::analyze(
+        let prior: Vec<Line> = prior_text.lines().filter_map(Line::parse).collect();
+        let analysis = Analyzer::analyze_with_prior(
             &lines,
+            &prior,
             day,
             &card.budgets,
             app_spans,
