@@ -733,6 +733,48 @@ fn a_tools_worker_two_claims_as_two_and_builds_in_its_own_folder() {
 }
 
 #[test]
+fn tools_world_subjects_and_retry_alone_work_on_real_repo() {
+    let w = ready("tools-world-batch");
+    queued(&w, "one", "First tool.", json!({}));
+    queued(&w, "two", "Second tool.", json!({}));
+    std::env::set_var("LANE", "tools");
+    std::env::set_var("PR_WATCH_WORK", w.tmp.join("work"));
+    let mut real = ToolsReal::at(&w.q.tools);
+    std::env::remove_var("LANE");
+    std::env::remove_var("PR_WATCH_WORK");
+
+    assert!(ToolsWorld::fresh_tree(&mut real, BRANCH));
+    let tree = w.tmp.join("work/tools");
+    let from = ToolsWorld::head(&mut real, &tree.display().to_string());
+    fs::write(tree.join("dev/a.txt"), "a\n").unwrap();
+    git(&tree, &["add", "-A"]);
+    git(&tree, &["commit", "-q", "-m", "First tool."]);
+    fs::write(tree.join("dev/b.txt"), "b\n").unwrap();
+    git(&tree, &["add", "-A"]);
+    git(&tree, &["commit", "-q", "-m", "Second tool."]);
+    let head = ToolsWorld::head(&mut real, &tree.display().to_string());
+
+    assert_eq!(
+        ToolsWorld::subjects(&mut real, &from, &head),
+        vec!["First tool.".to_string(), "Second tool.".to_string()]
+    );
+    assert!(ToolsWorld::retry_alone(
+        &mut real,
+        "First tool.",
+        "its batch build made no commit for it"
+    ));
+    let item_json: Value =
+        serde_json::from_str(&fs::read_to_string(w.q.pairs.root.join("tools/one.json")).unwrap())
+            .unwrap();
+    assert_eq!(item_json["retry"], "its batch build made no commit for it");
+    assert_eq!(
+        ToolsWorld::first_lifted(&mut real).unwrap().title,
+        "First tool."
+    );
+    assert!(!ToolsWorld::retry_alone(&mut real, "No such tool.", "why"));
+}
+
+#[test]
 fn a_tools_lane_worker_two_gets_its_own_tools_folders() {
     let lane = Lane::of("tools", "2", "", "");
     assert_eq!(

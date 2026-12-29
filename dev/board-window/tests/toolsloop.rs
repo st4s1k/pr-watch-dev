@@ -37,6 +37,7 @@ const EMPTY: &str = "the tools' queue is empty: waiting for an item";
 struct Env {
     no_tree: bool,
     agy: bool,
+    hail_mary: bool,
 }
 
 #[derive(Default)]
@@ -100,6 +101,11 @@ struct Kit {
     built_before_answer: Option<()>,
     unready_why: Option<String>,
     park_unpushed_fails: Option<()>,
+    queued: Vec<Pick>,
+    built_head: Option<String>,
+    subjects: Vec<String>,
+    subject_ranges: Vec<(String, String)>,
+    retried: Vec<(String, String)>,
 }
 
 type Claims = Rc<RefCell<BTreeMap<u32, String>>>;
@@ -330,6 +336,11 @@ impl ToolsWorld for Kit {
     }
     fn head(&mut self, dir: &str) -> String {
         if dir == WT {
+            if !self.tasks.is_empty() {
+                if let Some(built) = &self.built_head {
+                    return built.clone();
+                }
+            }
             "wthead0000"
         } else {
             "main000000"
@@ -406,6 +417,18 @@ impl ToolsWorld for Kit {
             return None;
         };
         self.items.remove(at)
+    }
+    fn queued_items(&mut self) -> Vec<Pick> {
+        if self.env.hail_mary {
+            if self.queued.is_empty() {
+                self.stopping = true;
+            }
+            return std::mem::take(&mut self.queued);
+        }
+        self.first_item().into_iter().collect()
+    }
+    fn hail_mary(&mut self) -> bool {
+        self.env.hail_mary
     }
     fn first_lifted(&mut self) -> Option<Pick> {
         self.req.clone()
@@ -487,6 +510,15 @@ impl ToolsWorld for Kit {
     fn rebase_parked(&mut self, branch: &str, sha: &str) -> bool {
         self.step(format!("rebase parked {branch} {sha}"));
         matches!(self.parked, Parked::Rebases(_))
+    }
+    fn subjects(&mut self, from: &str, to: &str) -> Vec<String> {
+        self.subject_ranges.push((from.into(), to.into()));
+        self.subjects.clone()
+    }
+    fn retry_alone(&mut self, title: &str, why: &str) -> bool {
+        self.retried.push((title.into(), why.into()));
+        self.step(format!("retry alone {title}"));
+        true
     }
 }
 
@@ -1618,4 +1650,94 @@ fn unpushed_park_failure_stops_and_keeps_branch() {
         "branch is kept when parking fails"
     );
     assert_eq!(w.stops, [prw_dev::standing::Stop::Error]);
+}
+
+#[test]
+fn hail_mary_batch_checks_subjects_ships_first_built_and_retries_unbuilt() {
+    let mut skipped_first = kit();
+    skipped_first.env.hail_mary = true;
+    skipped_first.queued = vec![
+        Pick {
+            name: "a.json".into(),
+            ..sized(ITEM, "M")
+        },
+        Pick {
+            name: "b.json".into(),
+            ..sized(SECOND, "S")
+        },
+        Pick {
+            name: "c.json".into(),
+            ..sized("Third item.", "S")
+        },
+    ];
+    skipped_first.built_head = Some("batchhead1".into());
+    skipped_first.subjects = vec![SECOND.into(), "Third item.".into()];
+    skipped_first.sessions = vec![ended("READY batchhead1 Third item.", "opus")];
+    assert_eq!(ToolsLoop::run(&mut skipped_first), LoopEnd::Stopped);
+    assert_eq!(
+        skipped_first.subject_ranges,
+        vec![("wthead0000".into(), "batchhead1".into())]
+    );
+    assert_eq!(
+        skipped_first.retried,
+        vec![(ITEM.into(), "its batch build made no commit for it".into())]
+    );
+    assert_eq!(skipped_first.count(&format!("name part {SECOND}")), 1);
+    assert_eq!(
+        skipped_first.count(&format!("ship batchhead1 {SECOND} false")),
+        1
+    );
+    assert_eq!(skipped_first.count(&format!("finish {BRANCH} true")), 1);
+
+    let mut skipped_middle = kit();
+    skipped_middle.env.hail_mary = true;
+    skipped_middle.queued = vec![
+        Pick {
+            name: "a.json".into(),
+            ..sized(ITEM, "S")
+        },
+        Pick {
+            name: "b.json".into(),
+            ..sized(SECOND, "M")
+        },
+    ];
+    skipped_middle.built_head = Some("batchhead2".into());
+    skipped_middle.subjects = vec![ITEM.into()];
+    skipped_middle.sessions = vec![ended("READY batchhead2 First item.", "opus")];
+    assert_eq!(ToolsLoop::run(&mut skipped_middle), LoopEnd::Stopped);
+    assert_eq!(
+        skipped_middle.retried,
+        vec![(
+            SECOND.into(),
+            "its batch build made no commit for it".into()
+        )]
+    );
+    assert_eq!(
+        skipped_middle.count(&format!("ship batchhead2 {ITEM} false")),
+        1
+    );
+
+    let mut unready = kit();
+    unready.env.hail_mary = true;
+    unready.queued = vec![
+        Pick {
+            name: "a.json".into(),
+            ..sized(ITEM, "S")
+        },
+        Pick {
+            name: "b.json".into(),
+            ..sized(SECOND, "S")
+        },
+    ];
+    unready.unready_why = Some("nothing was committed on tools/first-item".into());
+    unready.sessions = vec![ended("READY wthead0000 First item.", "opus")];
+    assert_eq!(ToolsLoop::run(&mut unready), LoopEnd::Stopped);
+    assert_eq!(unready.retried, Vec::<(String, String)>::new());
+    assert_eq!(unready.subject_ranges, Vec::<(String, String)>::new());
+    assert_eq!(
+        unready.count(&format!(
+            "park {ITEM} {BRANCH} · nothing was committed on tools/first-item"
+        )),
+        1
+    );
 }

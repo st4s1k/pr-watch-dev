@@ -88,6 +88,12 @@ pub trait ToolsWorld: PassWorld {
     fn rebase_parked(&mut self, _branch: &str, _sha: &str) -> bool {
         false
     }
+    fn subjects(&mut self, _from: &str, _to: &str) -> Vec<String> {
+        vec![]
+    }
+    fn retry_alone(&mut self, _title: &str, _why: &str) -> bool {
+        true
+    }
 }
 
 pub struct Tree<'a> {
@@ -425,7 +431,37 @@ impl ToolsLoop {
         }
     }
 
-    fn land(w: &mut dyn ToolsWorld, item: &str, branch: &str, lifted: bool) -> Built {
+    fn batch_ship_title<'a>(
+        w: &mut dyn ToolsWorld,
+        item: &'a str,
+        batch: &'a [BatchItem],
+        from: &str,
+    ) -> &'a str {
+        if batch.len() <= 1 {
+            return item;
+        }
+        let wt = w.wt();
+        let head = w.head(&wt);
+        let made = w.subjects(from, &head);
+        for entry in batch {
+            if !made.iter().any(|subject| same_title(subject, &entry.title)) {
+                w.retry_alone(&entry.title, "its batch build made no commit for it");
+            }
+        }
+        batch
+            .iter()
+            .find(|entry| made.iter().any(|subject| same_title(subject, &entry.title)))
+            .map_or(item, |entry| entry.title.as_str())
+    }
+
+    fn land(
+        w: &mut dyn ToolsWorld,
+        item: &str,
+        batch: &[BatchItem],
+        from: &str,
+        branch: &str,
+        lifted: bool,
+    ) -> Built {
         if w.built_before(item, branch) {
             return Built::Built;
         }
@@ -433,10 +469,11 @@ impl ToolsLoop {
             w.park_item(item, branch, &why);
             return Built::Built;
         }
-        w.name_part(item);
+        let ship_title = Self::batch_ship_title(w, item, batch, from);
+        w.name_part(ship_title);
         let wt = w.wt();
         let sha = w.head(&wt);
-        match w.ship_beside(&sha, item, lifted).as_str() {
+        match w.ship_beside(&sha, ship_title, lifted).as_str() {
             "shipped" => {
                 w.finish_land(branch, true);
                 Built::Built
@@ -450,13 +487,13 @@ impl ToolsLoop {
                 Built::Again
             }
             "unpushed" => {
-                if w.park_unpushed(&sha, item) {
+                if w.park_unpushed(&sha, ship_title) {
                     w.finish_land(branch, false);
                     Built::Built
                 } else {
                     w.standing_stop(Stop::Error);
                     w.say(&format!(
-                        "stopping: could not park unpushed \"{item}\"; keeping branch {branch}"
+                        "stopping: could not park unpushed \"{ship_title}\"; keeping branch {branch}"
                     ));
                     Built::Stopping
                 }
@@ -498,7 +535,7 @@ impl ToolsLoop {
         ));
         w.turn(item);
         w.hold_while();
-        Some(Self::land(w, item, branch, lifted))
+        Some(Self::land(w, item, &[], "", branch, lifted))
     }
 
     fn no_tree(w: &mut dyn ToolsWorld, branch: &str) -> Built {
@@ -532,6 +569,8 @@ impl ToolsLoop {
         if !w.fresh_tree(&branch) {
             return Self::no_tree(w, &branch);
         }
+        let wt = w.wt();
+        let from = w.head(&wt);
         w.flight(&[
             "build", "--item", item, "--branch", &branch, "--by", "runner",
         ]);
@@ -556,7 +595,7 @@ impl ToolsLoop {
         };
         if end.result.starts_with("READY") {
             w.hold_while();
-            return Self::land(w, item, &branch, lifted);
+            return Self::land(w, item, batch, &from, &branch, lifted);
         } else if !end.result.is_empty() {
             w.park_item(
                 item,

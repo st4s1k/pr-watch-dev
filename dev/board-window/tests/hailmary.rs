@@ -143,9 +143,17 @@ fn pick_hail_mary_batches_across_sizes_and_respects_boundaries() {
         make_pick("b.json", "Fix B.", "M", "Retry alone: failed once."),
         make_pick("c.json", "Fix C.", "S", "Body."),
     ];
-    let stopped = BatchItem::pick_hail_mary(&with_retry, "");
-    assert_eq!(stopped.len(), 1);
-    assert_eq!(stopped[0].title, "Fix A.");
+    let skipped_retry = BatchItem::pick_hail_mary(&with_retry, "");
+    let skipped_retry_titles: Vec<&str> = skipped_retry.iter().map(|b| b.title.as_str()).collect();
+    assert_eq!(skipped_retry_titles, ["Fix A.", "Fix C."]);
+
+    let first_retry = vec![
+        make_pick("a.json", "Fix A.", "S", "Retry alone: failed once."),
+        make_pick("b.json", "Fix B.", "S", "Body."),
+    ];
+    let solo_retry = BatchItem::pick_hail_mary(&first_retry, "");
+    assert_eq!(solo_retry.len(), 1);
+    assert_eq!(solo_retry[0].title, "Fix A.");
 
     let half_built = vec![
         make_pick("a.json", "Fix A.", "M", "Body."),
@@ -155,8 +163,49 @@ fn pick_hail_mary_batches_across_sizes_and_respects_boundaries() {
             "L",
             "Built in 2 parts.\nPart 1 built 2026-12-27: done.",
         ),
+        make_pick("c.json", "Fix C.", "S", "Body."),
     ];
-    assert_eq!(BatchItem::pick_hail_mary(&half_built, "").len(), 1);
+    let skipped_half = BatchItem::pick_hail_mary(&half_built, "");
+    let skipped_half_titles: Vec<&str> = skipped_half.iter().map(|b| b.title.as_str()).collect();
+    assert_eq!(skipped_half_titles, ["Fix A.", "Fix C."]);
+
+    let first_half = vec![
+        make_pick(
+            "a.json",
+            "Fix A.",
+            "L",
+            "Built in 2 parts.\nPart 1 built 2026-12-27: done.",
+        ),
+        make_pick("b.json", "Fix B.", "S", "Body."),
+    ];
+    assert_eq!(BatchItem::pick_hail_mary(&first_half, "").len(), 1);
+
+    let mixed = vec![
+        make_pick("a.json", "Fix A.", "S", "Body."),
+        make_pick("b.json", "Fix B.", "M", "Retry alone: failed once."),
+        make_pick("c.json", "Fix C.", "S", "Body."),
+        make_pick(
+            "d.json",
+            "Fix D.",
+            "L",
+            "Built in 2 parts.\nPart 1 built 2026-12-27: done.",
+        ),
+        make_pick("e.json", "Fix E.", "S", "Body."),
+        make_pick("f.json", "Fix F.", "S", "Body."),
+        make_pick("g.json", "Fix G.", "S", "Body."),
+        make_pick("h.json", "Fix H.", "S", "Body."),
+    ];
+    let filled = BatchItem::pick_hail_mary(&mixed, "");
+    let filled_titles: Vec<&str> = filled.iter().map(|b| b.title.as_str()).collect();
+    assert_eq!(
+        filled_titles,
+        ["Fix A.", "Fix C.", "Fix E.", "Fix F.", "Fix G."]
+    );
+
+    let paused_after_skip = BatchItem::pick_hail_mary(&mixed, "e");
+    let paused_after_skip_titles: Vec<&str> =
+        paused_after_skip.iter().map(|b| b.title.as_str()).collect();
+    assert_eq!(paused_after_skip_titles, ["Fix A.", "Fix C."]);
 
     let note = BatchItem::hail_mary_note(&batch[..2], "abcdef1234567");
     assert!(note.contains("HAIL MARY BATCH (2 items)"), "{note}");
@@ -493,6 +542,8 @@ struct HmTools {
     sessions: Vec<End>,
     calls: Vec<(String, String)>,
     tasks: Vec<String>,
+    subjects: Vec<String>,
+    retried: Vec<(String, String)>,
     landed: Vec<(String, String)>,
     said: Vec<String>,
     stopping: bool,
@@ -662,6 +713,13 @@ impl ToolsWorld for HmTools {
         None
     }
     fn leave(&mut self) {}
+    fn subjects(&mut self, _: &str, _: &str) -> Vec<String> {
+        self.subjects.clone()
+    }
+    fn retry_alone(&mut self, title: &str, why: &str) -> bool {
+        self.retried.push((title.into(), why.into()));
+        true
+    }
 }
 
 #[test]
@@ -673,6 +731,7 @@ fn tools_loop_hail_mary_skips_plan_and_review_and_batches_items() {
             make_pick("t2.json", "Tool two.", "M", "Build tool two."),
         ],
         sessions: vec![ready_end("toolsha123", "Tool two.")],
+        subjects: vec!["Tool one.".into(), "Tool two.".into()],
         ..HmTools::default()
     };
     let end = ToolsLoop::run(&mut w);
@@ -681,6 +740,70 @@ fn tools_loop_hail_mary_skips_plan_and_review_and_batches_items() {
     assert!(w.tasks[0].contains("HAIL MARY BATCH (2 items)"));
     assert!(w.tasks[0].contains("Build tool two."));
     assert_eq!(w.landed, vec![("toolsha123".into(), "Tool one.".into())]);
+    assert_eq!(w.retried, Vec::<(String, String)>::new());
+}
+
+#[test]
+fn tools_loop_hail_mary_retries_unbuilt_items_and_ships_first_built() {
+    let mut w = HmTools {
+        hail_mary: true,
+        items: vec![
+            make_pick("t1.json", "Tool one.", "M", "Build tool one."),
+            make_pick("t2.json", "Tool two.", "M", "Build tool two."),
+            make_pick("t3.json", "Tool three.", "S", "Build tool three."),
+        ],
+        sessions: vec![ready_end("toolsha123", "Tool three.")],
+        subjects: vec!["Tool two.".into(), "Tool three.".into()],
+        ..HmTools::default()
+    };
+    let end = ToolsLoop::run(&mut w);
+    assert_eq!(end, LoopEnd::Stopped);
+    assert_eq!(
+        w.retried,
+        vec![(
+            "Tool one.".into(),
+            "its batch build made no commit for it".into()
+        )]
+    );
+    assert_eq!(w.landed, vec![("toolsha123".into(), "Tool two.".into())]);
+}
+
+#[test]
+fn shipping_a_tools_hail_mary_batch_marks_every_shipped_item_done() {
+    let mut w = ship_kit();
+    w.commits = vec![
+        Commit {
+            sha: "aaa1111".into(),
+            subject: "Tool two.".into(),
+        },
+        Commit {
+            sha: "bbb2222".into(),
+            subject: "Tool three.".into(),
+        },
+    ];
+    w.names = |s| matches!(s, "Tool two." | "Tool three.");
+    w.subject = "Tool three.".into();
+    w.ancestors = vec![true, true, true, true];
+    w.changed = vec!["dev/board-window/src/loops/tools.rs".into()];
+    w.pushes = vec![true];
+
+    let lane = ShipLane::of("tools", "", "", "");
+    assert_eq!(
+        ship_run(&mut w, &lane, "bbb2222", "Tool two."),
+        Shipped::Shipped
+    );
+    assert!(
+        w.steps.iter().any(|s| s == "done tools Tool two. bbb2222"),
+        "{:?}",
+        w.steps
+    );
+    assert!(
+        w.steps
+            .iter()
+            .any(|s| s == "done tools Tool three. bbb2222"),
+        "{:?}",
+        w.steps
+    );
 }
 
 #[test]

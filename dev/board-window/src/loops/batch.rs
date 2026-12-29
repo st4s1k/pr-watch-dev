@@ -277,7 +277,7 @@ impl BatchItem {
             }
             let next = make(next_pick);
             if Self::retried(&next.text) || Parts::half_built(&next.text) {
-                break;
+                continue;
             }
             batch.push(next);
         }

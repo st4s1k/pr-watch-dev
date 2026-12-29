@@ -17,6 +17,7 @@ use crate::reader::Kept;
 use crate::session::waits::LOOK;
 use crate::session::End;
 use crate::ship::macwait::Hold;
+use crate::ship::park::Park;
 use crate::ship::queueby::QueueBy;
 use crate::ship::world::Real as Ship;
 use std::cell::Ref;
@@ -304,5 +305,22 @@ impl ToolsWorld for Real {
 
     fn rebase_parked(&mut self, branch: &str, sha: &str) -> bool {
         self.tree.rebase_parked(branch, sha)
+    }
+
+    fn subjects(&mut self, from: &str, to: &str) -> Vec<String> {
+        let repo = self.ship().q.branch.repo.clone();
+        self.tree
+            .out(
+                &repo,
+                &["log", "--reverse", "--format=%s", &format!("{from}..{to}")],
+            )
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    fn retry_alone(&mut self, title: &str, why: &str) -> bool {
+        let ship = self.ship();
+        QueueBy::as_runner(|| Park::retry_alone(&ship, title, why))
     }
 }
