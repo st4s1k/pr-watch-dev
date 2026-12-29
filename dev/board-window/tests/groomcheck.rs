@@ -248,6 +248,157 @@ fn a_file_or_folder_git_shows_deleted_is_flagged_and_one_still_there_is_not() {
 }
 
 #[test]
+fn tools_items_check_dev_repo_tracked_and_deleted_files_separately_from_app_repo() {
+    std::env::remove_var("PR_WATCH_REPO");
+    std::env::remove_var("PR_WATCH_DEV_HOME");
+    let root = common::fresh(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "groomcheck",
+        "split-dev-repo",
+    );
+    fs::create_dir_all(&root).unwrap();
+    let root = fs::canonicalize(root).unwrap();
+
+    let run_git = |dir: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?} in {}: {}",
+            dir.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let write_rel = |dir: &Path, rel: &str, text: &str| {
+        let at = dir.join(rel);
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(at, text).unwrap();
+    };
+
+    let app_repo = root.join("pr-watch");
+    write_rel(&app_repo, "Cargo.toml", "[workspace]\n");
+    write_rel(&app_repo, "crates/keep.rs", "fn keep() {}\n");
+    write_rel(&app_repo, "crates/old.rs", "fn old() {}\n");
+    write_rel(&app_repo, "dev/board-window/src/lib.rs", "pub fn x() {}\n");
+    run_git(&app_repo, &["init", "-q", "-b", "main"]);
+    run_git(&app_repo, &["add", "-A"]);
+    run_git(&app_repo, &["commit", "-q", "-m", "initial"]);
+    run_git(
+        &app_repo,
+        &["rm", "-q", "crates/old.rs", "dev/board-window/src/lib.rs"],
+    );
+    run_git(&app_repo, &["commit", "-q", "-m", "split dev and drop old"]);
+
+    let dev_repo = root.join("pr-watch-dev");
+    let tools = dev_repo.join("dev");
+    fs::create_dir_all(tools.join("state")).unwrap();
+    write_rel(&dev_repo, "dev/board-window/src/lib.rs", "pub fn x() {}\n");
+    write_rel(
+        &dev_repo,
+        "dev/board-window/src/extra.rs",
+        "pub fn y() {}\n",
+    );
+    write_rel(&dev_repo, "dev/board-window/src/old.rs", "pub fn z() {}\n");
+    write_rel(&dev_repo, "dev/.gitignore", "state/\n/queue/\n");
+    run_git(&dev_repo, &["init", "-q", "-b", "main"]);
+    run_git(&dev_repo, &["add", "-A"]);
+    run_git(&dev_repo, &["commit", "-q", "-m", "dev initial"]);
+    run_git(&dev_repo, &["rm", "-q", "dev/board-window/src/old.rs"]);
+    run_git(&dev_repo, &["commit", "-q", "-m", "drop old dev file"]);
+
+    let put_item = |lane: &str, id: &str, title: &str, body: &str| {
+        let obj = json!({
+            "id": id,
+            "title": title,
+            "size": "S",
+            "kind": "bug",
+            "lane": lane,
+            "queued": "2026-12-29 10:00",
+        });
+        write_rel(
+            &tools,
+            &format!("queue/{lane}/{id}.json"),
+            &format!("{obj}\n"),
+        );
+        write_rel(
+            &tools,
+            &format!("queue/items/{id}.md"),
+            &format!("{body}\n"),
+        );
+    };
+
+    put_item(
+        "tools",
+        "tools-live",
+        "Tools touches live dev file.",
+        "Update dev/board-window/src/lib.rs and dev/board-window/src/extra.rs.",
+    );
+    put_item(
+        "tools",
+        "tools-twin",
+        "Tools twin touches same dev files.",
+        "Change dev/board-window/src/lib.rs and dev/board-window/src/extra.rs.",
+    );
+    put_item(
+        "tools",
+        "tools-deleted",
+        "Tools touches deleted dev file.",
+        "Clean up dev/board-window/src/old.rs.",
+    );
+    put_item(
+        "app",
+        "app-deleted",
+        "App touches deleted app file.",
+        "Fix crates/old.rs.",
+    );
+
+    let out = run_at(&tools, &[], T0).unwrap();
+    let parsed: Vec<(String, String, String)> = out
+        .lines()
+        .filter_map(|l| {
+            let (lane, rest) = l.split_once(" · ")?;
+            let (title, why) = rest.split_once(": ")?;
+            Some((lane.to_string(), title.to_string(), why.to_string()))
+        })
+        .collect();
+    let whys = |title: &str| -> Vec<String> {
+        parsed
+            .iter()
+            .filter(|f| f.1 == title)
+            .map(|f| f.2.clone())
+            .collect()
+    };
+
+    assert_eq!(
+        whys("Tools touches live dev file"),
+        Vec::<String>::new(),
+        "report:\n{out}"
+    );
+    assert_eq!(
+        whys("Tools touches deleted dev file"),
+        ["names a file git deleted: dev/board-window/src/old.rs"],
+        "report:\n{out}"
+    );
+    assert_eq!(
+        whys("App touches deleted app file"),
+        ["names a file git deleted: crates/old.rs"],
+        "report:\n{out}"
+    );
+    assert!(
+        whys("Tools twin touches same dev files")
+            .iter()
+            .any(|w| w.starts_with("same files as Tools touches live dev file:")),
+        "expected twins check to use dev_tracked: {:?}",
+        whys("Tools twin touches same dev files")
+    );
+}
+
+#[test]
 fn a_tests_lane_flag_is_reported_but_not_given_to_the_sweep() {
     let t = Tools::new("gc-tests-flag");
     repo_file(&t, "bin/old.py", "x\n");

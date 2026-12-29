@@ -79,6 +79,8 @@ fn waits(w: &World, e: &Entry, out: &mut Vec<Flag>) {
 }
 
 fn deleted(w: &World, e: &Entry, out: &mut Vec<Flag>) {
+    let tracked = w.tracked_for(e.folder);
+    let gone = w.gone_for(e.folder);
     let mut named = BTreeSet::new();
     for word in words(&e.text) {
         let bare = word.strip_prefix("./").unwrap_or(word);
@@ -92,16 +94,16 @@ fn deleted(w: &World, e: &Entry, out: &mut Vec<Flag>) {
         let tries = [bare.to_string(), format!("dev/{bare}")];
         let live = |t: &String| {
             if dir {
-                w.tracked.iter().any(|f| f.starts_with(t.as_str()))
+                tracked.iter().any(|f| f.starts_with(t.as_str()))
             } else {
-                w.tracked.contains(t)
+                tracked.contains(t)
             }
         };
         let was = |t: &String| {
             if dir {
-                w.gone.iter().any(|f| f.starts_with(t.as_str()))
+                gone.iter().any(|f| f.starts_with(t.as_str()))
             } else {
-                w.gone.contains(t)
+                gone.contains(t)
             }
         };
         if !tries.iter().any(live) {
@@ -142,7 +144,7 @@ fn twins(w: &World, out: &mut Vec<Flag>) {
     let named: Vec<(&Entry, BTreeSet<String>)> = w
         .live
         .iter()
-        .map(|e| (e, files(&e.text, e.folder, &w.tracked)))
+        .map(|e| (e, files(&e.text, e.folder, w.tracked_for(e.folder))))
         .collect();
     let mut order: Vec<usize> = (0..named.len()).collect();
     order.sort_by_key(|&i| {

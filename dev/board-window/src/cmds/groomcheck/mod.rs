@@ -322,11 +322,11 @@ fn unclean(w: &World, flags: &[Flag], titles: &[String]) -> Vec<String> {
         {
             why.push(format!("{t}: the code check flags it"));
         }
-        let mine = files(&e.text, e.folder, &w.tracked);
+        let mine = files(&e.text, e.folder, w.tracked_for(e.folder));
         if let Some(o) = w.live.iter().find(|o| {
             o.item.id != e.item.id
                 && o.place != Place::Later
-                && !mine.is_disjoint(&files(&o.text, o.folder, &w.tracked))
+                && !mine.is_disjoint(&files(&o.text, o.folder, w.tracked_for(o.folder)))
         }) {
             why.push(format!("{t}: shares a file with {}", o.item.title));
         }

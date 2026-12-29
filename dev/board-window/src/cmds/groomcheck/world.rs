@@ -51,6 +51,8 @@ pub struct World {
     pub dev_repo: PathBuf,
     pub tracked: HashSet<String>,
     pub gone: HashSet<String>,
+    pub dev_tracked: HashSet<String>,
+    pub dev_gone: HashSet<String>,
     pub decisions: Vec<String>,
     pub log: Vec<String>,
     pub holds: Holds,
@@ -68,6 +70,63 @@ impl World {
                 .map(|e| e.text.clone())
         })
     }
+
+    pub fn tracked_for(&self, folder: &str) -> &HashSet<String> {
+        if folder == "tools"
+            && (self.dev_repo != self.repo
+                || !self.dev_tracked.is_empty()
+                || !self.dev_gone.is_empty())
+        {
+            &self.dev_tracked
+        } else {
+            &self.tracked
+        }
+    }
+
+    pub fn gone_for(&self, folder: &str) -> &HashSet<String> {
+        if folder == "tools"
+            && (self.dev_repo != self.repo
+                || !self.dev_tracked.is_empty()
+                || !self.dev_gone.is_empty())
+        {
+            &self.dev_gone
+        } else {
+            &self.gone
+        }
+    }
+}
+
+fn git_files(repo: &Path, notes: &mut Vec<String>) -> (HashSet<String>, HashSet<String>) {
+    let tracked: HashSet<String> = match git(repo, &["ls-files", "-z"], "git ls-files") {
+        Ok(l) => l
+            .split('\0')
+            .filter(|f| !f.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Err(e) => {
+            notes.push(e.to_string());
+            HashSet::new()
+        }
+    };
+    let gone = match git(
+        repo,
+        &[
+            "log",
+            "--diff-filter=D",
+            "--name-only",
+            "--pretty=format:",
+            "-M",
+        ],
+        "git log",
+    ) {
+        Ok(l) => l
+            .lines()
+            .filter(|f| !f.is_empty() && !tracked.contains(*f))
+            .map(str::to_string)
+            .collect(),
+        Err(_) => HashSet::new(),
+    };
+    (tracked, gone)
 }
 
 pub fn repo_of(tools: &Path) -> Option<PathBuf> {
@@ -173,36 +232,13 @@ pub fn load(tools: &Path) -> World {
         );
     }
     let repo = repo_of(tools).unwrap_or_else(|| tools.to_path_buf());
-    let tracked: HashSet<String> = match git(&repo, &["ls-files", "-z"], "git ls-files") {
-        Ok(l) => l
-            .split('\0')
-            .filter(|f| !f.is_empty())
-            .map(str::to_string)
-            .collect(),
-        Err(e) => {
-            notes.push(e.to_string());
-            HashSet::new()
-        }
-    };
-    let gone = match git(
-        &repo,
-        &[
-            "log",
-            "--diff-filter=D",
-            "--name-only",
-            "--pretty=format:",
-            "-M",
-        ],
-        "git log",
-    ) {
-        Ok(l) => l
-            .lines()
-            .filter(|f| !f.is_empty() && !tracked.contains(*f))
-            .map(str::to_string)
-            .collect(),
-        Err(_) => HashSet::new(),
-    };
     let dev_repo = crate::program::Program::dev_repo_of(tools);
+    let (tracked, gone) = git_files(&repo, &mut notes);
+    let (dev_tracked, dev_gone) = if dev_repo == repo {
+        (tracked.clone(), gone.clone())
+    } else {
+        git_files(&dev_repo, &mut notes)
+    };
     let decisions = match crate::decisionlist::DecisionList::read(&dev_repo, &repo) {
         Ok(t) => titles_of(&t),
         Err((path, err)) => {
@@ -223,6 +259,8 @@ pub fn load(tools: &Path) -> World {
         dev_repo,
         tracked,
         gone,
+        dev_tracked,
+        dev_gone,
         decisions,
         log,
         holds,
