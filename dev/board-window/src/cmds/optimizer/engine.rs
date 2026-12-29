@@ -50,6 +50,9 @@ pub trait OptimizerWorld {
     fn save_scorecard(&mut self, card: &Scorecard);
     fn existing_ids(&mut self) -> Vec<String>;
     fn shipped_ids(&mut self) -> BTreeMap<String, String>;
+    fn shipped_at(&mut self) -> BTreeMap<String, i64> {
+        BTreeMap::new()
+    }
     fn version_holds_fix(&mut self, _item_id: &str, _version: &str) -> Option<bool> {
         None
     }
@@ -193,14 +196,29 @@ impl OptimizerEngine {
         )
     }
 
+    fn trace_lines_after(trace_text: &str, after_sec: i64) -> Vec<Line> {
+        trace_text
+            .lines()
+            .filter(|raw| {
+                raw.split_once(' ')
+                    .and_then(|(at, _)| at.parse::<jiff::Timestamp>().ok())
+                    .is_some_and(|ts| ts.as_second() > after_sec)
+            })
+            .filter_map(Line::parse)
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn record_and_verify(
         w: &mut dyn OptimizerWorld,
         card: &mut Scorecard,
         analysis: &super::analyze::Analysis,
+        trace_text: &str,
         day: &str,
         today: &str,
         existing: &[String],
         shipped: &BTreeMap<String, String>,
+        shipped_at: &BTreeMap<String, i64>,
     ) -> (Vec<String>, Vec<super::scorecard::VerifiedFix>) {
         let mut trace_metrics = analysis.metrics.clone();
         if analysis.spans_day.as_deref() != Some(day) {
@@ -221,7 +239,7 @@ impl OptimizerEngine {
                 analysis.metrics.app_spans_p95_ms.clone(),
             );
             if analysis.app.is_some() {
-                tightened.extend(card.budgets.apply_app_day(&analysis.app_observed));
+                tightened.extend(card.judge_app_day(spans_day, today, &analysis.app_observed));
             }
         }
         for change in &tightened {
@@ -230,6 +248,38 @@ impl OptimizerEngine {
         card.drop_closed(existing, shipped);
         let mut verified =
             card.verify_shipped(today, &analysis.metrics, &analysis.observed, shipped);
+        if day == today {
+            let same_day: Vec<(String, i64)> = card
+                .tracked
+                .iter()
+                .filter(|fix| {
+                    fix.after.is_none()
+                        && !fix.key.starts_with("app:")
+                        && fix.shipped_day.as_deref() == Some(today)
+                })
+                .filter_map(|fix| {
+                    shipped_at
+                        .get(&fix.item_id)
+                        .copied()
+                        .map(|ts| (fix.item_id.clone(), ts))
+                })
+                .collect();
+            for (item_id, ship_ts) in same_day {
+                let after_lines = Self::trace_lines_after(trace_text, ship_ts);
+                let after = Analyzer::analyze(
+                    &after_lines,
+                    day,
+                    &card.budgets,
+                    None,
+                    &card.last_spans_day,
+                    "",
+                );
+                if let Some(v) = card.verify_same_day_fix(&item_id, &after.metrics, &after.observed)
+                {
+                    verified.push(v);
+                }
+            }
+        }
         if let Some(spans_day) = analysis.spans_day.as_deref() {
             if analysis.app.is_some() {
                 let version = analysis.app.as_ref().and_then(|a| a.version.as_deref());
@@ -260,10 +310,12 @@ impl OptimizerEngine {
     fn shipped_without_open(
         w: &mut dyn OptimizerWorld,
         existing: &[String],
-    ) -> BTreeMap<String, String> {
+    ) -> (BTreeMap<String, String>, BTreeMap<String, i64>) {
         let mut shipped = w.shipped_ids();
         shipped.retain(|id, _| !existing.contains(id));
-        shipped
+        let mut times = w.shipped_at();
+        times.retain(|id, _| !existing.contains(id));
+        (shipped, times)
     }
 
     pub fn pass(
@@ -293,20 +345,30 @@ impl OptimizerEngine {
         };
         let lines: Vec<Line> = trace_text.lines().filter_map(Line::parse).collect();
         let prior: Vec<Line> = prior_text.lines().filter_map(Line::parse).collect();
-        let analysis = Analyzer::analyze_with_prior(
+        let today = w.today();
+        let analysis = Analyzer::analyze_with_prior_on(
             &lines,
             &prior,
             day,
+            &today,
             &card.budgets,
             app_spans,
-            &card.last_spans_day,
+            &card.judged_spans_day,
             cargo_log,
         );
-        let today = w.today();
         let mut existing = w.existing_ids();
-        let shipped = Self::shipped_without_open(w, &existing);
-        let (tightened, verified) =
-            Self::record_and_verify(w, &mut card, &analysis, day, &today, &existing, &shipped);
+        let (shipped, shipped_at) = Self::shipped_without_open(w, &existing);
+        let (tightened, verified) = Self::record_and_verify(
+            w,
+            &mut card,
+            &analysis,
+            trace_text,
+            day,
+            &today,
+            &existing,
+            &shipped,
+            &shipped_at,
+        );
 
         if w.paused() {
             w.save_scorecard(&card);
@@ -315,6 +377,11 @@ impl OptimizerEngine {
         }
 
         let mut open_keys = w.open_trace_keys();
+        let verified_ok: Vec<String> = verified
+            .iter()
+            .filter(|v| !v.still_over)
+            .map(|v| v.key.clone())
+            .collect();
         let mut acted = !verified.is_empty() || !tightened.is_empty();
 
         for finding in analysis
@@ -323,7 +390,10 @@ impl OptimizerEngine {
             .filter(|f| f.is_direct_bug())
             .take(MAX_DIRECT_BUGS)
         {
-            if open_keys.contains(&finding.key) || card.is_tracked_open(&finding.key) {
+            if open_keys.contains(&finding.key)
+                || card.is_tracked_open(&finding.key)
+                || verified_ok.contains(&finding.key)
+            {
                 continue;
             }
             let Some((id, title, text)) = Self::tools_bug_item(finding, day) else {
@@ -351,7 +421,10 @@ impl OptimizerEngine {
         }
 
         if let Some(top) = analysis.findings.iter().find(|f| {
-            !f.is_direct_bug() && !open_keys.contains(&f.key) && !card.is_tracked_open(&f.key)
+            !f.is_direct_bug()
+                && !open_keys.contains(&f.key)
+                && !card.is_tracked_open(&f.key)
+                && !verified_ok.contains(&f.key)
         }) {
             if card.can_auto_queue(&today) {
                 let places = w.places();

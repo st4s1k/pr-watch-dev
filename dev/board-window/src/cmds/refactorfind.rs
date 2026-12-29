@@ -162,6 +162,7 @@ pub fn finder_pass_now(w: &mut dyn FinderWorld, now: bool) {
     let model_due = RefactorAudit::model_read_due(w);
     if has_room || model_due {
         let measures = w.measures();
+        let mut went_refactor = 0usize;
         if has_room {
             let items: Vec<_> = measures
                 .iter()
@@ -192,6 +193,9 @@ pub fn finder_pass_now(w: &mut dyn FinderWorld, now: bool) {
                     w.say(&format!("finder: {title} {said}"));
                     if ok {
                         *room -= 1;
+                        if lane == LANE {
+                            went_refactor += 1;
+                        }
                     }
                     if room_refactor == 0 && room_tools == 0 {
                         break;
@@ -199,7 +203,7 @@ pub fn finder_pass_now(w: &mut dyn FinderWorld, now: bool) {
                 }
             }
         }
-        RefactorAudit::model_read(w, &measures);
+        RefactorAudit::model_read(w, &measures, held_refactor, went_refactor);
     }
     if w.needs_let_underscore_lint() {
         let (name, title, text) = SilentDrops::enable_item(&at);

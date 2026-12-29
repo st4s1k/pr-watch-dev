@@ -8,7 +8,13 @@ pub trait Releases {
     fn dig_queued(&self) -> bool {
         false
     }
-    fn dig_room(&self) -> bool {
+    fn refactor_queued(&self) -> usize {
+        usize::MAX
+    }
+    fn optimizer_pending(&self) -> bool {
+        true
+    }
+    fn job_room(&self, _job: &str) -> bool {
         false
     }
     fn groom_tick(&self) -> String;

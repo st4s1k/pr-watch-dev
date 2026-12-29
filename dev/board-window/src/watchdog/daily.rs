@@ -18,10 +18,9 @@ use std::path::Path;
 const CUT_TRIED: &str = ".watchdog-cut";
 const CUT_WAIT: &str = ".watchdog-cut-wait";
 pub const GAP: i64 = 3600;
-pub const FINDER: &str = "pr-watch-finder";
-pub const FINDER_TRIED: &str = ".watchdog-finder";
-pub const OPTIMIZER: &str = "pr-watch-optimizer";
-pub const OPTIMIZER_TRIED: &str = ".watchdog-optimizer";
+pub use prw_dev_reader::watchdog::daily::{
+    FINDER, FINDER_DEMAND_GAP, FINDER_TRIED, OPTIMIZER, OPTIMIZER_DEMAND_GAP, OPTIMIZER_TRIED,
+};
 
 pub struct Daily;
 
@@ -153,11 +152,16 @@ impl Daily {
         sessions: &dyn Sessions,
         releases: &dyn Releases,
     ) {
-        if sessions.has(FINDER)
-            || Daily::paused(state, "finder")
-            || releases.held()
-            || Daily::tried(state, FINDER_TRIED) + DAY > clock.seconds()
-        {
+        if sessions.has(FINDER) || Daily::paused(state, "finder") || releases.held() {
+            return;
+        }
+        let now = clock.seconds();
+        let tried = Daily::tried(state, FINDER_TRIED);
+        let daily = tried + DAY <= now;
+        let demand = tried + FINDER_DEMAND_GAP <= now
+            && releases.refactor_queued() <= 1
+            && releases.job_room("finder");
+        if !daily && !demand {
             return;
         }
         Daily::start_refactor(
@@ -176,14 +180,18 @@ impl Daily {
         sessions: &dyn Sessions,
         releases: &dyn Releases,
     ) {
-        if sessions.has(OPTIMIZER)
-            || Daily::paused(state, "optimizer")
-            || releases.held()
-            || Daily::tried(state, OPTIMIZER_TRIED) + DAY > clock.seconds()
-        {
+        if sessions.has(OPTIMIZER) || Daily::paused(state, "optimizer") || releases.held() {
             return;
         }
         let now = clock.seconds();
+        let tried = Daily::tried(state, OPTIMIZER_TRIED);
+        let daily = tried + DAY <= now;
+        let demand = tried + OPTIMIZER_DEMAND_GAP <= now
+            && !releases.optimizer_pending()
+            && releases.job_room("optimizer");
+        if !daily && !demand {
+            return;
+        }
         state.write(OPTIMIZER_TRIED, &format!("{now}\n"));
         sessions.start(
             OPTIMIZER,
@@ -237,7 +245,7 @@ impl Daily {
             || sessions.has(DIG)
             || releases.held()
             || !releases.dig_queued()
-            || !releases.dig_room()
+            || !releases.job_room("dig")
         {
             return;
         }

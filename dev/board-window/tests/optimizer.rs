@@ -29,6 +29,7 @@ struct FakeWorld {
     saved: Option<Scorecard>,
     existing: Vec<String>,
     shipped: BTreeMap<String, String>,
+    shipped_at: BTreeMap<String, i64>,
     version_holds: BTreeMap<(String, String), Option<bool>>,
     open_keys: Vec<String>,
     decisions: String,
@@ -69,6 +70,9 @@ impl OptimizerWorld for FakeWorld {
     }
     fn shipped_ids(&mut self) -> BTreeMap<String, String> {
         self.shipped.clone()
+    }
+    fn shipped_at(&mut self) -> BTreeMap<String, i64> {
+        self.shipped_at.clone()
     }
     fn version_holds_fix(&mut self, item_id: &str, version: &str) -> Option<bool> {
         self.version_holds
@@ -459,21 +463,13 @@ fn shipped_fix_verifies_on_a_later_day_and_reopens_if_still_over_budget() {
         "2026-12-16",
         "2026-12-16",
     );
-    assert_eq!(w.card.tracked[0].after, None, "a day still running");
-
-    pass_on(
-        &mut w,
-        &ship_lock_wait("2026-12-16", 35),
-        "2026-12-16",
-        "2026-12-17",
-    );
     assert_eq!(w.card.tracked[0].baseline, 40);
     assert_eq!(w.card.tracked[0].after, Some(35));
     assert!(w.card.tracked[0].reopened);
     assert_eq!(
         w.topics.len(),
         1,
-        "still over budget -> immediately reopened"
+        "same-day active trace verifies prior-day fix and reopens when still over budget"
     );
 }
 
@@ -1669,4 +1665,113 @@ fn analyze_and_pass_with_prior_subtract_pre_midnight_children_without_double_cou
         w.card.days.last().unwrap().wait_train_min,
         Percentile::default()
     );
+}
+
+#[test]
+fn same_day_rerun_rereads_live_spans_verifies_fix_picks_next_bottleneck_without_double_ratchet() {
+    let mut w = FakeWorld::base();
+    w.today = "2026-12-25".into();
+    w.card.last_spans_day = "2026-12-25".into();
+    w.shipped
+        .insert("fix-ship-lock".into(), "2026-12-25".into());
+    let ship_ts = "2026-12-25T10:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .as_second();
+    w.shipped_at.insert("fix-ship-lock".into(), ship_ts);
+    w.card.tracked.push(TrackedFix {
+        key: "step:wait:ship-lock".into(),
+        item_id: "fix-ship-lock".into(),
+        queued_day: "2026-12-24".into(),
+        baseline: 40,
+        allowed: 20,
+        shipped_day: None,
+        after: None,
+        reopened: false,
+    });
+    w.dig_reply = Some("SCOPE: needs-maintainer\n".into());
+
+    let live_trace = [
+        r#"2026-12-25T08:00:00Z {"name":"wait","ms":2400000,"id":"1.1","for":"ship-lock","lane":"tools"}"#,
+        r#"2026-12-25T12:00:00Z {"name":"wait","ms":300000,"id":"1.2","for":"ship-lock","lane":"tools"}"#,
+        r#"2026-12-25T12:05:00Z {"name":"wait","ms":1800000,"id":"1.3","for":"cargo-lock","lane":"tools"}"#,
+    ]
+    .join("\n");
+    let live_spans = app_spans_day(
+        "2026-12-25",
+        Some("v1.2.0"),
+        12_000.0,
+        None,
+        1.0,
+        2_000.0,
+        200.0,
+    );
+
+    OptimizerEngine::pass(&mut w, &live_trace, "2026-12-25", Some(&live_spans), "");
+    assert_eq!(
+        w.card.tracked[0].after,
+        Some(5),
+        "post-ship lines verify fix"
+    );
+    assert!(!w.card.tracked[0].reopened);
+    assert_eq!(w.topics.len(), 1, "next bottleneck picked on same day");
+    assert_eq!(w.topics[0].0, "trace-step-wait-cargo-lock");
+    let day_row = w.card.days.iter().find(|d| d.day == "2026-12-25").unwrap();
+    assert_eq!(
+        day_row.app.as_ref().and_then(|a| a.round_p95_ms),
+        Some(12_000),
+        "live spans re-read even when last_spans_day == today"
+    );
+    assert_eq!(
+        w.card.budgets.rules["app:round"].streak, 0,
+        "same-day never ratchets"
+    );
+    assert_eq!(
+        w.card.budgets.rules["step:wait:train"].streak, 0,
+        "same-day never ratchets"
+    );
+
+    let live_spans_updated = app_spans_day(
+        "2026-12-25",
+        Some("v1.2.0"),
+        14_000.0,
+        None,
+        1.0,
+        2_000.0,
+        200.0,
+    );
+    OptimizerEngine::pass(
+        &mut w,
+        &live_trace,
+        "2026-12-25",
+        Some(&live_spans_updated),
+        "",
+    );
+    let day_row2 = w.card.days.iter().find(|d| d.day == "2026-12-25").unwrap();
+    assert_eq!(
+        day_row2.app.as_ref().and_then(|a| a.round_p95_ms),
+        Some(14_000)
+    );
+    assert_eq!(w.card.budgets.rules["app:round"].streak, 0);
+
+    w.today = "2026-12-26".into();
+    OptimizerEngine::pass(
+        &mut w,
+        &live_trace,
+        "2026-12-25",
+        Some(&live_spans_updated),
+        "",
+    );
+    OptimizerEngine::pass(
+        &mut w,
+        &live_trace,
+        "2026-12-25",
+        Some(&live_spans_updated),
+        "",
+    );
+    assert_eq!(
+        w.card.budgets.rules["app:round"].streak, 1,
+        "closed day ratchets at most once"
+    );
+    assert_eq!(w.card.judged_spans_day, "2026-12-25");
 }

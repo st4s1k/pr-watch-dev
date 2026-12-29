@@ -9,8 +9,10 @@ pub mod world;
 pub mod daily {
     pub const FINDER: &str = "pr-watch-finder";
     pub const FINDER_TRIED: &str = ".watchdog-finder";
+    pub const FINDER_DEMAND_GAP: i64 = 2 * 3600;
     pub const OPTIMIZER: &str = "pr-watch-optimizer";
     pub const OPTIMIZER_TRIED: &str = ".watchdog-optimizer";
+    pub const OPTIMIZER_DEMAND_GAP: i64 = 4 * 3600;
 }
 
 pub mod handover {

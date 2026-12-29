@@ -328,7 +328,14 @@ impl Analyzer {
     }
 
     pub fn spans_of(day: &Value, read_day: &str, budgets: &Budgets) -> SpansResult {
-        let Some(kept_day) = day["day"].as_str().filter(|kept| *kept != read_day) else {
+        Self::spans_of_on(day, read_day, "", budgets)
+    }
+
+    pub fn spans_of_on(day: &Value, read_day: &str, today: &str, budgets: &Budgets) -> SpansResult {
+        let Some(kept_day) = day["day"]
+            .as_str()
+            .filter(|kept| !kept.is_empty() && (*kept != read_day || *kept == today))
+        else {
             return SpansResult::default();
         };
         let mut p95_map = BTreeMap::new();
@@ -401,6 +408,29 @@ impl Analyzer {
         lines: &[Line],
         prior: &[Line],
         day: &str,
+        budgets: &Budgets,
+        app_spans: Option<&Value>,
+        last_spans_day: &str,
+        cargo_log: &str,
+    ) -> Analysis {
+        Self::analyze_with_prior_on(
+            lines,
+            prior,
+            day,
+            "",
+            budgets,
+            app_spans,
+            last_spans_day,
+            cargo_log,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn analyze_with_prior_on(
+        lines: &[Line],
+        prior: &[Line],
+        day: &str,
+        today: &str,
         budgets: &Budgets,
         app_spans: Option<&Value>,
         last_spans_day: &str,
@@ -654,7 +684,7 @@ impl Analyzer {
         );
 
         let spans_res = app_spans
-            .map(|val| Self::spans_of(val, last_spans_day, budgets))
+            .map(|val| Self::spans_of_on(val, last_spans_day, today, budgets))
             .unwrap_or_default();
         for (k, v) in &spans_res.p95_map {
             observed.insert(format!("span:{k}"), *v);

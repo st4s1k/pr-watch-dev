@@ -102,6 +102,24 @@ pub struct Dig {
     pub room: bool,
 }
 
+pub struct Demand {
+    pub refactor_queued: usize,
+    pub finder_room: bool,
+    pub optimizer_pending: bool,
+    pub optimizer_room: bool,
+}
+
+impl Default for Demand {
+    fn default() -> Self {
+        Self {
+            refactor_queued: usize::MAX,
+            finder_room: false,
+            optimizer_pending: true,
+            optimizer_room: false,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Fails {
     pub start: bool,
@@ -149,6 +167,7 @@ pub struct Made {
     pub app: Result<Value, String>,
     pub groom: String,
     pub dig: Dig,
+    pub demand: Demand,
     pub fails: Fails,
     pub started: Vec<String>,
     pub killed: Vec<String>,
@@ -207,6 +226,7 @@ pub fn world() -> Made {
         app: Ok(json!({"version": 1, "green": true, "checks": []})),
         groom: String::new(),
         dig: Dig::default(),
+        demand: Demand::default(),
         fails: Fails::default(),
         started: vec![],
         killed: vec![],
@@ -482,8 +502,19 @@ impl Releases for Roles {
     fn dig_queued(&self) -> bool {
         self.borrow().dig.queued
     }
-    fn dig_room(&self) -> bool {
-        self.borrow().dig.room
+    fn refactor_queued(&self) -> usize {
+        self.borrow().demand.refactor_queued
+    }
+    fn optimizer_pending(&self) -> bool {
+        self.borrow().demand.optimizer_pending
+    }
+    fn job_room(&self, job: &str) -> bool {
+        match job {
+            "dig" => self.borrow().dig.room,
+            "finder" => self.borrow().demand.finder_room,
+            "optimizer" => self.borrow().demand.optimizer_room,
+            _ => false,
+        }
     }
     fn groom_tick(&self) -> String {
         let mut w = self.borrow_mut();

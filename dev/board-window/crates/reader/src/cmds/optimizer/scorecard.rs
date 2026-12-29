@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 pub const SCORECARD_FILE: &str = "perf-scorecard.json";
+pub const TRACKED_LANES: [&str; 3] = ["app", "refactor", "tools"];
 pub const WINDOW_DAYS: usize = 30;
 pub const RATCHET_STREAK: u32 = 3;
 pub const MAX_AUTO_QUEUE_PER_DAY: usize = 2;
@@ -247,12 +248,17 @@ pub struct Scorecard {
     pub auto_queued_count: usize,
     #[serde(default)]
     pub judged_day: String,
+    #[serde(default)]
+    pub judged_spans_day: String,
 }
 
 impl Scorecard {
     pub fn read(path: &Path) -> Result<Self, crate::Error> {
         let mut card: Self = crate::cmds::files::strict_json(path, "perf-scorecard.json")?;
         card.budgets.ensure_defaults();
+        if card.judged_spans_day.is_empty() && !card.last_spans_day.is_empty() {
+            card.judged_spans_day.clone_from(&card.last_spans_day);
+        }
         Ok(card)
     }
 
@@ -271,6 +277,19 @@ impl Scorecard {
         }
         self.judged_day.clone_from(&day.day);
         self.budgets.apply_day(day, observed)
+    }
+
+    pub fn judge_app_day(
+        &mut self,
+        spans_day: &str,
+        today: &str,
+        app_observed: &BTreeMap<String, u64>,
+    ) -> Vec<String> {
+        if spans_day == today || spans_day <= self.judged_spans_day.as_str() {
+            return Vec::new();
+        }
+        self.judged_spans_day = spans_day.to_string();
+        self.budgets.apply_app_day(app_observed)
     }
 
     pub fn record_day(&mut self, mut day: DayMetrics) {
@@ -368,7 +387,8 @@ impl Scorecard {
             if fix.shipped_day.is_none() {
                 fix.shipped_day = shipped_ids.get(&fix.item_id).cloned();
             }
-            let ready = day < today && fix.shipped_day.as_deref().is_some_and(|s| day > s);
+            let ready = fix.shipped_day.as_deref().is_some_and(|s| day > s)
+                && (day < today || metrics.active);
             if !ready {
                 continue;
             }
@@ -377,6 +397,22 @@ impl Scorecard {
             }
         }
         verified
+    }
+
+    pub fn verify_same_day_fix(
+        &mut self,
+        item_id: &str,
+        metrics: &DayMetrics,
+        observed: &BTreeMap<String, u64>,
+    ) -> Option<VerifiedFix> {
+        if !metrics.active {
+            return None;
+        }
+        let fix = self.tracked.iter_mut().find(|fix| {
+            fix.item_id == item_id && fix.after.is_none() && !fix.key.starts_with("app:")
+        })?;
+        let after = measured(&fix.key, observed, true)?;
+        Some(Self::finish_fix(&self.budgets, fix, after))
     }
 
     pub fn verify_app_shipped<F>(
@@ -404,7 +440,7 @@ impl Scorecard {
             };
             let counts = match version.and_then(|v| version_holds(&fix.item_id, v)) {
                 Some(holds) => holds,
-                None => spans_day > shipped_day && spans_day < today,
+                None => spans_day > shipped_day && spans_day <= today,
             };
             if counts {
                 if let Some(&after) = app_observed.get(&fix.key) {
@@ -413,6 +449,13 @@ impl Scorecard {
             }
         }
         verified
+    }
+
+    pub fn has_pending(&self, waiting_ids: &[String], in_flight_ids: &[String]) -> bool {
+        self.tracked.iter().any(|fix| {
+            fix.after.is_none()
+                && (waiting_ids.contains(&fix.item_id) || in_flight_ids.contains(&fix.item_id))
+        })
     }
 
     pub fn is_tracked_open(&self, key: &str) -> bool {

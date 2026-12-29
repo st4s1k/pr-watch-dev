@@ -31,6 +31,7 @@ Never edit code, commit or push. End with READY finder, or FAILED finder · <why
 impl RefactorAudit {
     pub const READ_STAMP: &str = ".finder-read";
     pub const DIFF_READ_STAMP: &str = ".finder-diff-read";
+    pub const READ_DEMAND_GAP: i64 = 6 * 3600;
 
     pub fn read_prompt(tools: &str, repo: &str, crates: &[(String, Vec<Measure>)]) -> String {
         let named: String = crates.iter().fold(String::new(), |mut out, (name, found)| {
@@ -120,15 +121,29 @@ impl RefactorAudit {
         }
     }
 
+    pub fn model_read_gap(refactor_queued: usize, mechanical_went: usize) -> i64 {
+        if refactor_queued <= 1 && mechanical_went < 2 {
+            Self::READ_DEMAND_GAP
+        } else {
+            WEEK
+        }
+    }
+
     pub fn model_read_due(w: &mut dyn FinderWorld) -> bool {
         let started = w.seconds();
         w.last_read() + WEEK <= started && !w.paused()
     }
 
-    pub fn model_read(w: &mut dyn FinderWorld, measures: &[Measure]) {
+    pub fn model_read(
+        w: &mut dyn FinderWorld,
+        measures: &[Measure],
+        refactor_queued: usize,
+        mechanical_went: usize,
+    ) {
         let started = w.seconds();
+        let gap = Self::model_read_gap(refactor_queued, mechanical_went);
         let crates = worst_crates(measures);
-        if w.last_read() + WEEK > started || crates.is_empty() || w.paused() {
+        if w.last_read() + gap > started || crates.is_empty() || w.paused() {
             return;
         }
         let names: Vec<&str> = crates.iter().map(|(name, _)| name.as_str()).collect();

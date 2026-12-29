@@ -382,9 +382,17 @@ impl Releases for Real {
             .any(|d| d.state != digs::Dig::PARKED)
     }
 
-    fn dig_room(&self) -> bool {
+    fn refactor_queued(&self) -> usize {
+        self.ship.borrow().q.pairs.in_dir("refactor").len()
+    }
+
+    fn optimizer_pending(&self) -> bool {
+        crate::cmds::optimizer::has_pending_bottlenecks(&self.tools, &self.ship.borrow().q.pairs)
+    }
+
+    fn job_room(&self, job: &str) -> bool {
         let tools = self.tools.clone();
-        GateAsk::has_room_quiet_at(&tools, "dig", &mut |line| self.say(line))
+        GateAsk::has_room_quiet_at(&tools, job, &mut |line| self.say(line))
     }
 
     fn groom_tick(&self) -> String {

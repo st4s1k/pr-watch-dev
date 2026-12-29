@@ -1540,3 +1540,66 @@ fn stamp_write_errors_are_logged_instead_of_silently_dropped() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn model_read_uses_six_hour_cooldown_when_refactor_runs_dry_and_week_otherwise() {
+    let six_h = RefactorAudit::READ_DEMAND_GAP;
+    let one_crate = || vec![measure(Kind::File, "crates/core/src/big.rs", 900)];
+    let repaired_only = || vec![measure(Kind::Repaired, "crates/core/src/a.rs", 5)];
+
+    let mut too_soon = made(0, Some(repaired_only()));
+    too_soon.last_read = too_soon.seconds - six_h + 60;
+    too_soon.reply = Some(block("refactor", "rewrite-a", "30 lines cut"));
+    finder_pass(&mut too_soon);
+    assert_eq!(too_soon.sessions, 0, "under 6 h skips model read");
+
+    let mut dry_zero = made(0, Some(repaired_only()));
+    dry_zero.last_read = dry_zero.seconds - six_h;
+    dry_zero.reply = Some(block("refactor", "rewrite-a", "30 lines cut"));
+    finder_pass(&mut dry_zero);
+    assert_eq!(
+        (dry_zero.sessions, dry_zero.stamped),
+        (1, Some(dry_zero.seconds))
+    );
+
+    let mut dry_one = made(1, Some(one_crate()));
+    dry_one.last_read = dry_one.seconds - six_h;
+    dry_one.reply = Some(block("refactor", "rewrite-b", "25 lines cut"));
+    finder_pass(&mut dry_one);
+    assert_eq!(
+        dry_one
+            .added
+            .iter()
+            .filter(|a| a.0.starts_with("refactor-find-"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        (dry_one.sessions, dry_one.stamped),
+        (1, Some(dry_one.seconds))
+    );
+
+    let mut full_refactor = made(2, Some(repaired_only()));
+    full_refactor.last_read = full_refactor.seconds - six_h;
+    full_refactor.reply = Some(block("refactor", "rewrite-c", "20 lines cut"));
+    finder_pass(&mut full_refactor);
+    assert_eq!(
+        full_refactor.sessions, 0,
+        "Refactor >= 2 keeps 7 d cooldown"
+    );
+
+    let mut two_mech = made(0, Some(fixture()));
+    two_mech.last_read = two_mech.seconds - six_h;
+    two_mech.reply = Some(block("refactor", "rewrite-d", "20 lines cut"));
+    finder_pass(&mut two_mech);
+    assert_eq!(
+        two_mech.sessions, 0,
+        "mechanical queued >= 2 keeps 7 d cooldown"
+    );
+
+    let mut week_due = made(2, Some(repaired_only()));
+    week_due.last_read = week_due.seconds - WEEK;
+    week_due.reply = Some(block("refactor", "rewrite-e", "20 lines cut"));
+    finder_pass(&mut week_due);
+    assert_eq!(week_due.sessions, 1, "7 d cooldown still triggers");
+}

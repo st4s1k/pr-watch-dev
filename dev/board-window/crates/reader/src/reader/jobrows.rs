@@ -8,10 +8,14 @@ use super::watchdog::Watchdog;
 use super::when::When;
 use super::Kept;
 use crate::cmds::devhome::DevHome;
-use crate::cmds::optimizer::scorecard::{Scorecard, SCORECARD_FILE};
+use crate::cmds::optimizer::scorecard::{Scorecard, SCORECARD_FILE, TRACKED_LANES};
 use crate::cmds::refactorfind::RefactorAudit;
+use crate::queue::text::slug_of;
 use crate::said::Said;
-use crate::watchdog::daily::{FINDER, FINDER_TRIED, OPTIMIZER, OPTIMIZER_TRIED};
+use crate::standing::{Stage, Standing};
+use crate::watchdog::daily::{
+    FINDER, FINDER_DEMAND_GAP, FINDER_TRIED, OPTIMIZER, OPTIMIZER_DEMAND_GAP, OPTIMIZER_TRIED,
+};
 use crate::watchdog::trouble::CUT;
 use jiff::civil::DateTime;
 use jiff::{tz::TimeZone, Timestamp, Zoned};
@@ -202,7 +206,46 @@ struct DailyJob<'a> {
     name: &'a str,
     tried: &'a str,
     pane: &'a str,
+    gap: i64,
     tip: String,
+}
+
+fn queued_ids(kept: &mut Kept, tools: &Path, lane: &str) -> Vec<String> {
+    kept.listed
+        .names(&DevHome::of(tools).join("queue").join(lane))
+        .iter()
+        .filter_map(|name| name.strip_suffix(".json").map(str::to_string))
+        .collect()
+}
+
+fn in_flight_ids(kept: &mut Kept, tools: &Path) -> Vec<String> {
+    let state = DevHome::of(tools).join("state");
+    let mut out = Vec::new();
+    let names = kept.listed.names(&state);
+    for name in names.iter() {
+        let path = state.join(name);
+        if !name.starts_with("standing-")
+            || !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        {
+            continue;
+        }
+        let Some(text) = kept.read(&path) else {
+            continue;
+        };
+        let Ok(s) = serde_json::from_str::<Standing>(&text) else {
+            continue;
+        };
+        if s.stage != Stage::Idle && !s.item.is_empty() {
+            let slug = slug_of(&s.item);
+            out.push(s.item);
+            if !slug.is_empty() {
+                out.push(slug);
+            }
+        }
+    }
+    out
 }
 
 fn daily_job(
@@ -216,7 +259,7 @@ fn daily_job(
     let last = started(kept, tools, spec.tried);
     let event = JobClock::event(spec.key);
     let next = match last
-        .and_then(|t| Timestamp::from_second(t.as_second() + DAY).ok())
+        .and_then(|t| Timestamp::from_second(t.as_second() + spec.gap).ok())
         .filter(|t| *t > now.timestamp())
     {
         Some(due) => format!("{} · {event}", When::said(due, now)),
@@ -253,10 +296,15 @@ fn finder(
     };
     let read = match started(kept, tools, RefactorAudit::READ_STAMP) {
         Some(t) => format!(
-            "Last weekly crate read: {}.",
+            "Last deep crate read: {}.",
             JobClock::seen(t.as_second(), now)
         ),
-        None => "Last weekly crate read: none yet.".to_string(),
+        None => "Last deep crate read: none yet.".to_string(),
+    };
+    let gap = if queued_ids(kept, tools, "refactor").len() <= 1 {
+        FINDER_DEMAND_GAP
+    } else {
+        DAY
     };
     daily_job(
         kept,
@@ -269,6 +317,7 @@ fn finder(
             name: "Refactor finder",
             tried: FINDER_TRIED,
             pane: FINDER,
+            gap,
             tip: format!("{diff}\n{read}"),
         },
     )
@@ -281,13 +330,22 @@ fn optimizer(
     panes: &[(String, String)],
     session_runs: bool,
 ) -> Job {
-    let tip = kept
+    let card = kept
         .read(&DevHome::of(tools).join("state").join(SCORECARD_FILE))
-        .and_then(|text| serde_json::from_str::<Scorecard>(&text).ok())
-        .map_or_else(
-            || "Scorecard: no days recorded yet.".to_string(),
-            |card| card.summary_tip(),
-        );
+        .and_then(|text| serde_json::from_str::<Scorecard>(&text).ok());
+    let tip = card.as_ref().map_or_else(
+        || "Scorecard: no days recorded yet.".to_string(),
+        Scorecard::summary_tip,
+    );
+    let waiting: Vec<String> = TRACKED_LANES
+        .iter()
+        .flat_map(|lane| queued_ids(kept, tools, lane))
+        .collect();
+    let in_flight = in_flight_ids(kept, tools);
+    let pending = card
+        .as_ref()
+        .is_some_and(|c| c.has_pending(&waiting, &in_flight));
+    let gap = if pending { DAY } else { OPTIMIZER_DEMAND_GAP };
     daily_job(
         kept,
         tools,
@@ -299,6 +357,7 @@ fn optimizer(
             name: "Optimizer",
             tried: OPTIMIZER_TRIED,
             pane: OPTIMIZER,
+            gap,
             tip,
         },
     )

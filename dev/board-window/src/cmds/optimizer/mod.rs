@@ -29,7 +29,7 @@ use crate::Error;
 use engine::{AddResult, OptimizerEngine, OptimizerWorld, Places};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
-use scorecard::{Scorecard, SCORECARD_FILE};
+use scorecard::{Scorecard, SCORECARD_FILE, TRACKED_LANES};
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -38,7 +38,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const LANE: &str = "tools";
-const TRACKED_LANES: [&str; 3] = ["app", "refactor", "tools"];
 const PRW_LIMIT: Duration = Duration::from_secs(60);
 
 pub fn existing_ids_in(pairs: &Pairs, lane: &str) -> Vec<String> {
@@ -53,14 +52,18 @@ pub fn existing_ids_in(pairs: &Pairs, lane: &str) -> Vec<String> {
     ids
 }
 
-pub fn shipped_ids_in(q: &Queue, lane: &str) -> BTreeMap<String, String> {
+fn shipped_log_in<T, F>(q: &Queue, lane: &str, format: &str, parse_header: F) -> BTreeMap<String, T>
+where
+    T: Clone,
+    F: Fn(&str) -> Option<T>,
+{
     let folder = format!("done/{lane}");
     let prefix = format!("{folder}/");
     let log = q
         .branch
         .git(&[
             "log",
-            "--format=%cs",
+            format,
             "--name-only",
             "--diff-filter=A",
             "--",
@@ -68,7 +71,7 @@ pub fn shipped_ids_in(q: &Queue, lane: &str) -> BTreeMap<String, String> {
         ])
         .stdout;
     let mut out = BTreeMap::new();
-    let mut day = String::new();
+    let mut current: Option<T> = None;
     for line in log.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -79,14 +82,63 @@ pub fn shipped_ids_in(q: &Queue, lane: &str) -> BTreeMap<String, String> {
             .and_then(|rest| rest.strip_suffix(".json"))
             .filter(|id| !id.contains('/'))
         {
-            if !day.is_empty() {
-                out.entry(id.to_string()).or_insert_with(|| day.clone());
+            if let Some(val) = current.as_ref() {
+                out.entry(id.to_string()).or_insert_with(|| val.clone());
             }
-        } else if line.len() == 10 && line.as_bytes()[4] == b'-' && line.as_bytes()[7] == b'-' {
-            day = line.to_string();
+        } else if let Some(parsed) = parse_header(line) {
+            current = Some(parsed);
         }
     }
     out
+}
+
+pub fn shipped_ids_in(q: &Queue, lane: &str) -> BTreeMap<String, String> {
+    shipped_log_in(q, lane, "--format=%cs", |line| {
+        (line.len() == 10 && line.as_bytes()[4] == b'-' && line.as_bytes()[7] == b'-')
+            .then(|| line.to_string())
+    })
+}
+
+pub fn shipped_times_in(q: &Queue, lane: &str) -> BTreeMap<String, i64> {
+    shipped_log_in(q, lane, "--format=%ct", |line| line.parse::<i64>().ok())
+}
+
+pub fn has_pending_bottlenecks(tools: &Path, pairs: &Pairs) -> bool {
+    let state = DevHome::of(tools).join("state");
+    let Ok(card) = Scorecard::read(&state.join(SCORECARD_FILE)) else {
+        return true;
+    };
+    if card.tracked.iter().all(|fix| fix.after.is_some()) {
+        return false;
+    }
+    let waiting: Vec<String> = TRACKED_LANES
+        .iter()
+        .flat_map(|lane| pairs.in_dir(lane).into_iter().map(|item| item.id))
+        .collect();
+    let mut in_flight = Vec::new();
+    if let Ok(entries) = fs::read_dir(&state) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("standing-")
+                || !path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            {
+                continue;
+            }
+            if let Some(s) = crate::standing::Standing::read(&path) {
+                if s.stage != crate::standing::Stage::Idle && !s.item.is_empty() {
+                    let slug = crate::queue::text::slug(&s.item);
+                    in_flight.push(s.item);
+                    if !slug.is_empty() {
+                        in_flight.push(slug);
+                    }
+                }
+            }
+        }
+    }
+    card.has_pending(&waiting, &in_flight)
 }
 
 pub fn shipped_sha_in(q: &Queue, lanes: &[&str], item_id: &str) -> Option<String> {
@@ -244,6 +296,16 @@ impl OptimizerWorld for Real {
         for lane in TRACKED_LANES {
             for (id, day) in shipped_ids_in(&self.0.q, lane) {
                 all.entry(id).or_insert(day);
+            }
+        }
+        all
+    }
+
+    fn shipped_at(&mut self) -> BTreeMap<String, i64> {
+        let mut all = BTreeMap::new();
+        for lane in TRACKED_LANES {
+            for (id, ts) in shipped_times_in(&self.0.q, lane) {
+                all.entry(id).or_insert(ts);
             }
         }
         all

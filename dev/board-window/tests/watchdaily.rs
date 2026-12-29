@@ -3,7 +3,7 @@ use crate::watchkit;
 use prw_dev::cmds::docsweep::sweep::DOCS_SWEEP;
 use prw_dev::loops::digs::DIG;
 use prw_dev::reader::jobclock;
-use prw_dev::watchdog::daily::{Daily, SWEEP};
+use prw_dev::watchdog::daily::{Daily, FINDER_DEMAND_GAP, OPTIMIZER_DEMAND_GAP, SWEEP};
 use prw_dev::watchdog::trouble::CUT;
 use shipkit::kit;
 use watchkit::*;
@@ -368,6 +368,104 @@ fn a_paused_optimizer_starts_nothing() {
     w.holds.as_mut().unwrap().paused.clear();
     watchkit::optimizer_due(&mut w);
     assert_eq!(w.started.len(), 1);
+}
+
+#[test]
+fn finder_due_runs_on_demand_after_two_hours_when_refactor_low_and_gate_open() {
+    let mut w = world();
+    w.demand.refactor_queued = 1;
+    w.demand.finder_room = true;
+    w.set(
+        ".watchdog-finder",
+        &format!("{}\n", NOW - FINDER_DEMAND_GAP + 60),
+    );
+    watchkit::finder_due(&mut w);
+    assert!(w.started.is_empty(), "under 2 h cooldown");
+
+    w.set(
+        ".watchdog-finder",
+        &format!("{}\n", NOW - FINDER_DEMAND_GAP),
+    );
+    w.held = true;
+    watchkit::finder_due(&mut w);
+    assert!(w.started.is_empty(), "held stops demand rerun");
+
+    w.held = false;
+    w.demand.finder_room = false;
+    watchkit::finder_due(&mut w);
+    assert!(w.started.is_empty(), "closed usage gate stops demand rerun");
+
+    w.demand.finder_room = true;
+    w.demand.refactor_queued = 2;
+    watchkit::finder_due(&mut w);
+    assert!(w.started.is_empty(), "Refactor >= 2 waits for 24 h");
+
+    w.demand.refactor_queued = 1;
+    watchkit::finder_due(&mut w);
+    assert_eq!(
+        w.started.len(),
+        1,
+        "Refactor <= 1 + gate open starts at 2 h"
+    );
+
+    let mut daily = world();
+    daily.demand.refactor_queued = 2;
+    daily.demand.finder_room = false;
+    daily.set(
+        ".watchdog-finder",
+        &format!("{}\n", NOW - DAY.cast_signed()),
+    );
+    watchkit::finder_due(&mut daily);
+    assert_eq!(daily.started.len(), 1, "24 h max interval still fires");
+}
+
+#[test]
+fn optimizer_due_runs_on_demand_after_four_hours_when_no_tracked_fix_pending_and_gate_open() {
+    let mut w = world();
+    w.demand.optimizer_pending = false;
+    w.demand.optimizer_room = true;
+    w.set(
+        ".watchdog-optimizer",
+        &format!("{}\n", NOW - OPTIMIZER_DEMAND_GAP + 60),
+    );
+    watchkit::optimizer_due(&mut w);
+    assert!(w.started.is_empty(), "under 4 h cooldown");
+
+    w.set(
+        ".watchdog-optimizer",
+        &format!("{}\n", NOW - OPTIMIZER_DEMAND_GAP),
+    );
+    w.held = true;
+    watchkit::optimizer_due(&mut w);
+    assert!(w.started.is_empty(), "held stops demand rerun");
+
+    w.held = false;
+    w.demand.optimizer_room = false;
+    watchkit::optimizer_due(&mut w);
+    assert!(w.started.is_empty(), "closed usage gate stops demand rerun");
+
+    w.demand.optimizer_room = true;
+    w.demand.optimizer_pending = true;
+    watchkit::optimizer_due(&mut w);
+    assert!(w.started.is_empty(), "pending tracked fix waits for 24 h");
+
+    w.demand.optimizer_pending = false;
+    watchkit::optimizer_due(&mut w);
+    assert_eq!(
+        w.started.len(),
+        1,
+        "no pending fix + gate open starts at 4 h"
+    );
+
+    let mut daily = world();
+    daily.demand.optimizer_pending = true;
+    daily.demand.optimizer_room = false;
+    daily.set(
+        ".watchdog-optimizer",
+        &format!("{}\n", NOW - DAY.cast_signed()),
+    );
+    watchkit::optimizer_due(&mut daily);
+    assert_eq!(daily.started.len(), 1, "24 h max interval still fires");
 }
 
 fn dig_world() -> Made {

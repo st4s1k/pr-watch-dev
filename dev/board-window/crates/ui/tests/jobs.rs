@@ -597,3 +597,68 @@ fn an_unreadable_groom_or_docs_file_is_a_reason_in_red_never_not_yet() {
         Some("state/groom-check.json does not parse: not an object")
     );
 }
+
+#[test]
+fn finder_and_optimizer_next_run_reflect_demand_cooldowns_and_deep_read_hover() {
+    let t = Tools::new("jobs-demand-cooldowns");
+    let now = local("2026-11-06T14:00:00")
+        .unwrap()
+        .timestamp()
+        .as_second();
+    t.file("state/.watchdog-finder", &format!("{}\n", now - 3600));
+    t.file("state/.watchdog-optimizer", &format!("{}\n", now - 3600));
+    let rows = jobs_of(&t, "2026-11-06T14:00:00", vec![]);
+    let finder = row(&rows, "finder");
+    let opt = row(&rows, "optimizer");
+    assert!(
+        finder.next.starts_with("15:00 · ") && finder.next.contains("2 h"),
+        "{}",
+        finder.next
+    );
+    assert!(
+        finder.tip.contains("Last deep crate read: none yet."),
+        "{}",
+        finder.tip
+    );
+    assert!(
+        !finder.tip.contains("Last weekly crate read"),
+        "{}",
+        finder.tip
+    );
+    assert!(
+        opt.next.starts_with("17:00 · ") && opt.next.contains("4 h"),
+        "{}",
+        opt.next
+    );
+
+    t.file("queue/refactor/a.json", "{}");
+    t.file("queue/refactor/b.json", "{}");
+    t.file(
+        "state/perf-scorecard.json",
+        &json!({
+            "tracked": [{
+                "key": "step:cargo",
+                "item_id": "pending-fix",
+                "queued_day": "2026-11-06",
+                "baseline": 20,
+                "allowed": 15,
+                "shipped_day": null,
+                "after": null,
+                "reopened": false
+            }]
+        })
+        .to_string(),
+    );
+    t.file("queue/tools/pending-fix.json", "{}");
+    let daily = jobs_of(&t, "2026-11-06T14:00:00", vec![]);
+    assert!(
+        row(&daily, "finder").next.contains("Sat 13:00"),
+        "{}",
+        row(&daily, "finder").next
+    );
+    assert!(
+        row(&daily, "optimizer").next.contains("Sat 13:00"),
+        "{}",
+        row(&daily, "optimizer").next
+    );
+}
