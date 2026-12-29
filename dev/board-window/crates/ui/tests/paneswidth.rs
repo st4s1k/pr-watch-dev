@@ -68,6 +68,8 @@ pub fn rich_snapshot(tools_dir: Option<&PathBuf>) -> Value {
             earlier: String::new(),
             source: None,
             estimate: None,
+            hail_mary: false,
+            batch: vec![],
         }));
     });
     r["done"]["queue"] = json!({"Ok": [

@@ -45,6 +45,8 @@ pub struct Record {
     pub held: BTreeMap<String, u64>,
     pub failed: Option<Failed>,
     pub branch: String,
+    pub hail_mary: bool,
+    pub batch: Vec<String>,
 }
 
 const STAGES: [(StageName, &str, &str, &str, f64); 4] = [
@@ -157,6 +159,8 @@ fn parse_standing(v: &Value, file: &str) -> Result<Option<Record>, Error> {
         held: meta.held,
         failed,
         branch: meta.branch,
+        hail_mary: s.hail_mary,
+        batch: s.batch,
     }))
 }
 
@@ -549,5 +553,7 @@ pub fn read(
         earlier: String::new(),
         source,
         estimate,
+        hail_mary: r.hail_mary,
+        batch: r.batch.clone(),
     })))
 }

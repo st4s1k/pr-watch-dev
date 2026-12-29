@@ -1256,6 +1256,8 @@ fn agy_flight_and_notes_skip_claude_week_unit_and_open_ended_live() {
             value: Some(2.5),
             has_fallback: false,
         }),
+        hail_mary: false,
+        batch: vec![],
     };
     let mut board = prw_dev_ui::Board::new(json!({
         "flights": { "queue": Ok::<InFlight, String>(InFlight::Item(Box::new(f.clone()))) },
@@ -1320,6 +1322,8 @@ mod drawn_workers {
             earlier: String::new(),
             source: None,
             estimate: None,
+            hail_mary: false,
+            batch: vec![],
         }
     }
 
@@ -1562,5 +1566,60 @@ mod drawn_workers {
         let usual = estimate(&rec, &[], Step::Subscription, "L", "bug", ("", ""));
         let text = prw_dev_ui::flight::FlightPart::this_build_line(Some(0.1), usual, Some(1.0));
         assert_eq!(text, "about 0.1 %, usually about 3.9 %");
+    }
+
+    #[test]
+    fn hail_mary_in_flight_shows_batch_badge_all_five_items_and_toggle_cue() {
+        let mut r = saved();
+        r["settings"]["lanes"]["tools"]["hail_mary"] = json!(true);
+        let mut f = sample_flight("Item one");
+        f.hail_mary = true;
+        f.batch = vec![
+            "Item one".into(),
+            "Item two".into(),
+            "Item three".into(),
+            "Item four".into(),
+            "Item five".into(),
+        ];
+        r["flights"]["tools"] = json!(Ok::<_, String>(InFlight::Item(Box::new(f))));
+        let mut b = Board::new(r);
+        b.folded.remove("TOOLS");
+        let mut h = common::drawn_from(b, WIDE);
+        tall(&mut h);
+        settle(&mut h);
+        let frame = common::card(&h, "TOOLS IN FLIGHT").frame;
+        let texts = texts_and_dots(&h).0;
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.words == "Hail Mary · 5 of 5" && frame.contains_rect(t.rect)),
+            "expected Hail Mary · 5 of 5 pill in Tools In flight"
+        );
+        for (i, title) in [
+            "Item one",
+            "Item two",
+            "Item three",
+            "Item four",
+            "Item five",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let expected = format!("{}. {title}", i + 1);
+            assert!(
+                texts
+                    .iter()
+                    .any(|t| t.words == expected && frame.contains_rect(t.rect)),
+                "missing batch row {expected:?}"
+            );
+        }
+        assert!(
+            texts.iter().any(|t| t.words == "Hail Mary · 5/5"),
+            "expected active Hail Mary · 5/5 toggle label"
+        );
+        assert_eq!(
+            prw_dev_ui::tips::Tips::tip("Hail Mary", ""),
+            "Skips plan and review; builds up to 5 items in one batch per lane"
+        );
     }
 }

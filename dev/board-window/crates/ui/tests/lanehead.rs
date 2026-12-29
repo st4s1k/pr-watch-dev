@@ -33,6 +33,8 @@ fn flight(stages: &[(StageName, StageState)], since: &str) -> Flight {
         earlier: String::new(),
         source: None,
         estimate: None,
+        hail_mary: false,
+        batch: vec![],
     }
 }
 

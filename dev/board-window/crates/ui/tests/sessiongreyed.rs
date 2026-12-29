@@ -84,6 +84,8 @@ fn rust_in_check() -> Flight {
         earlier: String::new(),
         source: None,
         estimate: None,
+        hail_mary: false,
+        batch: vec![],
     }
 }
 
@@ -109,6 +111,8 @@ fn rust_in_build() -> Flight {
         earlier: String::new(),
         source: None,
         estimate: None,
+        hail_mary: false,
+        batch: vec![],
     }
 }
 

@@ -84,6 +84,9 @@ impl<'a> Cells<'a> {
 
     fn marks(&self, ui: &mut Ui, t: &Palette) {
         let r = self.row;
+        if r.in_batch {
+            pill(ui, "In batch", Tone::Violet, false);
+        }
         if r.pause != PauseMark::None {
             let (hover, colour) = match r.pause {
                 PauseMark::Builds => (r.hold.clone(), t.muted),

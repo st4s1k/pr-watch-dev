@@ -51,7 +51,7 @@ impl Tips {
         ("Resume job", "", ""),
         ("Start job", "", ""),
         ("Auto-scale workers", "", "On: idle lanes lend slots up to 8 total to waiting lanes, urgent lanes first. Needs 25 GB free disk and trims idle extras below 20 GB. Changing a lane's workers by hand turns it off."),
-        ("Hail Mary", "", "On: skips plan and review, builds the lane's queue as one batch in its warm worktree, checks, pushes, and marks each shipped item done."),
+        ("Hail Mary", "", "Skips plan and review; builds up to 5 items in one batch per lane"),
         ("Add a worker", "", "Writes one more worker for this lane and starts it when the lane runs. It builds the next free item."),
         ("Park", "", ""),
         ("Unpark", "", ""),

@@ -34,6 +34,8 @@ fn stuck_words_picks_stage_marked_stuck_over_earlier_running_stage() {
         earlier: String::new(),
         source: None,
         estimate: None,
+        hail_mary: false,
+        batch: vec![],
     };
     let lane = Lane {
         key: "bugs",

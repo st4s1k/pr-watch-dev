@@ -130,6 +130,8 @@ fn flight(push: StageState, release: StageState) -> Flight {
         earlier: String::new(),
         source: None,
         estimate: None,
+        hail_mary: false,
+        batch: vec![],
     }
 }
 

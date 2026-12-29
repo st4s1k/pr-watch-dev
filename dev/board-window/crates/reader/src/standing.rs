@@ -268,6 +268,10 @@ pub struct Standing {
     pub at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<ToolsMeta>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hail_mary: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batch: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -293,6 +297,8 @@ impl Standing {
             pid: i32::try_from(std::process::id()).unwrap_or(0),
             at: now,
             tools: None,
+            hail_mary: false,
+            batch: vec![],
         }
     }
 
@@ -441,6 +447,8 @@ impl Standing {
             self.item = item.to_string();
         } else if stage == Stage::Idle {
             self.item.clear();
+            self.hail_mary = false;
+            self.batch.clear();
         }
         self.stage = stage;
         self.waits = None;
@@ -448,6 +456,16 @@ impl Standing {
         if self.pid == 0 {
             self.pid = i32::try_from(std::process::id()).unwrap_or(0);
         }
+        self.at = now;
+    }
+
+    pub fn set_batch(&mut self, hail_mary: bool, batch: &[String], now: i64) {
+        self.hail_mary = hail_mary;
+        self.batch = if batch.len() > 1 {
+            batch.to_vec()
+        } else {
+            vec![]
+        };
         self.at = now;
     }
 

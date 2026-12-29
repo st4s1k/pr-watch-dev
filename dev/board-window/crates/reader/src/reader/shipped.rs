@@ -347,6 +347,16 @@ pub(super) fn shipped(
         sized.0,
         sized.1,
     );
+    let (hail_mary, batch) = c
+        .ship_standing
+        .as_ref()
+        .or(c.standing.as_ref())
+        .filter(|s| {
+            s.stop.is_none()
+                && s.stage != crate::standing::Stage::Idle
+                && (s.item.is_empty() || super::items::same_title(&s.item, &item))
+        })
+        .map_or((false, vec![]), |s| (s.hail_mary, s.batch.clone()));
     Ok(Flight {
         item: Fold {
             title: &dots_off(&item),
@@ -382,5 +392,7 @@ pub(super) fn shipped(
         earlier: String::new(),
         source: Some(source),
         estimate,
+        hail_mary,
+        batch,
     })
 }

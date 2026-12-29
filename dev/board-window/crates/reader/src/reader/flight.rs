@@ -68,6 +68,10 @@ pub struct Flight {
     pub source: Option<super::sources::Step>,
     #[serde(default)]
     pub estimate: Option<Estimate>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hail_mary: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batch: Vec<String>,
 }
 
 pub(super) fn ship_logs(commit: &str) -> Vec<(String, String)> {
@@ -704,6 +708,15 @@ fn building(kept: &mut Kept, c: &Ctx, u: &hang::Usual, b: &Building) -> Flight {
     let claude_sub = source.is_none_or(|s| s == super::sources::Step::Subscription);
     let estimate =
         source.and_then(|s| step_estimate(None, c.with.items, c.with.built, s, sized.0, sized.1));
+    let (hail_mary, batch) = c
+        .standing
+        .as_ref()
+        .filter(|s| {
+            s.stop.is_none()
+                && s.stage != standing::Stage::Idle
+                && (s.item.is_empty() || items::same_title(&s.item, &item))
+        })
+        .map_or((false, vec![]), |s| (s.hail_mary, s.batch.clone()));
     Flight {
         item: Fold {
             title: &item,
@@ -739,5 +752,7 @@ fn building(kept: &mut Kept, c: &Ctx, u: &hang::Usual, b: &Building) -> Flight {
         earlier: earlier_try(c, &item),
         source,
         estimate,
+        hail_mary,
+        batch,
     }
 }

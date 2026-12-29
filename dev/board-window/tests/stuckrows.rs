@@ -345,6 +345,8 @@ fn a_stuck_stage_in_the_lanes_flight_makes_it_down() {
         earlier: String::new(),
         source: None,
         estimate: None,
+        hail_mary: false,
+        batch: vec![],
     };
     let rows = down(
         &mut g,
@@ -543,6 +545,8 @@ fn a_full_doctor_cap_does_not_mark_a_healthy_build_stuck() {
         earlier: String::new(),
         source: None,
         estimate: None,
+        hail_mary: false,
+        batch: vec![],
     };
     let flights = [("bugs", Ok(InFlight::Item(Box::new(item))))];
     let rows = down(&mut g, &said, &flights);

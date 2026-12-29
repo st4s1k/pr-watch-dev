@@ -31,6 +31,7 @@ const PLAN_HOVER: &str = "Opens the plan session under In flight";
 const BUILD_HOVER: &str = "Shows the session's steps under this card.";
 const PUSH_OPEN_HOVER: &str = "Shows the queue log's lines for this commit under this card.";
 const RELEASE_HOVER: &str = "Shows the release's suite and cut logs under this card.";
+pub const HAIL_MARY_CAP: usize = 5;
 use jiff::{tz::TimeZone, Timestamp};
 
 pub struct FlightPart;
@@ -397,6 +398,20 @@ impl FlightPart {
         });
     }
 
+    pub fn batch_pill(f: &Flight) -> Option<(String, Tone)> {
+        if f.hail_mary {
+            let count = f.batch.len().max(1);
+            Some((
+                format!("Hail Mary · {count} of {HAIL_MARY_CAP}"),
+                Tone::Violet,
+            ))
+        } else if f.batch.len() > 1 {
+            Some((format!("Batch · {} items", f.batch.len()), Tone::Blue))
+        } else {
+            None
+        }
+    }
+
     fn item(
         ui: &mut Ui,
         b: &mut Board,
@@ -415,7 +430,25 @@ impl FlightPart {
         let shipped = FlightFacts::queue_row(l, &f.item);
         ui.horizontal_wrapped(|ui| {
             ui.add(Label::new(RichText::new(&f.item).font(semibold(BODY)).color(tok.text)).wrap());
+            if let Some((words, tone)) = Self::batch_pill(f) {
+                pill(ui, &words, tone, false);
+            }
         });
+        if f.batch.len() > 1 {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (i, title) in f.batch.iter().enumerate() {
+                    ui.add(
+                        Label::new(
+                            RichText::new(format!("{}. {title}", i + 1))
+                                .font(regular(SMALL))
+                                .color(tok.muted),
+                        )
+                        .wrap(),
+                    );
+                }
+            });
+        }
         let labels = Widths::text(ui.ctx(), "This build", regular(BODY));
         let id = format!("{key} item facts");
         match &f.parts {

@@ -294,6 +294,9 @@ fn standing_from_record(
     let waits = old
         .filter(|prev| prev.item == item && stage != Stage::Idle)
         .and_then(|prev| prev.waits);
+    let (hail_mary, batch) = old
+        .filter(|prev| prev.item == item && stage != Stage::Idle)
+        .map_or((false, vec![]), |prev| (prev.hail_mary, prev.batch.clone()));
     Standing {
         version: SCHEMA_VERSION,
         lane: "tools".to_string(),
@@ -316,6 +319,8 @@ fn standing_from_record(
             held,
             failed,
         }),
+        hail_mary,
+        batch,
     }
 }
 
@@ -337,6 +342,8 @@ pub fn main(tools: &Path, args: &[String]) -> i32 {
             prev.waits = None;
             prev.stop = None;
             prev.tools = None;
+            prev.hail_mary = false;
+            prev.batch.clear();
             prev.since = now;
             prev.at = now;
             if let Err(why) = prev.write(path) {

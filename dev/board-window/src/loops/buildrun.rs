@@ -797,6 +797,8 @@ impl<'a> Run<'a> {
         };
         self.pass.say(&format!("start: {}{start_note}", pick.title));
         self.pass.standing_stage(Stage::Build, &pick.title);
+        let batch_titles: Vec<String> = batch.iter().map(|entry| entry.title.clone()).collect();
+        self.pass.standing_batch(hail_mary, &batch_titles);
         self.queue.turn(&pick.title);
         let Some(end) = PlanBuild::run(&mut OneItem {
             pass: self.pass,

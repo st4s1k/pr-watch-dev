@@ -966,3 +966,43 @@ fn tools_extra_workers_and_claims_are_excluded_from_queue_waiting_rows() {
     assert_eq!(waiting, vec!["Tool six"]);
     assert_eq!(q.excluded, 4);
 }
+
+#[test]
+fn hail_mary_and_batch_round_trip_from_standing_into_flight_and_default_cleanly() {
+    use prw_dev_reader::standing::{Stage, Standing};
+
+    let mut s = Standing::new("tools", "tools", Stage::Build, 100);
+    s.item = "Item one".into();
+    s.set_batch(
+        true,
+        &["Item one".into(), "Item two".into(), "Item three".into()],
+        101,
+    );
+    let json = serde_json::to_string(&s).unwrap();
+    let parsed = Standing::parse(&json).unwrap();
+    assert!(parsed.hail_mary);
+    assert_eq!(parsed.batch, ["Item one", "Item two", "Item three"]);
+
+    let t = world("hail-mary-batch", &serde_json::from_str(&json).unwrap());
+    let f = item_of(&t);
+    assert!(f.hail_mary);
+    assert_eq!(f.batch, ["Item one", "Item two", "Item three"]);
+
+    let mut idle = parsed;
+    idle.set_stage(Stage::Idle, "", 102);
+    assert!(!idle.hail_mary);
+    assert!(idle.batch.is_empty());
+    let idle_json = serde_json::to_string(&idle).unwrap();
+    assert!(!idle_json.contains("hail_mary"));
+    assert!(!idle_json.contains("batch"));
+
+    let legacy = world(
+        "hail-mary-absent",
+        &standing_val(
+            &json!({"item": "The tool.", "stage": "build", "since": "2026-10-30T10:00:00"}),
+        ),
+    );
+    let f_legacy = item_of(&legacy);
+    assert!(!f_legacy.hail_mary);
+    assert!(f_legacy.batch.is_empty());
+}

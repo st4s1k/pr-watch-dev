@@ -402,6 +402,8 @@ fn the_lane_line_is_below_the_top_bar() {
         earlier: String::new(),
         source: None,
         estimate: None,
+        hail_mary: false,
+        batch: vec![],
     };
     common::flight(&mut r, "refactor", |f| {
         *f = InFlight::Item(Box::new(flight));
@@ -562,6 +564,8 @@ fn running(priority: Priority) -> H {
         earlier: String::new(),
         source: None,
         estimate: None,
+        hail_mary: false,
+        batch: vec![],
     };
     common::flight(&mut r, "refactor", |f| {
         *f = InFlight::Item(Box::new(flight));

@@ -574,6 +574,8 @@ impl ToolsLoop {
         w.flight(&[
             "build", "--item", item, "--branch", &branch, "--by", "runner",
         ]);
+        let batch_titles: Vec<String> = batch.iter().map(|entry| entry.title.clone()).collect();
+        w.standing_batch(hail_mary, &batch_titles);
         let note = if hail_mary && batch.len() > 1 {
             format!(" (hail mary batch of {} items)", batch.len())
         } else {

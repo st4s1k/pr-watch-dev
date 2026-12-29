@@ -86,6 +86,8 @@ fn world_with(md: &str, in_flight: bool) -> (Value, String) {
                 earlier: String::new(),
                 source: None,
                 estimate: None,
+                hail_mary: false,
+                batch: vec![],
             }));
         });
     }

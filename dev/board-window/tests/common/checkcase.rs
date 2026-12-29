@@ -47,6 +47,8 @@ pub fn in_check(item: &str) -> Flight {
         earlier: String::new(),
         source: None,
         estimate: None,
+        hail_mary: false,
+        batch: vec![],
     }
 }
 
@@ -113,5 +115,7 @@ pub fn just_building(item: &str, priority: Priority) -> Flight {
         earlier: String::new(),
         source: None,
         estimate: None,
+        hail_mary: false,
+        batch: vec![],
     }
 }

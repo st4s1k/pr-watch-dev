@@ -47,6 +47,7 @@ pub trait PassWorld {
     fn restart_me(&mut self);
     fn standing_init(&mut self) {}
     fn standing_stage(&mut self, _stage: Stage, _item: &str) {}
+    fn standing_batch(&mut self, _hail_mary: bool, _batch: &[String]) {}
     fn standing_wait(&mut self, _why: Option<WaitWhy>, _until: Option<i64>) {}
     fn standing_stop(&mut self, _stop: Stop) {}
 }

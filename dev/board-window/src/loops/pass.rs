@@ -308,6 +308,10 @@ impl Pass {
         });
     }
 
+    pub fn standing_batch(&mut self, hail_mary: bool, batch: &[String]) {
+        self.update_standing(|s, now| s.set_batch(hail_mary, batch, now));
+    }
+
     pub fn standing_wait(&mut self, why: Option<WaitWhy>, until: Option<i64>) {
         self.update_standing(|s, now| match why {
             Some(why) => s.set_wait(why, until, now),
@@ -384,6 +388,9 @@ impl<T: HasPass> PassWorld for T {
     }
     fn standing_stage(&mut self, stage: Stage, item: &str) {
         self.with_pass(|pass| pass.standing_stage(stage, item));
+    }
+    fn standing_batch(&mut self, hail_mary: bool, batch: &[String]) {
+        self.with_pass(|pass| pass.standing_batch(hail_mary, batch));
     }
     fn standing_wait(&mut self, why: Option<WaitWhy>, until: Option<i64>) {
         self.with_pass(|pass| pass.standing_wait(why, until));

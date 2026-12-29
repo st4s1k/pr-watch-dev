@@ -211,16 +211,39 @@ impl LaneCmd {
         format!("Hail Mary {lane_name}")
     }
 
+    pub fn hail_mary_label(b: &Board, l: &Lane, on: bool) -> String {
+        let cap = crate::flight::HAIL_MARY_CAP;
+        if on {
+            let active = std::iter::once(l)
+                .chain(b.snap.workers(l.key).iter())
+                .filter_map(|w| w.flight.as_ref().ok()?.item())
+                .filter(|f| f.hail_mary || f.batch.len() > 1)
+                .map(|f| f.batch.len().max(1))
+                .max();
+            if let Some(n) = active {
+                return format!("Hail Mary · {n}/{cap}");
+            }
+        }
+        format!("Hail Mary · {cap}")
+    }
+
     pub fn worker_buttons_w(ui: &Ui, b: &Board, l: &Lane) -> f32 {
         let own = if l.key == "queue" { "" } else { l.key };
         let settings = &b.snap.settings;
         let count = settings.lanes.get(own).map_or(1, |s| s.workers);
+        let hail_name = Self::hail_mary_name(l.name);
+        let hail_mary = b
+            .switches
+            .get(&hail_name)
+            .copied()
+            .unwrap_or_else(|| settings.lanes.get(own).is_some_and(|s| s.hail_mary));
         let auto_scale = b
             .switches
             .get(crate::runners::AUTO_SCALE)
             .copied()
             .unwrap_or(settings.auto_scale_workers);
-        let mut widths = vec![Controls::toggle_button_w(ui, "Hail Mary")];
+        let hail_words = Self::hail_mary_label(b, l, hail_mary);
+        let mut widths = vec![Controls::toggle_button_w(ui, &hail_words)];
         if auto_scale {
             widths.push(SplitRow::label_w(ui, format!("Workers Auto · {count}")));
             let running = LaneHead::running_workers(&b.snap, l);
@@ -256,10 +279,12 @@ impl LaneCmd {
             .unwrap_or(settings.auto_scale_workers);
         let runner = crate::settings::owner(own);
         let hail_name = Self::hail_mary_name(l.name);
+        let hail_on = b.switches.get(&hail_name).copied().unwrap_or(hail_mary);
+        let hail_words = Self::hail_mary_label(b, l, hail_on);
         Controls::toggle_button(
             ui,
             b,
-            "Hail Mary",
+            &hail_words,
             &hail_name,
             crate::tips::Tips::tip("Hail Mary", ""),
             hail_mary,

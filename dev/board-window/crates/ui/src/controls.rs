@@ -340,7 +340,9 @@ impl Controls {
     }
 
     pub(crate) fn toggle_button_w(ui: &Ui, words: &str) -> f32 {
-        (SplitRow::label_w(ui, words) + 2.0 * (theme::ROW_GAP + theme::KIT_STROKE)).ceil()
+        (crate::widths::Widths::text(ui.ctx(), words, theme::semibold(theme::BODY))
+            + 2.0 * (theme::ROW_GAP + theme::KIT_STROKE))
+            .ceil()
     }
 
     pub(crate) fn toggle_button(
@@ -354,15 +356,28 @@ impl Controls {
     ) {
         let t = theme::tokens(ui.ctx());
         let mut on = b.switches.get(name).copied().unwrap_or(read);
+        let font = if on {
+            theme::semibold(theme::BODY)
+        } else {
+            theme::regular(theme::BODY)
+        };
         let ink = if on { t.text } else { t.muted };
         let res = ui
             .scope(|ui| {
                 ui.spacing_mut().button_padding = egui::vec2(theme::ROW_GAP, HEADER_BUTTON_PAD_Y);
                 ui.spacing_mut().interact_size.y = theme::CONTROL_HIGH;
-                ui.add(
-                    prw_ui::controls::toggle_face(egui::RichText::new(words).color(ink), on, t)
-                        .min_size(egui::vec2(theme::NO_GAP, theme::CONTROL_HIGH)),
+                let mut face = prw_ui::controls::toggle_face(
+                    egui::RichText::new(words).font(font).color(ink),
+                    on,
+                    t,
                 )
+                .min_size(egui::vec2(theme::NO_GAP, theme::CONTROL_HIGH));
+                if on {
+                    face = face
+                        .fill(t.violet.gamma_multiply(0.18))
+                        .stroke(egui::Stroke::new(theme::KIT_STROKE, t.violet));
+                }
+                ui.add(face)
             })
             .inner;
         res.widget_info(|| {

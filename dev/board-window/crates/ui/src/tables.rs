@@ -120,6 +120,7 @@ pub struct Row {
     pub md: String,
     pub link: Option<(String, String)>,
     pub building: bool,
+    pub in_batch: bool,
     pub priority: Priority,
     pub priority_by: Option<String>,
     pub lifter: Option<Lifter>,
@@ -138,7 +139,7 @@ pub struct Row {
 
 impl Row {
     pub(crate) fn takes_actions(&self) -> bool {
-        !self.building && self.cut.is_none()
+        !self.building && !self.in_batch && self.cut.is_none()
     }
 }
 
