@@ -121,6 +121,7 @@ pub struct Snapshot {
     pub holds: Arc<Holds>,
     pub settings: Arc<Settings>,
     pub watchdog: Arc<Watchdog>,
+    pub auto_scale_cap: Option<String>,
     pub health: Arc<Result<Option<Vec<Found>>, Error>>,
     pub github_alerts: Arc<Vec<AlertNotice>>,
     pub gcp_vm: Arc<crate::gcp::state::GcpVmSnap>,
@@ -364,6 +365,7 @@ impl Snapshot {
             holds: Arc::new(Holds::default()),
             settings: Arc::new(Settings::default()),
             watchdog: Arc::new(Watchdog::default()),
+            auto_scale_cap: None,
             health: Arc::new(Ok(None)),
             github_alerts: Arc::new(vec![]),
             gcp_vm: Arc::new(crate::gcp::state::GcpVmSnap::default()),
@@ -469,6 +471,11 @@ impl Snapshot {
             holds: Arc::new(holds),
             settings: Arc::new(Self::settings_of(r)),
             watchdog: Arc::new(watchdog_of(r)),
+            auto_scale_cap: r["auto_scale_cap"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from),
             health: Arc::new(health_of(r)),
             github_alerts: Arc::new(typed(r, "github_alerts")),
             gcp_vm: Arc::new(typed(r, "gcp_vm")),
@@ -560,6 +567,7 @@ impl Snapshot {
             && same_arc(&self.holds, &other.holds)
             && same_arc(&self.settings, &other.settings)
             && same_arc(&self.watchdog, &other.watchdog)
+            && self.auto_scale_cap == other.auto_scale_cap
             && (Arc::ptr_eq(&self.health, &other.health) || same_res(&self.health, &other.health))
             && same_arc(&self.github_alerts, &other.github_alerts)
             && same_arc(&self.gcp_vm, &other.gcp_vm)

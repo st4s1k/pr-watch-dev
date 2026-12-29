@@ -67,7 +67,7 @@ impl CostTable {
         } else {
             vec![]
         };
-        let right_w = crate::runners::auto_scale_switch_w(ui);
+        let right_w = crate::runners::auto_scale_switch_w(ui, b);
         part(
             ui,
             b,

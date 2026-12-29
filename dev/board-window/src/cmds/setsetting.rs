@@ -190,6 +190,9 @@ impl SetSetting {
             "false" => false,
             _ => return Err(Self::wrong()),
         };
+        if !on {
+            crate::watchdog::autoscale::write_cap(&DevHome::of(tools).join("state"), None);
+        }
         Self::edit(tools, |all| {
             let was = all
                 .get("autoScaleWorkers")
@@ -553,6 +556,7 @@ impl SetSetting {
         };
         Self::tell(tools, board, said);
         if flipped_auto_scale {
+            crate::watchdog::autoscale::write_cap(&DevHome::of(tools).join("state"), None);
             Self::tell(
                 tools,
                 board,

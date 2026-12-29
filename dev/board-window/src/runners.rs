@@ -35,11 +35,23 @@ const BTNS_GAP: f32 = 4.0;
 pub use prw_dev_reader::runners::{resume_calls, session_name, APP_BUGS, APP_FEATURES, RUNNERS};
 pub const AUTO_SCALE: &str = "Auto-scale workers";
 
-pub fn auto_scale_switch_w(ui: &Ui) -> f32 {
-    SplitRow::sum_w(
-        ui,
-        &[SplitRow::label_w(ui, AUTO_SCALE), SplitRow::switch_w()],
-    )
+fn cap_reason(b: &Board) -> Option<&str> {
+    let on = b
+        .switches
+        .get(AUTO_SCALE)
+        .copied()
+        .unwrap_or(b.snap.settings.auto_scale_workers);
+    on.then(|| b.snap.auto_scale_cap.as_deref())
+        .flatten()
+        .filter(|s| !s.is_empty())
+}
+
+pub fn auto_scale_switch_w(ui: &Ui, b: &Board) -> f32 {
+    let mut widths = vec![SplitRow::label_w(ui, AUTO_SCALE), SplitRow::switch_w()];
+    if let Some(reason) = cap_reason(b) {
+        widths.push(SplitRow::label_w(ui, reason));
+    }
+    SplitRow::sum_w(ui, &widths)
 }
 
 pub fn auto_scale_switch(ui: &mut Ui, b: &mut Board) {
@@ -53,10 +65,17 @@ pub fn auto_scale_switch(ui: &mut Ui, b: &mut Board) {
             if on { "true" } else { "false" },
         ])
     });
+    if let Some(reason) = cap_reason(b) {
+        let hover = format!(
+            "{reason}. Auto-scale resumes once free disk reaches 25 GB, and trims idle extra workers below 20 GB."
+        );
+        ui.label(RichText::new(reason).color(Tone::Amber.colour(t)))
+            .on_hover_text(hover);
+    }
 }
 
 pub fn actions_w(ui: &Ui, b: &Board) -> f32 {
-    let auto_w = auto_scale_switch_w(ui);
+    let auto_w = auto_scale_switch_w(ui, b);
     let pause_w = Controls::action_w(
         ui,
         if RowState::all_paused(&b.snap) {

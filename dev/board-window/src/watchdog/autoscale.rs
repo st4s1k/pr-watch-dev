@@ -1,5 +1,6 @@
 use super::sessions::Sessions;
 use super::trouble::CUT;
+use crate::buildsdisk::BuildsDisk;
 use crate::cmds::devhome::DevHome;
 use crate::cmds::files::{object, Who};
 use crate::cmds::releasebuild::CloudMark;
@@ -7,18 +8,20 @@ use crate::cmds::setsetting::SetSetting;
 use crate::control::World as ControlWorld;
 use crate::diskfull::DiskFull;
 use crate::progress::Progress;
-use crate::reader::items::Listed;
+use crate::reader::items::{Listed, Priority};
 use crate::reader::settings::Settings;
 use crate::ship::world::Real as Ship;
 use crate::snapshot::Snapshot as BoardSnapshot;
 use crate::sources::Sources;
 use num_traits::ToPrimitive;
+pub use prw_dev_reader::watchdog::autoscale::{read_cap, write_cap, CAP_FILE};
 use serde_json::Value;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 pub const MAX_WORKERS: u32 = 8;
-pub const MIN_DISK_GB: f64 = 15.0;
+pub const MIN_DISK_GB: f64 = 25.0;
+pub const SCALE_DOWN_DISK_GB: f64 = 20.0;
 pub const SCALE_UP_LOAD_FACTOR: f64 = 2.5;
 pub const HIGH_LOAD_FACTOR: f64 = 3.5;
 pub const HIGH_LOAD_TICKS: u32 = 3;
@@ -101,6 +104,7 @@ pub struct LaneSnapshot {
     pub holds: LaneHolds,
     pub workers: u32,
     pub buildable_waiting: u32,
+    pub urgent_waiting: u32,
     pub in_flight: u32,
     pub unread: bool,
 }
@@ -125,6 +129,10 @@ impl LaneSnapshot {
             && self.buildable_waiting >= 2
             && self.workers < self.buildable_waiting.min(MAX_WORKERS)
     }
+
+    fn wants_urgent(&self) -> bool {
+        self.wants_more() && self.workers < self.urgent_waiting
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -133,8 +141,30 @@ pub struct Snapshot {
     pub load_1m: f64,
     pub cores: usize,
     pub free_disk_gb: f64,
+    pub builds_free_gb: Option<f64>,
     pub release_busy: bool,
     pub source_gated: bool,
+}
+
+impl Snapshot {
+    pub fn effective_free_gb(&self) -> f64 {
+        self.builds_free_gb
+            .map_or(self.free_disk_gb, |b| b.min(self.free_disk_gb))
+    }
+
+    pub fn disk_cap_reason(&self) -> Option<String> {
+        if self.effective_free_gb() >= MIN_DISK_GB {
+            return None;
+        }
+        let (disk, free) = match self.builds_free_gb {
+            Some(b) if b <= self.free_disk_gb => ("builds disk", b),
+            _ => ("main disk", self.free_disk_gb),
+        };
+        let gb = free.floor().max(0.0);
+        Some(format!(
+            "Auto-scale held: {disk} {gb:.0} GB free (< {MIN_DISK_GB:.0} GB)"
+        ))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +172,7 @@ pub enum DownReason {
     QueueDropped,
     HigherPriorityNeedsSlot,
     HighLoad,
+    LowDisk,
 }
 
 impl DownReason {
@@ -150,6 +181,7 @@ impl DownReason {
             DownReason::QueueDropped => "waiting queue dropped",
             DownReason::HigherPriorityNeedsSlot => "higher-priority lane needs a slot",
             DownReason::HighLoad => "Mac load high",
+            DownReason::LowDisk => "free disk low",
         }
     }
 }
@@ -179,6 +211,7 @@ pub trait ScaleWorld {
     fn set_workers(&self, lane: LaneInfo, workers: u32) -> bool;
     fn start_lane(&self, lane: LaneInfo);
     fn say(&self, line: &str);
+    fn set_cap_reason(&self, reason: Option<&str>);
 }
 
 pub struct AutoScale;
@@ -210,7 +243,7 @@ impl AutoScale {
             0
         };
         let mut lanes = snap.lanes.clone();
-        lanes.sort_by_key(|l| Self::priority_rank(l.info.id));
+        lanes.sort_by_key(|l| (l.urgent_waiting == 0, Self::priority_rank(l.info.id)));
         let mut actions = Vec::new();
         for lane in &mut lanes {
             if !lane.unread && lane.workers > 1 && lane.buildable_waiting < lane.workers {
@@ -219,6 +252,20 @@ impl AutoScale {
                     lane: lane.info,
                     workers: lane.workers,
                     reason: DownReason::QueueDropped,
+                });
+            }
+        }
+        if snap.effective_free_gb() < SCALE_DOWN_DISK_GB {
+            if let Some(lane) = lanes.iter_mut().rev().find(|l| {
+                l.workers > 1
+                    && l.in_flight < l.workers
+                    && !Self::already_changed(&actions, l.info.id)
+            }) {
+                lane.workers -= 1;
+                actions.push(ScaleAction::Down {
+                    lane: lane.info,
+                    workers: lane.workers,
+                    reason: DownReason::LowDisk,
                 });
             }
         }
@@ -252,7 +299,11 @@ impl AutoScale {
                 });
             }
         } else if active == MAX_WORKERS {
-            if let Some(hi) = lanes.iter().position(LaneSnapshot::wants_more) {
+            let wanting = lanes
+                .iter()
+                .position(LaneSnapshot::wants_urgent)
+                .or_else(|| lanes.iter().position(LaneSnapshot::wants_more));
+            if let Some(hi) = wanting {
                 if let Some(lane) = lanes[hi + 1..]
                     .iter_mut()
                     .rev()
@@ -271,11 +322,16 @@ impl AutoScale {
             && Self::total_active(&lanes) < MAX_WORKERS
             && snap.cores > 0
             && snap.load_1m < SCALE_UP_LOAD_FACTOR * cores
-            && snap.free_disk_gb >= MIN_DISK_GB
+            && snap.effective_free_gb() >= MIN_DISK_GB
             && !snap.release_busy
             && !snap.source_gated;
         if can_scale_up {
-            if let Some(lane) = lanes.iter_mut().find(|l| l.wants_more()) {
+            let picked = lanes
+                .iter()
+                .position(LaneSnapshot::wants_urgent)
+                .or_else(|| lanes.iter().position(LaneSnapshot::wants_more));
+            if let Some(idx) = picked {
+                let lane = &mut lanes[idx];
                 lane.workers += 1;
                 actions.push(ScaleAction::Up {
                     lane: lane.info,
@@ -292,6 +348,7 @@ impl AutoScale {
     pub fn tick(w: &dyn ScaleWorld, high_load_ticks: &Cell<u32>) {
         if !w.enabled() {
             high_load_ticks.set(0);
+            w.set_cap_reason(None);
             return;
         }
         let Some(snap) = w.snapshot() else {
@@ -299,6 +356,7 @@ impl AutoScale {
         };
         let decision = Self::decide(&snap, high_load_ticks.get());
         high_load_ticks.set(decision.high_load_ticks);
+        w.set_cap_reason(snap.disk_cap_reason().as_deref());
         for action in decision.actions {
             match action {
                 ScaleAction::Up { lane, workers } => {
@@ -358,6 +416,7 @@ impl AutoScale {
 pub struct RealAutoScale<'a> {
     tools: PathBuf,
     state: PathBuf,
+    builds: BuildsDisk,
     sessions: &'a dyn Sessions,
 }
 
@@ -366,8 +425,15 @@ impl<'a> RealAutoScale<'a> {
         Self {
             tools: tools.to_path_buf(),
             state: DevHome::of(tools).join("state"),
+            builds: BuildsDisk::here(),
             sessions,
         }
+    }
+
+    #[must_use]
+    pub fn with_builds_disk(mut self, builds: BuildsDisk) -> Self {
+        self.builds = builds;
+        self
     }
 }
 
@@ -404,6 +470,16 @@ impl ScaleWorld for RealAutoScale<'_> {
                     )
                     .unwrap_or(u32::MAX)
                 });
+                let urgent_waiting = found.map_or(0, |l| {
+                    u32::try_from(
+                        l.queue
+                            .rows
+                            .iter()
+                            .filter(|r| !r.building && !r.held() && r.priority == Priority::Urgent)
+                            .count(),
+                    )
+                    .unwrap_or(u32::MAX)
+                });
                 let in_flight = found.map_or(0, |l| {
                     u32::try_from(l.queue.rows.iter().filter(|r| r.building).count())
                         .unwrap_or(u32::MAX)
@@ -414,6 +490,7 @@ impl ScaleWorld for RealAutoScale<'_> {
                     holds: lane_holds,
                     workers,
                     buildable_waiting,
+                    urgent_waiting,
                     in_flight,
                     unread: found.is_some_and(|l| AutoScale::unread(&l.queue)),
                 }
@@ -421,6 +498,7 @@ impl ScaleWorld for RealAutoScale<'_> {
             .collect();
         let (load_1m, cores) = AutoScale::read_load();
         let free_disk_gb = DiskFull::main_free_gb();
+        let builds_free_gb = self.builds.free_gb();
         let release_busy = ReleaseState {
             release_cut: self.state.join(".ship.lock").exists() || self.sessions.has(CUT),
             release_suite: board_lanes
@@ -435,6 +513,7 @@ impl ScaleWorld for RealAutoScale<'_> {
             load_1m,
             cores,
             free_disk_gb,
+            builds_free_gb,
             release_busy,
             source_gated,
         })
@@ -460,5 +539,9 @@ impl ScaleWorld for RealAutoScale<'_> {
 
     fn say(&self, line: &str) {
         Ship::line_out(&self.tools, "", line, true);
+    }
+
+    fn set_cap_reason(&self, reason: Option<&str>) {
+        write_cap(&self.state, reason);
     }
 }

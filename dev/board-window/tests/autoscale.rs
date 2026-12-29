@@ -1,13 +1,15 @@
 use crate::common::{click, running, saved, settle, wait_for, Tools, WIDE};
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{By, Queryable};
+use prw_dev::buildsdisk::BuildsDisk;
 use prw_dev::cmds::setsetting::SetSetting;
 use prw_dev::reader::items::Listed;
 use prw_dev::reader::settings;
-use prw_dev::reader::Kept;
+use prw_dev::reader::{Kept, Moment};
+use prw_dev::snapshot::Snapshot as BoardSnapshot;
 use prw_dev::watchdog::autoscale::{
-    AutoScale, DownReason, LaneHolds, LaneInfo, LaneSnapshot, RealAutoScale, ReleaseState,
-    ScaleAction, ScaleWorld, Snapshot, PRIORITY_LANES,
+    read_cap, AutoScale, DownReason, LaneHolds, LaneInfo, LaneSnapshot, RealAutoScale,
+    ReleaseState, ScaleAction, ScaleWorld, Snapshot, CAP_FILE, PRIORITY_LANES,
 };
 use prw_dev::watchdog::pressure::{PressureWorld, RealPressure};
 use prw_dev::watchdog::sessions::Sessions;
@@ -27,6 +29,7 @@ fn idle_lane(id: &str) -> LaneSnapshot {
         holds: LaneHolds::default(),
         workers: 1,
         buildable_waiting: 0,
+        urgent_waiting: 0,
         in_flight: 0,
         unread: false,
     }
@@ -38,6 +41,7 @@ fn base_snapshot(lanes: Vec<LaneSnapshot>) -> Snapshot {
         load_1m: 2.0,
         cores: 8,
         free_disk_gb: 50.0,
+        builds_free_gb: Some(50.0),
         release_busy: false,
         source_gated: false,
     }
@@ -411,6 +415,20 @@ struct FakeScaleWorld {
     set_calls: RefCell<Vec<(&'static str, u32)>>,
     started: RefCell<Vec<&'static str>>,
     said: RefCell<Vec<String>>,
+    cap: RefCell<Option<String>>,
+}
+
+impl FakeScaleWorld {
+    fn new(enabled: bool, snap: Snapshot) -> Self {
+        Self {
+            enabled,
+            snap,
+            set_calls: RefCell::new(vec![]),
+            started: RefCell::new(vec![]),
+            said: RefCell::new(vec![]),
+            cap: RefCell::new(None),
+        }
+    }
 }
 
 impl ScaleWorld for FakeScaleWorld {
@@ -434,6 +452,10 @@ impl ScaleWorld for FakeScaleWorld {
     fn say(&self, line: &str) {
         self.said.borrow_mut().push(line.to_string());
     }
+
+    fn set_cap_reason(&self, reason: Option<&str>) {
+        *self.cap.borrow_mut() = reason.map(ToString::to_string);
+    }
 }
 
 #[test]
@@ -444,13 +466,7 @@ fn tick_starts_lane_on_scale_up_and_only_sets_workers_on_scale_down() {
         .find(|l| l.info.id == "tools")
         .unwrap()
         .buildable_waiting = 3;
-    let world = FakeScaleWorld {
-        enabled: true,
-        snap: base_snapshot(lanes.clone()),
-        set_calls: RefCell::new(vec![]),
-        started: RefCell::new(vec![]),
-        said: RefCell::new(vec![]),
-    };
+    let world = FakeScaleWorld::new(true, base_snapshot(lanes.clone()));
     let ticks = Cell::new(0);
     AutoScale::tick(&world, &ticks);
     assert_eq!(*world.set_calls.borrow(), vec![("tools", 2)]);
@@ -459,13 +475,7 @@ fn tick_starts_lane_on_scale_up_and_only_sets_workers_on_scale_down() {
     let tools = lanes.iter_mut().find(|l| l.info.id == "tools").unwrap();
     tools.workers = 3;
     tools.buildable_waiting = 1;
-    let down_world = FakeScaleWorld {
-        enabled: true,
-        snap: base_snapshot(lanes),
-        set_calls: RefCell::new(vec![]),
-        started: RefCell::new(vec![]),
-        said: RefCell::new(vec![]),
-    };
+    let down_world = FakeScaleWorld::new(true, base_snapshot(lanes));
     AutoScale::tick(&down_world, &ticks);
     assert_eq!(*down_world.set_calls.borrow(), vec![("tools", 2)]);
     assert_eq!(*down_world.started.borrow(), Vec::<&str>::new());
@@ -479,13 +489,7 @@ fn a_switched_off_auto_scale_sets_no_workers_and_forgets_its_high_load_count() {
         .find(|l| l.info.id == "tools")
         .unwrap()
         .buildable_waiting = 3;
-    let world = FakeScaleWorld {
-        enabled: false,
-        snap: base_snapshot(lanes),
-        set_calls: RefCell::new(vec![]),
-        started: RefCell::new(vec![]),
-        said: RefCell::new(vec![]),
-    };
+    let world = FakeScaleWorld::new(false, base_snapshot(lanes));
     let ticks = Cell::new(1);
     AutoScale::tick(&world, &ticks);
     assert_eq!(*world.set_calls.borrow(), Vec::<(&str, u32)>::new());
@@ -807,4 +811,365 @@ fn local_release_suite_blocks_scale_up_even_with_cloud_release_marker() {
         cloud_release: true,
     }
     .busy());
+}
+
+#[test]
+fn scale_up_blocked_when_main_disk_below_25gb() {
+    let mut lanes: Vec<LaneSnapshot> = PRIORITY_LANES.iter().map(|l| idle_lane(l.id)).collect();
+    lanes
+        .iter_mut()
+        .find(|l| l.info.id == "tools")
+        .unwrap()
+        .buildable_waiting = 4;
+
+    let mut low_main = base_snapshot(lanes.clone());
+    low_main.free_disk_gb = 24.9;
+    low_main.builds_free_gb = Some(50.0);
+    assert_eq!(AutoScale::decide(&low_main, 0).actions, []);
+
+    let mut low_builds = base_snapshot(lanes.clone());
+    low_builds.free_disk_gb = 50.0;
+    low_builds.builds_free_gb = Some(24.9);
+    assert_eq!(AutoScale::decide(&low_builds, 0).actions, []);
+
+    let mut very_low_builds = base_snapshot(lanes.clone());
+    very_low_builds.free_disk_gb = 50.0;
+    very_low_builds.builds_free_gb = Some(19.0);
+    assert_eq!(AutoScale::decide(&very_low_builds, 0).actions, []);
+
+    let mut both_ok = base_snapshot(lanes.clone());
+    both_ok.free_disk_gb = 25.0;
+    both_ok.builds_free_gb = Some(25.0);
+    assert_eq!(
+        AutoScale::decide(&both_ok, 0).actions,
+        vec![ScaleAction::Up {
+            lane: lane_info("tools"),
+            workers: 2,
+        }]
+    );
+
+    let mut unmounted_ok = base_snapshot(lanes);
+    unmounted_ok.free_disk_gb = 25.0;
+    unmounted_ok.builds_free_gb = None;
+    assert_eq!(
+        AutoScale::decide(&unmounted_ok, 0).actions,
+        vec![ScaleAction::Up {
+            lane: lane_info("tools"),
+            workers: 2,
+        }]
+    );
+}
+
+#[test]
+fn scale_down_idle_extra_worker_below_20gb_on_main_or_builds_disk() {
+    let mut lanes: Vec<LaneSnapshot> = PRIORITY_LANES.iter().map(|l| idle_lane(l.id)).collect();
+    let bugs = lanes.iter_mut().find(|l| l.info.id == "bugs").unwrap();
+    bugs.workers = 3;
+    bugs.buildable_waiting = 4;
+    bugs.in_flight = 2;
+    let tools = lanes.iter_mut().find(|l| l.info.id == "tools").unwrap();
+    tools.workers = 3;
+    tools.buildable_waiting = 4;
+    tools.in_flight = 2;
+
+    let mut low_main = base_snapshot(lanes.clone());
+    low_main.free_disk_gb = 19.9;
+    low_main.builds_free_gb = Some(50.0);
+    assert_eq!(
+        AutoScale::decide(&low_main, 0).actions,
+        vec![ScaleAction::Down {
+            lane: lane_info("tools"),
+            workers: 2,
+            reason: DownReason::LowDisk,
+        }]
+    );
+
+    let mut low_builds = base_snapshot(lanes);
+    low_builds.free_disk_gb = 50.0;
+    low_builds.builds_free_gb = Some(18.5);
+    assert_eq!(
+        AutoScale::decide(&low_builds, 0).actions,
+        vec![ScaleAction::Down {
+            lane: lane_info("tools"),
+            workers: 2,
+            reason: DownReason::LowDisk,
+        }]
+    );
+}
+
+#[test]
+fn low_disk_scale_down_respects_hysteresis_floor_and_busy_workers() {
+    let mut lanes: Vec<LaneSnapshot> = PRIORITY_LANES.iter().map(|l| idle_lane(l.id)).collect();
+    let tools = lanes.iter_mut().find(|l| l.info.id == "tools").unwrap();
+    tools.workers = 3;
+    tools.buildable_waiting = 4;
+    tools.in_flight = 1;
+
+    let mut band = base_snapshot(lanes.clone());
+    band.free_disk_gb = 20.0;
+    band.builds_free_gb = Some(22.0);
+    assert_eq!(AutoScale::decide(&band, 0).actions, []);
+
+    let mut busy_lanes = lanes.clone();
+    let busy_tools = busy_lanes
+        .iter_mut()
+        .find(|l| l.info.id == "tools")
+        .unwrap();
+    busy_tools.in_flight = 3;
+    let mut low_busy = base_snapshot(busy_lanes);
+    low_busy.builds_free_gb = Some(15.0);
+    assert_eq!(AutoScale::decide(&low_busy, 0).actions, []);
+
+    let single_lanes: Vec<LaneSnapshot> = PRIORITY_LANES.iter().map(|l| idle_lane(l.id)).collect();
+    let mut low_single = base_snapshot(single_lanes);
+    low_single.free_disk_gb = 10.0;
+    low_single.builds_free_gb = Some(10.0);
+    assert_eq!(AutoScale::decide(&low_single, 0).actions, []);
+}
+
+#[test]
+fn real_snapshot_reads_builds_disk_and_urgent_waiting() {
+    let t = Tools::new("autoscale-real-disk-urgent");
+    t.item("tools", "u1", json!({ "priority": "urgent" }));
+    t.item("tools", "u2", json!({ "priority": "urgent" }));
+    t.item("tools", "m1", json!({ "priority": "medium" }));
+    let sessions = NoSessions;
+    let unmounted = BuildsDisk::here().with_volume(t.path().join("not-a-mount"));
+    let snap = RealAutoScale::at(t.path(), &sessions)
+        .with_builds_disk(unmounted)
+        .snapshot()
+        .unwrap();
+    assert!(snap.builds_free_gb.is_none());
+    assert!(snap.free_disk_gb >= 0.0);
+    let tools = snap.lanes.iter().find(|l| l.info.id == "tools").unwrap();
+    assert_eq!(tools.buildable_waiting, 3);
+    assert_eq!(tools.urgent_waiting, 2);
+
+    let live = BuildsDisk::here();
+    let live_snap = RealAutoScale::at(t.path(), &sessions).snapshot().unwrap();
+    assert_eq!(live_snap.builds_free_gb.is_some(), live.mounted());
+
+    let dev_disk = BuildsDisk::here().with_volume("/dev");
+    if dev_disk.mounted() {
+        let dev_snap = RealAutoScale::at(t.path(), &sessions)
+            .with_builds_disk(dev_disk)
+            .snapshot()
+            .unwrap();
+        assert!(dev_snap.builds_free_gb.is_some());
+    }
+}
+
+#[test]
+fn tick_records_and_clears_disk_cap_reason_and_board_renders_it() {
+    let mut lanes: Vec<LaneSnapshot> = PRIORITY_LANES.iter().map(|l| idle_lane(l.id)).collect();
+    lanes
+        .iter_mut()
+        .find(|l| l.info.id == "tools")
+        .unwrap()
+        .buildable_waiting = 4;
+
+    let mut held_builds = base_snapshot(lanes.clone());
+    held_builds.free_disk_gb = 40.0;
+    held_builds.builds_free_gb = Some(18.6);
+    let world = FakeScaleWorld::new(true, held_builds);
+    let ticks = Cell::new(0);
+    AutoScale::tick(&world, &ticks);
+    assert_eq!(
+        world.cap.borrow().as_deref(),
+        Some("Auto-scale held: builds disk 18 GB free (< 25 GB)")
+    );
+
+    let mut held_main = base_snapshot(lanes.clone());
+    held_main.free_disk_gb = 24.9;
+    held_main.builds_free_gb = Some(40.0);
+    let main_world = FakeScaleWorld::new(true, held_main);
+    AutoScale::tick(&main_world, &ticks);
+    assert_eq!(
+        main_world.cap.borrow().as_deref(),
+        Some("Auto-scale held: main disk 24 GB free (< 25 GB)")
+    );
+
+    let ok_world = FakeScaleWorld::new(true, base_snapshot(lanes.clone()));
+    *ok_world.cap.borrow_mut() = Some("old".into());
+    AutoScale::tick(&ok_world, &ticks);
+    assert_eq!(*ok_world.cap.borrow(), None);
+
+    let mut off_snap = base_snapshot(lanes);
+    off_snap.free_disk_gb = 10.0;
+    let off_world = FakeScaleWorld::new(false, off_snap);
+    *off_world.cap.borrow_mut() = Some("old".into());
+    AutoScale::tick(&off_world, &ticks);
+    assert_eq!(*off_world.cap.borrow(), None);
+
+    let t = Tools::new("autoscale-cap-file");
+    let state = t.path().join("state");
+    let sessions = NoSessions;
+    let real = RealAutoScale::at(t.path(), &sessions);
+    real.set_cap_reason(Some("Auto-scale held: builds disk 18 GB free (< 25 GB)"));
+    let raw = std::fs::read_to_string(state.join(CAP_FILE)).unwrap();
+    assert_eq!(
+        read_cap(&raw).as_deref(),
+        Some("Auto-scale held: builds disk 18 GB free (< 25 GB)")
+    );
+    let mut kept = Kept::default();
+    let mut board = json!({});
+    Moment::now(t.path()).overlay(&mut kept, &mut board);
+    let snap = BoardSnapshot::of(&board);
+    assert_eq!(
+        snap.auto_scale_cap.as_deref(),
+        Some("Auto-scale held: builds disk 18 GB free (< 25 GB)")
+    );
+    let mut other = snap.clone();
+    other.auto_scale_cap = None;
+    assert!(!snap.same(&other));
+
+    real.set_cap_reason(None);
+    assert!(!state.join(CAP_FILE).exists());
+
+    let rec = Recorder::new();
+    let reason = "Auto-scale held: builds disk 18 GB free (< 25 GB)";
+    let mut r = saved();
+    r["settings"]["auto_scale_workers"] = json!(true);
+    r["auto_scale_cap"] = json!(reason);
+    let mut h = running(r.clone(), &rec, WIDE);
+    settle(&mut h);
+    assert!(
+        h.query_all(By::new().label(reason)).next().is_some(),
+        "board renders cap reason beside Auto-scale workers"
+    );
+
+    r["auto_scale_cap"] = json!(null);
+    let mut cleared = running(r, &rec, WIDE);
+    settle(&mut cleared);
+    assert!(
+        cleared.query_all(By::new().label(reason)).next().is_none(),
+        "board hides cap reason once cleared"
+    );
+}
+
+#[test]
+fn urgent_lane_scales_up_ahead_of_higher_ranked_non_urgent_lane() {
+    let mut lanes: Vec<LaneSnapshot> = PRIORITY_LANES.iter().map(|l| idle_lane(l.id)).collect();
+    let bugs = lanes.iter_mut().find(|l| l.info.id == "bugs").unwrap();
+    bugs.buildable_waiting = 10;
+    bugs.urgent_waiting = 0;
+    let tools = lanes.iter_mut().find(|l| l.info.id == "tools").unwrap();
+    tools.buildable_waiting = 5;
+    tools.urgent_waiting = 3;
+
+    let decision = AutoScale::decide(&base_snapshot(lanes), 0);
+    assert_eq!(
+        decision.actions,
+        vec![ScaleAction::Up {
+            lane: lane_info("tools"),
+            workers: 2,
+        }]
+    );
+}
+
+#[test]
+fn high_load_trims_non_urgent_lane_before_urgent_lane() {
+    let mut lanes: Vec<LaneSnapshot> = PRIORITY_LANES.iter().map(|l| idle_lane(l.id)).collect();
+    let bugs = lanes.iter_mut().find(|l| l.info.id == "bugs").unwrap();
+    bugs.workers = 3;
+    bugs.buildable_waiting = 5;
+    bugs.urgent_waiting = 0;
+    bugs.in_flight = 3;
+    let tools = lanes.iter_mut().find(|l| l.info.id == "tools").unwrap();
+    tools.workers = 3;
+    tools.buildable_waiting = 5;
+    tools.urgent_waiting = 2;
+    tools.in_flight = 3;
+
+    let mut hot = base_snapshot(lanes);
+    hot.cores = 10;
+    hot.load_1m = 36.0;
+    let decision = AutoScale::decide(&hot, 2);
+    assert_eq!(
+        decision.actions,
+        vec![ScaleAction::Down {
+            lane: lane_info("bugs"),
+            workers: 2,
+            reason: DownReason::HighLoad,
+        }]
+    );
+}
+
+#[test]
+fn urgent_lower_ranked_lane_takes_slot_from_non_urgent_higher_lane_at_cap() {
+    let mut lanes: Vec<LaneSnapshot> = PRIORITY_LANES.iter().map(|l| idle_lane(l.id)).collect();
+    let bugs = lanes.iter_mut().find(|l| l.info.id == "bugs").unwrap();
+    bugs.workers = 7;
+    bugs.buildable_waiting = 10;
+    bugs.urgent_waiting = 0;
+    bugs.in_flight = 7;
+    let tools = lanes.iter_mut().find(|l| l.info.id == "tools").unwrap();
+    tools.workers = 1;
+    tools.buildable_waiting = 4;
+    tools.urgent_waiting = 3;
+    tools.in_flight = 1;
+
+    let decision = AutoScale::decide(&base_snapshot(lanes), 0);
+    assert_eq!(
+        decision.actions,
+        vec![ScaleAction::Down {
+            lane: lane_info("bugs"),
+            workers: 6,
+            reason: DownReason::HigherPriorityNeedsSlot,
+        }]
+    );
+}
+
+#[test]
+fn priority_lanes_tiebreaker_preserved_when_both_or_neither_urgent() {
+    let mut both: Vec<LaneSnapshot> = PRIORITY_LANES.iter().map(|l| idle_lane(l.id)).collect();
+    for id in ["bugs", "tools"] {
+        let lane = both.iter_mut().find(|l| l.info.id == id).unwrap();
+        lane.buildable_waiting = 5;
+        lane.urgent_waiting = 3;
+    }
+    assert_eq!(
+        AutoScale::decide(&base_snapshot(both), 0).actions,
+        vec![ScaleAction::Up {
+            lane: lane_info("bugs"),
+            workers: 2,
+        }]
+    );
+
+    let mut neither: Vec<LaneSnapshot> = PRIORITY_LANES.iter().map(|l| idle_lane(l.id)).collect();
+    for id in ["bugs", "tools"] {
+        let lane = neither.iter_mut().find(|l| l.info.id == id).unwrap();
+        lane.buildable_waiting = 5;
+        lane.urgent_waiting = 0;
+    }
+    assert_eq!(
+        AutoScale::decide(&base_snapshot(neither), 0).actions,
+        vec![ScaleAction::Up {
+            lane: lane_info("bugs"),
+            workers: 2,
+        }]
+    );
+}
+
+#[test]
+fn unserved_urgent_lane_scales_before_served_urgent_lanes_non_urgent_items() {
+    let mut lanes: Vec<LaneSnapshot> = PRIORITY_LANES.iter().map(|l| idle_lane(l.id)).collect();
+    let tools = lanes.iter_mut().find(|l| l.info.id == "tools").unwrap();
+    tools.workers = 2;
+    tools.buildable_waiting = 6;
+    tools.urgent_waiting = 2;
+    tools.in_flight = 2;
+    let refactor = lanes.iter_mut().find(|l| l.info.id == "refactor").unwrap();
+    refactor.workers = 1;
+    refactor.buildable_waiting = 4;
+    refactor.urgent_waiting = 3;
+    refactor.in_flight = 1;
+
+    assert_eq!(
+        AutoScale::decide(&base_snapshot(lanes), 0).actions,
+        vec![ScaleAction::Up {
+            lane: lane_info("refactor"),
+            workers: 2,
+        }]
+    );
 }

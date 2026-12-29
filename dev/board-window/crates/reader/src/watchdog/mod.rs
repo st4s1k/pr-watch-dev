@@ -1,4 +1,5 @@
 pub mod alerts;
+pub mod autoscale;
 pub mod flowlook;
 pub mod healthlook;
 pub mod moves;

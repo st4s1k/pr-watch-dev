@@ -377,6 +377,10 @@ impl Moment {
             .map(|text| crate::watchdog::alerts::AlertState::of(&text).notices)
             .unwrap_or_default();
         read.insert("github_alerts".into(), json!(github_alerts));
+        let auto_scale_cap = kept
+            .read(&state.join(crate::watchdog::autoscale::CAP_FILE))
+            .and_then(|text| crate::watchdog::autoscale::read_cap(&text));
+        read.insert("auto_scale_cap".into(), json!(auto_scale_cap));
         let has_gcp_key = (!DevHome::in_test()
             || std::env::var_os("PRW_SECURITY_COMMAND").is_some())
             && crate::gcp::has_saved_key();
