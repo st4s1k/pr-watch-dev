@@ -842,6 +842,64 @@ fn agy_args_pass_the_model_whole_and_its_effort_apart() {
         "--model gemini-4-hydrogen",
         "the list gives it no efforts: no --effort"
     );
+    let cat = AgyCatalog::from_models(
+        "claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\n\
+         claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n\
+         gemini-4-neon-low\tGemini Neon (Low)\n\
+         gemini-4-neon-high\tGemini Neon (High)\n\
+         gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n",
+    )
+    .unwrap();
+    assert_eq!(
+        Agy::args(
+            "",
+            "claude-sonnet-5-5",
+            &s("sonnet", "medium"),
+            &cat,
+            &Step::Agy(Pool::Claude, Way::Subscription),
+            "",
+        )[10..]
+            .join(" "),
+        "--model claude-sonnet-5-5 --effort medium"
+    );
+    assert_eq!(
+        Agy::args(
+            "",
+            "claude-sonnet-5-5",
+            &s("sonnet", "low"),
+            &cat,
+            &Step::Agy(Pool::Claude, Way::Subscription),
+            "",
+        )[10..]
+            .join(" "),
+        "--model claude-sonnet-5-5 --effort high",
+        "unlisted low falls back to a listed effort"
+    );
+    assert_eq!(
+        Agy::args(
+            "",
+            "gemini-4-neon",
+            &s("sonnet", "low"),
+            &cat,
+            &GEMINI_SUB,
+            "",
+        )[10..]
+            .join(" "),
+        "--model gemini-4-neon --effort low"
+    );
+    assert_eq!(
+        Agy::args(
+            "",
+            "claude-sonnet-5-5-medium",
+            &s("sonnet", "medium"),
+            &cat,
+            &Step::Agy(Pool::Claude, Way::Subscription),
+            "",
+        )[10..]
+            .join(" "),
+        "--model claude-sonnet-5-5-medium",
+        "already effort-suffixed model adds no --effort"
+    );
 }
 
 #[test]
@@ -5420,6 +5478,77 @@ fn agy_exit_code_3_with_server_error_still_retries_once_without_resting() {
             "two sessions in a row ended with no result".to_string(),
             now_s() + 3600
         )]
+    );
+}
+
+#[test]
+fn agy_invalid_model_selection_logs_real_reason_without_deaf_miss_or_lockout() {
+    let err = r#"error: invalid model selection (--model "claude-sonnet-5-5" --effort "medium"): --effort is not supported for model "claude-sonnet-5-5""#;
+    assert_eq!(Agy::invalid_model_line(err).as_deref(), Some(err));
+    assert!(Agy::has_error(err));
+
+    for deaf in [true, false] {
+        let mut w = Fake {
+            agy: true,
+            order: Some(vec![GEMINI_SUB, Step::Subscription]),
+            ..world(&[
+                Run {
+                    err,
+                    exit_code: Some(1),
+                    deaf,
+                    ..Run::default()
+                },
+                answered(READY),
+            ])
+        };
+        let end = run(&mut w, "Do the task.", "build");
+        assert_eq!(
+            (end.result.as_str(), bins(&w), w.misses, w.refusals.len()),
+            ("READY abc1234 build", vec!["agy", "claude"], 0, 0),
+            "deaf={deaf}: must not retry deaf, increment agy_missed, or lock pool"
+        );
+        assert!(
+            w.said.iter().any(|l| l.contains("invalid model selection")),
+            "deaf={deaf}: {:?}",
+            w.said
+        );
+        assert!(
+            w.said
+                .iter()
+                .all(|l| !l.contains("its hooks were not loaded")),
+            "deaf={deaf}: {:?}",
+            w.said
+        );
+    }
+
+    let mut alone = Fake {
+        agy: true,
+        pick: Some(Source::Antigravity),
+        order: Some(vec![GEMINI_SUB]),
+        ..world(&[Run {
+            err,
+            exit_code: Some(1),
+            deaf: true,
+            ..Run::default()
+        }])
+    };
+    let end = run(&mut alone, "Do the task.", "build");
+    assert_eq!(
+        (
+            end.result.as_str(),
+            bins(&alone),
+            alone.misses,
+            alone.refusals.len()
+        ),
+        ("", vec!["agy"], 0, 0)
+    );
+    assert!(
+        alone
+            .said
+            .iter()
+            .any(|l| l.contains("invalid model selection") && l.contains("no step left to run")),
+        "{:?}",
+        alone.said
     );
 }
 

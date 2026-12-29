@@ -98,14 +98,31 @@ impl Agy {
         (!all.is_empty()).then(|| Value::Object(all).to_string())
     }
 
-    pub fn effort<'a>(agy_model: &str, s: &'a Settings, cat: &AgyCatalog) -> &'a str {
-        if cat.has_effort(agy_model, &s.effort)
-            || matches!(s.effort.as_str(), "low" | "medium" | "high")
-        {
+    pub fn effort<'a>(agy_model: &str, s: &'a Settings, cat: &'a AgyCatalog) -> &'a str {
+        if let Some(efforts) = cat.efforts_of(agy_model) {
+            if !efforts.is_empty() {
+                if efforts.iter().any(|e| e == &s.effort) {
+                    return &s.effort;
+                }
+                if efforts.iter().any(|e| e == "high") {
+                    return "high";
+                }
+                if let Some(last) = efforts.last() {
+                    return last.as_str();
+                }
+            }
+        }
+        if matches!(s.effort.as_str(), "low" | "medium" | "high") {
             &s.effort
         } else {
             "high"
         }
+    }
+
+    pub fn has_effort_suffix(model: &str) -> bool {
+        model
+            .rsplit_once('-')
+            .is_some_and(|(_, tail)| matches!(tail, "low" | "medium" | "high" | "xhigh"))
     }
 
     pub fn args(
@@ -118,6 +135,7 @@ impl Agy {
     ) -> Vec<String> {
         let effort = Self::effort(model, s, cat);
         let takes_effort = Self::orchestrator(model).is_none()
+            && !Self::has_effort_suffix(model)
             && cat
                 .efforts_of(model)
                 .is_none_or(|efforts| !efforts.is_empty());
@@ -195,10 +213,18 @@ impl Agy {
             || (exit_code == Some(Self::EXIT_ERROR) && Self::server_error(err).is_none())
     }
 
-    pub fn has_error(err: &str) -> bool {
+    pub fn invalid_model_line(err: &str) -> Option<String> {
         Ends::split_lines(err)
             .into_iter()
-            .any(|l| Self::agy_error_body(l).is_some())
+            .find(|l| l.to_ascii_lowercase().contains("invalid model selection"))
+            .map(|l| l.trim().to_string())
+    }
+
+    pub fn has_error(err: &str) -> bool {
+        Self::invalid_model_line(err).is_some()
+            || Ends::split_lines(err)
+                .into_iter()
+                .any(|l| Self::agy_error_body(l).is_some())
     }
 
     pub fn server_error(err: &str) -> Option<ServerError> {

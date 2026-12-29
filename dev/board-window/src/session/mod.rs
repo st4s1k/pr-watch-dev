@@ -881,6 +881,9 @@ impl<'a> Session<'a> {
                 Ok(None)
             }
             Ended::AgyDeaf => Ok(self.advance_agy_deaf(chain, run, turn)),
+            Ended::AgyInvalidModel(line) => {
+                Ok(self.advance_agy_invalid_model(chain, run, turn, &line))
+            }
             Ended::AgyPartway => Ok(self.advance_agy_partway(chain, run, turn)),
             Ended::Done => Ok(Some(String::new())),
         }
@@ -1071,6 +1074,38 @@ impl<'a> Session<'a> {
             turn.label,
             Self::goes(chain.steps[next_at])
         ));
+        None
+    }
+
+    fn advance_agy_invalid_model(
+        &self,
+        chain: &mut WalkChain,
+        run: &mut Run,
+        turn: &StepTurn,
+        line: &str,
+    ) -> Option<String> {
+        chain.tried[turn.at] = true;
+        let Some(next_at) = self.next_ready_from(
+            0,
+            &chain.steps,
+            &chain.tried,
+            chain.walk,
+            chain.masters,
+            &mut chain.quota,
+        ) else {
+            self.state.say(&format!(
+                "  {} session: {line}: no step left to run",
+                turn.label
+            ));
+            return Some(String::new());
+        };
+        chain.picked = Some(next_at);
+        self.state.say(&format!(
+            "  {} session: {line}: it goes on at once {}",
+            turn.label,
+            Self::goes(chain.steps[next_at])
+        ));
+        run.afresh(turn.prompt_tpl);
         None
     }
 

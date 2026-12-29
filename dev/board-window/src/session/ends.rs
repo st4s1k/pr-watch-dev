@@ -122,6 +122,7 @@ pub enum Ended {
     GoesOn(GoesOn),
     GoesOnSame(GoesOn),
     AgyDeaf,
+    AgyInvalidModel(String),
     AgyPartway,
     Done,
 }
@@ -169,6 +170,11 @@ impl Ended {
         }
         if !ctx.item.is_empty() && ctx.state.item_parked(ctx.item) {
             return Self::Parked;
+        }
+        if ctx.on_agy {
+            if let Some(line) = Agy::invalid_model_line(ctx.err) {
+                return Self::AgyInvalidModel(line);
+            }
         }
         if ctx.on_agy
             && !ctx.task_given
