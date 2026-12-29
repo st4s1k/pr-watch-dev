@@ -285,3 +285,43 @@ fn the_suites_git_reads_only_its_own_settings() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_test_home_carries_the_installed_session_host() {
+    let root =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("devhome-host-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let outer_home = root.join("outer");
+    let suite = root.join("suite");
+    let host_name = prw_core::session::start::host_exe_name();
+    let installed = outer_home.join(".pr-watch-dev/bin").join(&host_name);
+    fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    fs::create_dir_all(&suite).unwrap();
+    fs::write(&installed, "host-bytes").unwrap();
+    let env_file = root.join("nextest.env");
+    let out = Command::new(env!("CARGO_BIN_EXE_dev-day-fixture"))
+        .arg(&suite)
+        .env("HOME", &outer_home)
+        .env_remove("PR_WATCH_DEV_HOME")
+        .env("NEXTEST_ENV", &env_file)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = fs::read_to_string(&env_file).unwrap();
+    let dev = text
+        .lines()
+        .find_map(|line| line.strip_prefix("PR_WATCH_DEV_HOME="))
+        .map_or_else(|| panic!("no PR_WATCH_DEV_HOME in {text}"), PathBuf::from);
+    let carried = dev.join("bin").join(&host_name);
+    assert!(
+        carried.is_file(),
+        "missing carried host at {}",
+        carried.display()
+    );
+    assert_eq!(fs::read_to_string(&carried).unwrap(), "host-bytes");
+    let _ = fs::remove_dir_all(&root);
+}

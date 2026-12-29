@@ -43,6 +43,9 @@ impl DigWait {
         if let Some(rest) = Self::after_marker(line, "dig done: ") {
             return rest.trim_end() == topic;
         }
+        if let Some(rest) = Self::after_marker(line, "dig settled: ") {
+            return Self::starts_with_word(rest, topic);
+        }
         if let Some(rest) = Self::after_marker(line, "dig parked: ") {
             return Self::starts_with_word(rest, topic);
         }

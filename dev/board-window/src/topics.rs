@@ -85,6 +85,345 @@ pub fn promote_open(path: &Path, note: Option<&str>) -> io::Result<bool> {
     Ok(true)
 }
 
+pub fn add_track_text(text: &str, item_id: &str) -> Option<String> {
+    let id = item_id.trim().trim_end_matches(".json");
+    if id.is_empty() {
+        return None;
+    }
+    let already = text.lines().any(|raw| {
+        raw.trim().strip_prefix("Tracks:").is_some_and(|rest| {
+            rest.split(|c: char| c == ',' || c.is_whitespace())
+                .any(|entry| entry.trim_end_matches(".json") == id)
+        })
+    });
+    if already {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len() + id.len() + 16);
+    let mut added = false;
+    for raw in text.split_inclusive('\n') {
+        let (line, eol) = split_eol(raw);
+        if !added && line.trim_start().starts_with("Tracks:") {
+            let trimmed = line.trim_end();
+            out.push_str(trimmed);
+            if !trimmed.ends_with(':') {
+                out.push(',');
+            }
+            out.push(' ');
+            out.push_str(id);
+            out.push_str(eol);
+            added = true;
+            continue;
+        }
+        out.push_str(raw);
+    }
+    if added {
+        return Some(out);
+    }
+    out.clear();
+    for raw in text.split_inclusive('\n') {
+        out.push_str(raw);
+        if !added && raw.contains("State:") {
+            if !raw.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str("Tracks: ");
+            out.push_str(id);
+            out.push('\n');
+            added = true;
+        }
+    }
+    if !added {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str("Tracks: ");
+        out.push_str(id);
+        out.push('\n');
+    }
+    Some(out)
+}
+
+pub fn add_track(path: &Path, item_id: &str) -> io::Result<bool> {
+    let text = fs::read_to_string(path)?;
+    let Some(next) = add_track_text(&text, item_id) else {
+        return Ok(false);
+    };
+    fs::write(path, next)?;
+    Ok(true)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DigDecision {
+    AutoSettle,
+    AskMaintainer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DigQuestions {
+    Missing,
+    None,
+    Open,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DigScope {
+    Internal,
+    Choice,
+    Irreversible,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DigClass {
+    pub questions: DigQuestions,
+    pub scope: DigScope,
+}
+
+const NEGATIONS: [&str; 6] = ["no", "not", "non", "without", "never", "zero"];
+
+const IRREVERSIBLE_SIGNALS: [&str; 19] = [
+    "irreversible",
+    "destructive",
+    "outward",
+    "delete",
+    "deletes",
+    "deleted",
+    "deleting",
+    "deletion",
+    "github write",
+    "jira write",
+    "post on github",
+    "post to github",
+    "post on jira",
+    "post to jira",
+    "comment on github",
+    "comment on jira",
+    "breaking schema",
+    "schema migration",
+    "breaking change",
+];
+
+const CHOICE_SIGNALS: [&str; 11] = [
+    "ui",
+    "visual",
+    "mockup",
+    "layout",
+    "screen change",
+    "trade-off",
+    "tradeoff",
+    "choice",
+    "ux",
+    "user-visible",
+    "visible change",
+];
+
+const PICK_CHOICE_SIGNALS: [&str; 10] = [
+    "ui change",
+    "ui choice",
+    "ui layout",
+    "mockup",
+    "screen change",
+    "visual change",
+    "trade-off",
+    "tradeoff",
+    "user-visible",
+    "visible change",
+];
+
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+}
+
+fn clause_negated(before: &str) -> bool {
+    let clause = before
+        .rsplit([',', ';', '.', ':', '(', ')', '\n', '—'])
+        .next()
+        .unwrap_or(before);
+    let after_contrast = clause
+        .rsplit(" but ")
+        .next()
+        .unwrap_or(clause)
+        .rsplit(" except ")
+        .next()
+        .unwrap_or(clause);
+    after_contrast
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| NEGATIONS.contains(&word))
+}
+
+fn contains_unnegated(lower: &str, needle: &str) -> bool {
+    let bytes = lower.as_bytes();
+    let mut from = 0;
+    while let Some(rel) = lower[from..].find(needle) {
+        let start = from + rel;
+        let end = start + needle.len();
+        let left_ok = start == 0 || !is_word_byte(bytes[start - 1]);
+        let right_ok = end == bytes.len() || !is_word_byte(bytes[end]);
+        if left_ok && right_ok && !clause_negated(&lower[..start]) {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
+}
+
+fn has_irreversible_signal(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    IRREVERSIBLE_SIGNALS
+        .iter()
+        .any(|needle| contains_unnegated(&lower, needle))
+        || contains_unnegated(&lower, "blocker")
+}
+
+fn has_choice_signal(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    CHOICE_SIGNALS
+        .iter()
+        .any(|needle| contains_unnegated(&lower, needle))
+}
+
+fn has_pick_choice_signal(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    PICK_CHOICE_SIGNALS
+        .iter()
+        .any(|needle| contains_unnegated(&lower, needle))
+}
+
+fn heading_title(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+    if !(2..=6).contains(&hashes) {
+        return None;
+    }
+    let rest = trimmed[hashes..].strip_prefix(' ')?;
+    Some(rest.trim())
+}
+
+fn scope_value(line: &str) -> Option<&str> {
+    let trimmed = line
+        .trim()
+        .trim_start_matches(['-', '*', '•'])
+        .trim()
+        .trim_start_matches("**");
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = lower.strip_prefix("scope:")?;
+    let offset = trimmed.len() - rest.len();
+    Some(trimmed[offset..].trim().trim_matches('*').trim())
+}
+
+fn is_none_line(line: &str) -> bool {
+    if line.contains('?') {
+        return false;
+    }
+    let clean = line
+        .trim()
+        .trim_start_matches(['-', '*', '•'])
+        .trim()
+        .trim_matches('*')
+        .trim();
+    let lower = clean.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("none") else {
+        return false;
+    };
+    rest.chars()
+        .next()
+        .is_none_or(|c| !c.is_ascii_alphanumeric())
+}
+
+fn questions_has_open(body: &str) -> bool {
+    body.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && scope_value(l).is_none())
+        .any(|l| !is_none_line(l))
+}
+
+impl DigClass {
+    pub fn parse(dig_text: &str) -> Self {
+        let mut section = "";
+        let mut has_questions_section = false;
+        let mut questions = String::new();
+        let mut pick = String::new();
+        let mut scopes = String::new();
+
+        for line in dig_text.lines() {
+            if let Some(title) = heading_title(line) {
+                let lower = title.to_ascii_lowercase();
+                if lower == "dig" {
+                    section = "";
+                } else if lower == "questions for the maintainer" || lower == "questions" {
+                    section = "questions";
+                    has_questions_section = true;
+                } else if lower == "pick" {
+                    section = "pick";
+                } else {
+                    section = "other";
+                }
+                continue;
+            }
+            if let Some(val) = scope_value(line) {
+                scopes.push_str(val);
+                scopes.push('\n');
+            }
+            match section {
+                "questions" => {
+                    questions.push_str(line);
+                    questions.push('\n');
+                }
+                "pick" => {
+                    pick.push_str(line);
+                    pick.push('\n');
+                }
+                _ => {}
+            }
+        }
+
+        let questions_kind = if !has_questions_section {
+            DigQuestions::Missing
+        } else if questions_has_open(&questions) {
+            DigQuestions::Open
+        } else {
+            DigQuestions::None
+        };
+        let (irreversible_blocker, needs_maintainer_choice) = if scopes.is_empty() {
+            (
+                has_irreversible_signal(&questions) || has_irreversible_signal(&pick),
+                has_choice_signal(&questions) || has_pick_choice_signal(&pick),
+            )
+        } else {
+            (
+                has_irreversible_signal(&scopes) || has_irreversible_signal(&questions),
+                has_choice_signal(&scopes) || has_choice_signal(&questions),
+            )
+        };
+        let scope = if irreversible_blocker {
+            DigScope::Irreversible
+        } else if needs_maintainer_choice {
+            DigScope::Choice
+        } else {
+            DigScope::Internal
+        };
+
+        Self {
+            questions: questions_kind,
+            scope,
+        }
+    }
+
+    pub fn decide(self, away: bool) -> DigDecision {
+        if self.scope == DigScope::Irreversible {
+            return DigDecision::AskMaintainer;
+        }
+        if away {
+            return DigDecision::AutoSettle;
+        }
+        if self.questions == DigQuestions::None && self.scope == DigScope::Internal {
+            DigDecision::AutoSettle
+        } else {
+            DigDecision::AskMaintainer
+        }
+    }
+}
+
 pub fn on_item_done(tools: &Path, item_id: &str) -> Result<Vec<String>, crate::Error> {
     let id = item_id.trim_end_matches(".json");
     if id.is_empty() {

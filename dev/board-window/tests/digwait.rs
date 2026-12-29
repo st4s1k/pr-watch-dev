@@ -71,6 +71,14 @@ fn parked_and_dropped_end_wait() {
         "2026-12-09 20:05 dig dropped: topic slow gone",
         "slow"
     ));
+    assert!(DigWait::is_end_line(
+        "2026-12-29 10:05 dig settled: slow -> fix-slow",
+        "slow"
+    ));
+    assert!(!DigWait::is_end_line(
+        "2026-12-29 10:05 dig settled: slower -> fix-slower",
+        "slow"
+    ));
 }
 
 #[test]

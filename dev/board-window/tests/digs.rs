@@ -1,7 +1,10 @@
 use crate::common::Tools;
 use crate::queueworld::{json_of, last, ready, World};
 use prw_dev::cmds::digadd::DigAdd;
-use prw_dev::loops::digs::{in_order, start_with, step, Dig, DigWorld, Real, DIG};
+use prw_dev::loops::digs::{
+    append_fallback_note, apply_settled_topic, in_order, parse_settle_result, start_with, step,
+    Dig, DigWorld, ParsedSettle, Real, SettleOutcome, DIG,
+};
 use prw_dev::session::End;
 use std::collections::HashMap;
 use std::fs;
@@ -93,17 +96,28 @@ fn dig(topic: &str, queued: &str) -> Dig {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct FallbackNote {
+    topic: String,
+    reason: String,
+}
+
 #[derive(Default)]
 struct Kit {
     digs: Vec<Dig>,
     states: HashMap<String, String>,
+    away: bool,
     end: Option<End>,
     before: Option<String>,
     after: Option<String>,
+    settle_outcome: Option<SettleOutcome>,
     ran: Vec<String>,
+    settled: Vec<(String, bool)>,
     dropped: Vec<String>,
     unmarked: Vec<String>,
+    notes: Vec<FallbackNote>,
     promoted: Vec<String>,
+    said: Vec<String>,
 }
 
 impl Kit {
@@ -132,9 +146,20 @@ impl DigWorld for Kit {
             self.after.clone()
         }
     }
+    fn is_away(&mut self) -> bool {
+        self.away
+    }
     fn run(&mut self, d: &Dig) -> End {
         self.ran.push(d.topic.clone());
         self.end.clone().unwrap_or_default()
+    }
+    fn settle(&mut self, d: &Dig, _dig_text: &str, away: bool) -> SettleOutcome {
+        self.settled.push((d.topic.clone(), away));
+        self.settle_outcome
+            .clone()
+            .unwrap_or_else(|| SettleOutcome::Settled {
+                id: format!("fix-{}", d.topic),
+            })
     }
     fn put(&mut self, d: &Dig) {
         let at = self.digs.iter().position(|old| old.topic == d.topic);
@@ -147,10 +172,18 @@ impl DigWorld for Kit {
     fn unmark(&mut self, topic: &str) {
         self.unmarked.push(topic.into());
     }
+    fn append_note(&mut self, topic: &str, reason: &str) {
+        self.notes.push(FallbackNote {
+            topic: topic.into(),
+            reason: reason.into(),
+        });
+    }
     fn promote(&mut self, topic: &str) {
         self.promoted.push(topic.into());
     }
-    fn say(&mut self, _line: &str) {}
+    fn say(&mut self, line: &str) {
+        self.said.push(line.into());
+    }
 }
 
 #[test]
@@ -427,4 +460,235 @@ fn dig_add_refuses_traversal_separator_and_nul_slugs() {
     assert_eq!(fs::read_to_string(&evil).unwrap(), TOPIC);
     assert_eq!(fs::read_to_string(&nested).unwrap(), TOPIC);
     assert!(!w.q.pairs.root.join("evil.json").exists());
+}
+
+#[test]
+fn away_mode_reversible_dig_auto_settles_without_promoting() {
+    let mut w = Kit::with(&[("trace-app-frames", "open")]);
+    w.away = true;
+    w.after = Some(
+        "## Dig\n\n### Pick\nAdd a frame budget guard in `crates/window/src/frame.rs`.\n\n### Questions for the maintainer\n1. Prefer a 16 ms or 32 ms threshold?\nScope: reversible, trade-off\n"
+            .into(),
+    );
+    w.settle_outcome = Some(SettleOutcome::Settled {
+        id: "trace-app-frames-guard".into(),
+    });
+    assert!(step(&mut w));
+    assert_eq!(w.settled, vec![("trace-app-frames".into(), true)]);
+    assert_eq!(w.promoted, Vec::<String>::new());
+    assert_eq!(w.notes, Vec::<FallbackNote>::new());
+    assert_eq!(
+        w.dropped,
+        ["dig settled: trace-app-frames -> trace-app-frames-guard"]
+    );
+    assert!(w
+        .said
+        .iter()
+        .any(|line| line == "dig settled: trace-app-frames -> trace-app-frames-guard"));
+    assert_eq!(w.unmarked, ["trace-app-frames"]);
+    assert_eq!(w.digs, Vec::<Dig>::new());
+}
+
+#[test]
+fn normal_mode_no_questions_internal_fix_auto_settles_without_promoting() {
+    let mut w = Kit::with(&[("slow-loop", "open")]);
+    w.away = false;
+    w.after = Some(
+        "## Dig\n\n### Pick\nFix the redundant poll in `dev/board-window/src/loops/digs.rs`.\n\n### Questions for the maintainer\nNone\nScope: internal, reversible\n"
+            .into(),
+    );
+    w.settle_outcome = Some(SettleOutcome::Settled {
+        id: "fix-redundant-poll".into(),
+    });
+    assert!(step(&mut w));
+    assert_eq!(w.settled, vec![("slow-loop".into(), false)]);
+    assert_eq!(w.promoted, Vec::<String>::new());
+    assert_eq!(w.dropped, ["dig settled: slow-loop -> fix-redundant-poll"]);
+    assert!(w
+        .said
+        .iter()
+        .any(|line| line == "dig settled: slow-loop -> fix-redundant-poll"));
+}
+
+#[test]
+fn normal_mode_with_questions_or_ui_choice_promotes_without_auto_settling() {
+    let mut with_question = Kit::with(&[("layout-pick", "open")]);
+    with_question.away = false;
+    with_question.after = Some(
+        "## Dig\n\n### Pick\nUse option A.\n\n### Questions for the maintainer\n1. Show the counter on the left or right?\nScope: reversible, ui\n"
+            .into(),
+    );
+    assert!(step(&mut with_question));
+    assert_eq!(with_question.settled, Vec::<(String, bool)>::new());
+    assert_eq!(with_question.promoted, ["layout-pick"]);
+    assert_eq!(with_question.dropped, ["dig done: layout-pick"]);
+
+    let mut ui_choice_none = Kit::with(&[("button-move", "open")]);
+    ui_choice_none.away = false;
+    ui_choice_none.after = Some(
+        "## Dig\n\n### Pick\nMove the filter button to the header (UI change).\n\n### Questions for the maintainer\nNone\nScope: reversible, ui\n"
+            .into(),
+    );
+    assert!(step(&mut ui_choice_none));
+    assert_eq!(ui_choice_none.settled, Vec::<(String, bool)>::new());
+    assert_eq!(ui_choice_none.promoted, ["button-move"]);
+    assert_eq!(ui_choice_none.dropped, ["dig done: button-move"]);
+}
+
+#[test]
+fn away_mode_with_irreversible_delete_or_outward_blocker_promotes_without_auto_settling() {
+    for (topic, dig_text) in [
+        (
+            "drop-old",
+            "## Dig\n\n### Pick\nDelete the archived items.\n\n### Questions for the maintainer\n1. Confirm deleting the old files?\nScope: delete\n",
+        ),
+        (
+            "jira-post",
+            "## Dig\n\n### Pick\nPost a comment on Jira.\n\n### Questions for the maintainer\nScope: outward\n",
+        ),
+        (
+            "schema-break",
+            "## Dig\n\n### Pick\nRun an irreversible schema migration.\n\n### Questions for the maintainer\nScope: irreversible\n",
+        ),
+    ] {
+        let mut w = Kit::with(&[(topic, "open")]);
+        w.away = true;
+        w.after = Some(dig_text.into());
+        assert!(step(&mut w), "{topic}");
+        assert_eq!(
+            w.settled,
+            Vec::<(String, bool)>::new(),
+            "{topic} should not auto-settle"
+        );
+        assert_eq!(w.promoted, [topic], "{topic} should promote");
+        assert_eq!(w.dropped, [format!("dig done: {topic}")]);
+    }
+}
+
+#[test]
+fn auto_settle_failure_falls_back_to_asking_with_reason_and_keeps_topic() {
+    let mut w = Kit::with(&[("flaky-fix", "open")]);
+    w.away = true;
+    w.after = Some(
+        "## Dig\n\n### Pick\nTighten timeout.\n\n### Questions for the maintainer\nNone\nScope: internal, reversible\n"
+            .into(),
+    );
+    w.settle_outcome = Some(SettleOutcome::Fallback(
+        "queue-add refused duplicate".into(),
+    ));
+    assert!(step(&mut w));
+    assert_eq!(w.settled, vec![("flaky-fix".into(), true)]);
+    assert_eq!(
+        w.notes,
+        vec![FallbackNote {
+            topic: "flaky-fix".into(),
+            reason: "queue-add refused duplicate".into(),
+        }]
+    );
+    assert_eq!(w.promoted, ["flaky-fix"]);
+    assert_eq!(w.dropped, ["dig done: flaky-fix"]);
+    assert_eq!(w.unmarked, ["flaky-fix"]);
+    assert_eq!(w.digs, Vec::<Dig>::new());
+}
+
+#[test]
+fn parse_settle_result_handles_ready_tracks_and_failures() {
+    assert_eq!(
+        parse_settle_result("READY fix-frames tools settled | add 16 ms frame guard"),
+        ParsedSettle::Queued {
+            id: "fix-frames".into(),
+            lane: "tools".into(),
+            tracks: false,
+            summary: "add 16 ms frame guard".into(),
+        }
+    );
+    assert_eq!(
+        parse_settle_result("`READY part-one app tracks | queue phase 1`"),
+        ParsedSettle::Queued {
+            id: "part-one".into(),
+            lane: "app".into(),
+            tracks: true,
+            summary: "queue phase 1".into(),
+        }
+    );
+    assert_eq!(
+        parse_settle_result("READY fix-frames tools #1"),
+        ParsedSettle::Queued {
+            id: "fix-frames".into(),
+            lane: "tools".into(),
+            tracks: false,
+            summary: "fix-frames".into(),
+        }
+    );
+    assert_eq!(
+        parse_settle_result("FAILED blocker: deletes archived data"),
+        ParsedSettle::Failed("blocker: deletes archived data".into())
+    );
+    assert_eq!(
+        parse_settle_result("nothing queued"),
+        ParsedSettle::Failed("auto-settle queued no item".into())
+    );
+}
+
+#[test]
+fn apply_settled_topic_deletes_single_item_and_appends_away_note() {
+    let tools = Tools::new("dig-apply-single");
+    tools.file(
+        "topics/trace-frames.md",
+        "# trace-frames\n\nState: open. Opened: 2026-12-26\nDig: queued\n\nBody.\n",
+    );
+    apply_settled_topic(
+        tools.path(),
+        "trace-frames",
+        "fix-trace-frames",
+        false,
+        true,
+        "add frame budget guard",
+    );
+    assert!(!tools.path().join("topics/trace-frames.md").exists());
+    assert!(!tools.path().join("topics/done/trace-frames.md").exists());
+    let away = fs::read_to_string(tools.path().join("topics/away.md")).unwrap();
+    assert!(
+        away.contains("Went with add frame budget guard (topic trace-frames -> fix-trace-frames)"),
+        "{away}"
+    );
+}
+
+#[test]
+fn apply_settled_topic_tracks_multipart_and_skips_away_note_when_normal() {
+    let tools = Tools::new("dig-apply-tracks");
+    tools.file(
+        "topics/multi-step.md",
+        "# multi-step\n\nState: open. Opened: 2026-12-26\nDig: queued\n\nBody.\n",
+    );
+    tools.file("queue/tools/part-one.json", "{}");
+    apply_settled_topic(
+        tools.path(),
+        "multi-step",
+        "part-one",
+        true,
+        false,
+        "queue part one",
+    );
+    DigAdd::mark(&tools.path().join("topics/multi-step.md"), false);
+    let text = fs::read_to_string(tools.path().join("topics/multi-step.md")).unwrap();
+    assert!(text.contains("State: open. Opened: 2026-12-26"));
+    assert!(text.contains("Tracks: part-one"));
+    assert!(!tools.path().join("topics/away.md").exists());
+    let scan = prw_dev::topics::scan(tools.path());
+    assert_eq!(scan.bad, Vec::<String>::new());
+}
+
+#[test]
+fn append_fallback_note_keeps_topic_and_records_reason() {
+    let tools = Tools::new("dig-fallback-note");
+    let path = tools.path().join("topics/flaky.md");
+    tools.file("topics/flaky.md", "# flaky\n\nState: open\n\nBody.\n");
+    append_fallback_note(&path, "blocker: needs schema choice");
+    let mut real = Real::at(tools.path());
+    real.promote("flaky");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("State: asking"));
+    assert!(text.contains("## Auto-settle fallback"));
+    assert!(text.contains("- blocker: needs schema choice"));
 }

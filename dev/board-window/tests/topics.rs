@@ -793,3 +793,59 @@ fn read_refuses_traversal_separator_and_nul_slugs() {
     }
     assert!(prw_dev::topics::read(&w.tools(), "a").is_some());
 }
+
+#[test]
+fn dig_class_routes_normal_and_away_modes_and_respects_negations() {
+    use prw_dev::topics::{DigClass, DigDecision};
+
+    let internal_none = "## Dig\n### Facts\nUI thread stalls in repaint.\n### Pick\nFix timer loop.\n### Questions for the maintainer\nNone (no UI change, no trade-off, no deletion, no outward action)\n";
+    let class = DigClass::parse(internal_none);
+    assert_eq!(class.decide(false), DigDecision::AutoSettle);
+    assert_eq!(class.decide(true), DigDecision::AutoSettle);
+
+    let empty_questions =
+        "## Dig\n### Pick\nFix duplicate lock check.\n### Questions for the maintainer\n\n";
+    assert_eq!(
+        DigClass::parse(empty_questions).decide(false),
+        DigDecision::AutoSettle
+    );
+
+    let missing_questions = "## Dig\nfound\n";
+    assert_eq!(
+        DigClass::parse(missing_questions).decide(false),
+        DigDecision::AskMaintainer
+    );
+
+    let trade_off_pick = "## Dig\n### Pick\nSwitch cache strategy (trade-off between RAM and speed).\n### Questions for the maintainer\nNone\n";
+    let class = DigClass::parse(trade_off_pick);
+    assert_eq!(class.decide(false), DigDecision::AskMaintainer);
+    assert_eq!(class.decide(true), DigDecision::AutoSettle);
+
+    let freeform_delete = "## Dig\n### Pick\nDelete stale cache files and comment on Jira.\n### Questions for the maintainer\nNone\n";
+    let class = DigClass::parse(freeform_delete);
+    assert_eq!(class.decide(false), DigDecision::AskMaintainer);
+    assert_eq!(class.decide(true), DigDecision::AskMaintainer);
+
+    let explicit_scope_overrides_pick_words = "## Dig\n### Pick\nDelete settled single-item topic after queueing.\n### Questions for the maintainer\nNone\nScope: internal, reversible\n";
+    let class = DigClass::parse(explicit_scope_overrides_pick_words);
+    assert_eq!(class.decide(false), DigDecision::AutoSettle);
+    assert_eq!(class.decide(true), DigDecision::AutoSettle);
+}
+
+#[test]
+fn add_track_text_inserts_or_appends_idempotently() {
+    use prw_dev::topics::add_track_text;
+
+    assert_eq!(
+        add_track_text("# t\n\nState: open. Opened: 2026-12-26\n\nBody.\n", "a").as_deref(),
+        Some("# t\n\nState: open. Opened: 2026-12-26\nTracks: a\n\nBody.\n")
+    );
+    assert_eq!(
+        add_track_text("# t\n\nState: open\nTracks: a\n", "b").as_deref(),
+        Some("# t\n\nState: open\nTracks: a, b\n")
+    );
+    assert_eq!(
+        add_track_text("# t\n\nState: open\nTracks: a, b\n", "b"),
+        None
+    );
+}

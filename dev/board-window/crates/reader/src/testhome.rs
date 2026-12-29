@@ -51,6 +51,53 @@ impl TestHome {
             .unwrap_or(from_home)
     }
 
+    fn host_exe(base_home: &Path) -> Option<PathBuf> {
+        let name = prw_core::session::start::host_exe_name();
+        let mut dirs = Vec::new();
+        if let Some(dev) = std::env::var_os("PR_WATCH_DEV_HOME").filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(dev).join("bin"));
+        }
+        if !base_home.as_os_str().is_empty() {
+            dirs.push(base_home.join(".pr-watch-dev/bin"));
+        }
+        if let Some(real) = DevHome::real_user_home() {
+            dirs.push(real.join(".pr-watch-dev/bin"));
+        }
+        dirs.into_iter()
+            .map(|dir| dir.join(&name))
+            .find(|path| path.is_file())
+    }
+
+    fn link_host_exe(base_home: &Path, dev: &Path) -> Result<(), Error> {
+        let Some(src) = Self::host_exe(base_home) else {
+            return Ok(());
+        };
+        let dest = dev
+            .join("bin")
+            .join(prw_core::session::start::host_exe_name());
+        if dest.is_file() {
+            return Ok(());
+        }
+        if dest.symlink_metadata().is_ok() {
+            let _ = fs::remove_file(&dest);
+        }
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let target = fs::canonicalize(&src).unwrap_or(src);
+        #[cfg(unix)]
+        match std::os::unix::fs::symlink(&target, &dest) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+            Err(err) => Err(err.into()),
+        }
+        #[cfg(not(unix))]
+        {
+            fs::copy(&target, &dest)?;
+            Ok(())
+        }
+    }
+
     fn suite_home(out_dir: &Path) -> Result<(PathBuf, PathBuf), Error> {
         let tag = std::env::var("NEXTEST_RUN_ID")
             .ok()
@@ -77,6 +124,7 @@ impl TestHome {
         let cargo_home = Self::tool_dir("CARGO_HOME", &base_home, ".cargo");
         let rustup_home = Self::tool_dir("RUSTUP_HOME", &base_home, ".rustup");
         let (home, dev) = Self::suite_home(out_dir)?;
+        Self::link_host_exe(&base_home, &dev)?;
         Ok(vec![
             ("CARGO_HOME", cargo_home.display().to_string()),
             ("RUSTUP_HOME", rustup_home.display().to_string()),
