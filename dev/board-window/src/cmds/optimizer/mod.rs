@@ -238,14 +238,22 @@ pub fn open_topic(tools: &Path, topic: &str, text: &str) -> Result<(), Error> {
 }
 
 pub fn open_waiting_topic(tools: &Path, topic: &str, text: &str, brief: &str) -> AddResult {
+    let file = DevHome::of(tools).join(format!("topics/{topic}.md"));
+    let existed = file.exists();
     let queued = open_topic(tools, topic, text).and_then(|()| DigAdd::add(tools, topic, brief));
+    let mut said = match &queued {
+        Ok(()) => format!("opened topic {topic} and queued dig"),
+        Err(why) => why.to_string(),
+    };
+    if queued.is_err() && !existed && file.exists() {
+        if let Err(err) = fs::remove_file(&file) {
+            said = format!("{said}; rollback failed for {}: {err}", file.display());
+        }
+    }
     AddResult {
         ok: queued.is_ok(),
         id: topic.to_string(),
-        said: match queued {
-            Ok(()) => format!("opened topic {topic} and queued dig"),
-            Err(why) => why.to_string(),
-        },
+        said,
     }
 }
 

@@ -2715,3 +2715,81 @@ fn queuedir_run_done_tools_checks_dev_repo_main_instead_of_sibling_app_repo() {
     assert!(!queue_dir.join("parked/app/app-feat.json").exists());
     assert!(!queue_dir.join("app/app-feat.json").exists());
 }
+
+#[test]
+fn fold_retargets_topic_tracks_and_drop_remove_later_promote_ownerless_open_topics() {
+    let w = ready("topic-owners");
+    let topics_dir = prw_dev::cmds::devhome::DevHome::of(&w.q.tools).join("topics");
+    fs::create_dir_all(&topics_dir).unwrap();
+
+    add(&w.q, "part-a", "Part A.");
+    add(&w.q, "part-b", "Part B.");
+    fs::write(
+        topics_dir.join("folded-topic.md"),
+        "# folded-topic\n\nState: open. Opened: 2026-12-26\nTracks: part-a, part-b\n",
+    )
+    .unwrap();
+    let res = call(
+        &w.q,
+        &["fold", "tools", "M", "Merged AB", "part-a", "part-b"],
+    );
+    assert!(res.is_ok(), "{res:?}");
+    let folded_text = fs::read_to_string(topics_dir.join("folded-topic.md")).unwrap();
+    assert!(
+        folded_text.contains("Tracks: merged-ab"),
+        "Tracks must retarget to folded item id: {folded_text}"
+    );
+    assert_eq!(prw_dev::topics::scan(&w.q.tools).bad, Vec::<String>::new());
+
+    add(&w.q, "keep-one", "Keep one.");
+    add(&w.q, "later-one", "Later one.");
+    fs::write(
+        topics_dir.join("later-topic.md"),
+        "# later-topic\n\nState: open. Opened: 2026-12-26\nTracks: keep-one, later-one\n",
+    )
+    .unwrap();
+    assert!(call(&w.q, &["later", "tools", "later-one", "not now"]).is_ok());
+    assert!(
+        fs::read_to_string(topics_dir.join("later-topic.md"))
+            .unwrap()
+            .contains("State: open"),
+        "still has active keep-one"
+    );
+    assert!(call(&w.q, &["later", "tools", "keep-one", "not now"]).is_ok());
+    assert!(
+        fs::read_to_string(topics_dir.join("later-topic.md"))
+            .unwrap()
+            .contains("State: asking"),
+        "last tracked item moved to later must promote open topic"
+    );
+
+    add(&w.q, "drop-one", "Drop one.");
+    fs::write(
+        topics_dir.join("drop-topic.md"),
+        "# drop-topic\n\nState: open. Opened: 2026-12-26\nTracks: drop-one\n",
+    )
+    .unwrap();
+    assert!(call(&w.q, &["drop", "tools", "drop-one", "obsolete"]).is_ok());
+    assert!(
+        fs::read_to_string(topics_dir.join("drop-topic.md"))
+            .unwrap()
+            .contains("State: asking"),
+        "dropped last tracked item must promote open topic"
+    );
+
+    add(&w.q, "remove-one", "Remove one.");
+    assert!(call(&w.q, &["park", "tools", "remove-one", "wait"]).is_ok());
+    fs::write(
+        topics_dir.join("remove-topic.md"),
+        "# remove-topic\n\nState: open. Opened: 2026-12-26\nTracks: remove-one\n",
+    )
+    .unwrap();
+    assert!(call(&w.q, &["remove", "tools", "remove-one", "parked"]).is_ok());
+    assert!(
+        fs::read_to_string(topics_dir.join("remove-topic.md"))
+            .unwrap()
+            .contains("State: asking"),
+        "removed last tracked item must promote open topic"
+    );
+    assert_eq!(prw_dev::topics::scan(&w.q.tools).bad, Vec::<String>::new());
+}

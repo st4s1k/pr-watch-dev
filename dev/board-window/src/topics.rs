@@ -1,8 +1,8 @@
 use crate::cmds::devhome::DevHome;
 use crate::error::IoAt;
 pub use prw_dev_reader::topics::{
-    all, grouped, invalid_states, item_is_active, mode_line, mode_note, open, parse, queue_root,
-    read, scan, state_word, valid_slug, Topic, TopicBucket, TopicScan,
+    all, grouped, has_active_owner, invalid_states, item_is_active, mode_line, mode_note, open,
+    parse, queue_root, read, scan, state_word, valid_slug, Topic, TopicBucket, TopicScan,
 };
 use serde_json::Value;
 use std::fs;
@@ -151,6 +151,94 @@ pub fn add_track(path: &Path, item_id: &str) -> io::Result<bool> {
     };
     fs::write(path, next)?;
     Ok(true)
+}
+
+pub fn retarget_tracks_text(text: &str, from: &[&str], to: &str) -> Option<String> {
+    let target = to.trim().trim_end_matches(".json");
+    if target.is_empty() || from.is_empty() {
+        return None;
+    }
+    let old: Vec<&str> = from
+        .iter()
+        .map(|s| s.trim().trim_end_matches(".json"))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if old.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len() + target.len());
+    let mut changed = false;
+    for raw in text.split_inclusive('\n') {
+        let (line, eol) = split_eol(raw);
+        let trimmed = line.trim_start();
+        if let Some(after) = trimmed.strip_prefix("Tracks:") {
+            let indent = &line[..line.len() - trimmed.len()];
+            let mut next: Vec<String> = Vec::new();
+            let mut line_changed = false;
+            for entry in after
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|s| !s.is_empty())
+            {
+                let norm = entry.trim_end_matches(".json");
+                let mapped = if old.contains(&norm) {
+                    line_changed = true;
+                    target
+                } else {
+                    entry
+                };
+                let mapped_norm = mapped.trim_end_matches(".json");
+                if !next
+                    .iter()
+                    .any(|seen| seen.trim_end_matches(".json") == mapped_norm)
+                {
+                    next.push(mapped.to_string());
+                }
+            }
+            if line_changed {
+                out.push_str(indent);
+                out.push_str("Tracks: ");
+                out.push_str(&next.join(", "));
+                out.push_str(eol);
+                changed = true;
+                continue;
+            }
+        }
+        out.push_str(raw);
+    }
+    changed.then_some(out)
+}
+
+pub fn retarget_tracks(tools: &Path, from: &[&str], to: &str) -> Result<Vec<String>, crate::Error> {
+    let target = to.trim().trim_end_matches(".json");
+    if target.is_empty() || from.is_empty() {
+        return Ok(Vec::new());
+    }
+    let old: Vec<&str> = from
+        .iter()
+        .map(|s| s.trim().trim_end_matches(".json"))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if old.is_empty() {
+        return Ok(Vec::new());
+    }
+    let topics_dir = DevHome::of(tools).join("topics");
+    let mut updated = Vec::new();
+    for topic in all(tools) {
+        if !topic
+            .tracks
+            .iter()
+            .any(|t| old.contains(&t.trim_end_matches(".json")))
+        {
+            continue;
+        }
+        let path = topics_dir.join(format!("{}.md", topic.stem));
+        let text = fs::read_to_string(&path).at(path.display().to_string())?;
+        if let Some(next) = retarget_tracks_text(&text, &old, target) {
+            fs::write(&path, next).at(path.display().to_string())?;
+            updated.push(topic.stem);
+        }
+    }
+    Ok(updated)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -424,7 +512,11 @@ impl DigClass {
     }
 }
 
-pub fn on_item_done(tools: &Path, item_id: &str) -> Result<Vec<String>, crate::Error> {
+pub fn on_item_inactive(
+    tools: &Path,
+    item_id: &str,
+    note: &str,
+) -> Result<Vec<String>, crate::Error> {
     let id = item_id.trim_end_matches(".json");
     if id.is_empty() {
         return Ok(Vec::new());
@@ -444,15 +536,19 @@ pub fn on_item_done(tools: &Path, item_id: &str) -> Result<Vec<String>, crate::E
         {
             continue;
         }
-        if topic.tracks.iter().any(|t| item_is_active(&queue, t)) {
+        if has_active_owner(&queue, &topic) {
             continue;
         }
         let path = topics_dir.join(format!("{}.md", topic.stem));
-        if promote_open(&path, Some("tracked items shipped")).at(path.display().to_string())? {
+        if promote_open(&path, Some(note)).at(path.display().to_string())? {
             promoted.push(topic.stem);
         }
     }
     Ok(promoted)
+}
+
+pub fn on_item_done(tools: &Path, item_id: &str) -> Result<Vec<String>, crate::Error> {
+    on_item_inactive(tools, item_id, "tracked items shipped")
 }
 
 pub fn list(topics: &[Topic]) -> String {

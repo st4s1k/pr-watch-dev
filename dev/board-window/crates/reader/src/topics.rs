@@ -174,7 +174,7 @@ pub fn item_is_active(queue: &Path, id: &str) -> bool {
     })
 }
 
-fn has_active_owner(queue: &Path, topic: &Topic) -> bool {
+pub fn has_active_owner(queue: &Path, topic: &Topic) -> bool {
     has_active_dig(queue, &topic.stem) || topic.tracks.iter().any(|id| item_is_active(queue, id))
 }
 

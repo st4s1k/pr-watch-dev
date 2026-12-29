@@ -221,6 +221,9 @@ impl Fold {
             q.pairs.delete(&Pairs::rel_of("queued", lane, part));
         }
         q.retarget(ids, Some(&id), &format!("folded into {title}"));
+        if let Err(why) = crate::topics::retarget_tracks(&q.tools, ids, &id) {
+            q.say(&format!("topics: {why}"));
+        }
         q.say(&format!(
             "{lane}: folded {} items into {title} by {}",
             ids.len(),

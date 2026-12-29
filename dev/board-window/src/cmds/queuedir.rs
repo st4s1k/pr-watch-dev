@@ -367,11 +367,21 @@ fn change(q: &Queue, how: &str, lane: &str, start: &str, last: &str, more: &str)
             ok(q.retry(lane, &name, last)),
             &format!("retry alone: {title}"),
         ),
-        "later" => saved(
-            q,
-            ok(q.later(lane, &name, last)),
-            &format!("later: {title}"),
-        ),
+        "later" => {
+            let went = saved(
+                q,
+                ok(q.later(lane, &name, last)),
+                &format!("later: {title}"),
+            );
+            if matches!(went, Went::Pushed(_)) {
+                if let Err(why) =
+                    crate::topics::on_item_inactive(&q.tools, &name, "tracked item moved to later")
+                {
+                    q.say(&format!("topics: {why}"));
+                }
+            }
+            went
+        }
         "queue-it" => saved(
             q,
             ok(q.queue_it(lane, &name)),
@@ -379,18 +389,36 @@ fn change(q: &Queue, how: &str, lane: &str, start: &str, last: &str, more: &str)
         ),
         "picture-yes" => picture_yes(q, lane, &name, state, &title),
         "join" => join(q, lane, &name, state, last),
-        "drop" => saved(
-            q,
-            q.drop(lane, &name, last).map(|_| ()),
-            &format!("cut: {title}"),
-        ),
+        "drop" => {
+            let went = saved(
+                q,
+                q.drop(lane, &name, last).map(|_| ()),
+                &format!("cut: {title}"),
+            );
+            if matches!(went, Went::Pushed(_)) {
+                if let Err(why) =
+                    crate::topics::on_item_inactive(&q.tools, &name, "tracked item dropped")
+                {
+                    q.say(&format!("topics: {why}"));
+                }
+            }
+            went
+        }
         _ => {
             let gone = if last == "parked" || state != "queued" {
                 q.remove(lane, &name, "removed")
             } else {
                 q.drop(lane, &name, last).map(|_| ())
             };
-            saved(q, gone, &format!("{last}: {title}"))
+            let went = saved(q, gone, &format!("{last}: {title}"));
+            if matches!(went, Went::Pushed(_)) {
+                if let Err(why) =
+                    crate::topics::on_item_inactive(&q.tools, &name, "tracked item removed")
+                {
+                    q.say(&format!("topics: {why}"));
+                }
+            }
+            went
         }
     }
 }

@@ -205,11 +205,17 @@ fn gone_topic_drops_its_dig() {
 
 #[test]
 fn no_section_twice_parks() {
-    let mut w = Kit::with(&[("a", "waiting")]);
+    let mut w = Kit::with(&[("a", "open")]);
     assert!(step(&mut w));
     assert_eq!((w.digs[0].tries, w.digs[0].state.as_str()), (1, "queued"));
+    assert!(w.promoted.is_empty(), "first try does not promote");
     assert!(step(&mut w));
     assert_eq!((w.digs[0].tries, w.digs[0].state.as_str()), (2, "parked"));
+    assert_eq!(
+        w.promoted,
+        ["a"],
+        "parking a dig promotes its open topic to asking"
+    );
     assert!(!step(&mut w), "a parked dig runs no more");
     assert_eq!(w.ran.len(), 2);
 }
@@ -691,4 +697,27 @@ fn append_fallback_note_keeps_topic_and_records_reason() {
     assert!(text.contains("State: asking"));
     assert!(text.contains("## Auto-settle fallback"));
     assert!(text.contains("- blocker: needs schema choice"));
+}
+
+#[test]
+fn parked_dig_with_promoted_open_topic_passes_topic_owner_scan() {
+    let tools = Tools::new("dig-parked-owner");
+    tools.file(
+        "topics/stalled.md",
+        "# stalled\n\nState: open. Opened: 2026-12-26\n",
+    );
+    tools.file(
+        "queue/digs/stalled.json",
+        r#"{"topic":"stalled","brief":"b","queued":"2026-12-26 10:00","tries":2,"state":"parked"}"#,
+    );
+    assert!(
+        !prw_dev::topics::scan(tools.path()).bad.is_empty(),
+        "parked dig with open topic is flagged before promotion"
+    );
+    let mut real = Real::at(tools.path());
+    real.promote("stalled");
+    assert_eq!(
+        prw_dev::topics::scan(tools.path()).bad,
+        Vec::<String>::new()
+    );
 }

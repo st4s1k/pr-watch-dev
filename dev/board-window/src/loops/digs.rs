@@ -225,6 +225,7 @@ pub fn step(w: &mut dyn DigWorld) -> bool {
     d.state = if parked { Dig::PARKED } else { Dig::QUEUED }.into();
     w.put(&d);
     if parked {
+        w.promote(&d.topic);
         w.say(&format!(
             "dig parked: {} (no \"## Dig\" after {MOST_TRIES} tries)",
             d.topic

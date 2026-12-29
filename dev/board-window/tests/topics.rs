@@ -849,3 +849,54 @@ fn add_track_text_inserts_or_appends_idempotently() {
         None
     );
 }
+
+#[test]
+fn retarget_tracks_replaces_folded_ids_and_dedups() {
+    use prw_dev::topics::retarget_tracks_text;
+
+    assert_eq!(
+        retarget_tracks_text(
+            "# t\n\nState: open\nTracks: one, two, keep\n\nBody.\n",
+            &["one", "two"],
+            "merged"
+        )
+        .as_deref(),
+        Some("# t\n\nState: open\nTracks: merged, keep\n\nBody.\n")
+    );
+    assert_eq!(
+        retarget_tracks_text("# t\n\nState: open\nTracks: keep\n", &["one"], "merged"),
+        None
+    );
+}
+
+#[test]
+fn open_waiting_topic_rolls_back_new_file_when_dig_add_fails_and_keeps_existing() {
+    let w = World::new("open-waiting-rollback");
+    let new_file = w.tools().join("topics/bad-dig.md");
+    let res = prw_dev::cmds::optimizer::open_waiting_topic(
+        &w.tools(),
+        "bad-dig",
+        "# bad-dig\n\nState: open\n",
+        "",
+    );
+    assert!(!res.ok, "empty brief fails DigAdd::add: {}", res.said);
+    assert!(
+        !new_file.exists(),
+        "failed DigAdd::add must roll back newly created State: open topic file"
+    );
+
+    let existing = w.tools().join("topics/already.md");
+    fs::write(&existing, "# already\n\nState: asking\n").unwrap();
+    let res2 = prw_dev::cmds::optimizer::open_waiting_topic(
+        &w.tools(),
+        "already",
+        "# already\n\nState: open\n",
+        "",
+    );
+    assert!(!res2.ok);
+    assert_eq!(
+        fs::read_to_string(&existing).unwrap(),
+        "# already\n\nState: asking\n",
+        "pre-existing topic file must stay untouched on failure"
+    );
+}

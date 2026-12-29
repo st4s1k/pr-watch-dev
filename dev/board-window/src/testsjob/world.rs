@@ -21,7 +21,6 @@ use crate::cmds::testsweep::TestSweep;
 use crate::control::holds::Holds;
 use crate::control::id_of;
 use crate::control::runners::{LoopSessions, TESTS};
-use crate::error::IoAt;
 use crate::loops::cmd::LoopCmd;
 use crate::loops::pass::Pass;
 use crate::reader::releases::newest_release;
@@ -250,15 +249,7 @@ impl SystemsWorld for Real {
     }
 
     fn open_topic(&mut self, topic: &str, text: &str, brief: &str) -> (bool, String) {
-        let file = DevHome::of(&self.ship.q.tools).join(format!("topics/{topic}.md"));
-        let before = fs::read_to_string(&file).ok();
         let added = open_waiting_topic(&self.ship.q.tools, topic, text, brief);
-        if !added.ok {
-            let _ = match before {
-                Some(old) => put_unique(&file, &old),
-                None => fs::remove_file(&file).at("topic file"),
-            };
-        }
         (added.ok, added.said)
     }
 
