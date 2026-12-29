@@ -697,7 +697,8 @@ impl Real {
 
     fn tree_at(&self, dir: &Path, sha: &str) -> bool {
         if dir.is_dir() {
-            return self
+            let prev = crate::watchdog::branches::current_local_branch(dir);
+            let ok = self
                 .q
                 .branch
                 .run(dir, &["checkout", "-q", "-f", "--detach", sha], "")
@@ -707,6 +708,16 @@ impl Real {
                     .branch
                     .run(dir, &["reset", "-q", "--hard", sha], "")
                     .ok();
+            if ok {
+                if let Some(branch) = prev {
+                    crate::watchdog::branches::delete_local_if_unused(
+                        &self.q.branch.repo,
+                        &self.state(""),
+                        &branch,
+                    );
+                }
+            }
+            return ok;
         }
         self.add_detached_tree(dir, sha)
     }

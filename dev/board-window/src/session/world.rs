@@ -1022,6 +1022,16 @@ impl Sessions for Real {
         Some((parent, message.to_string()))
     }
 
+    fn cloud_drop_branch(&self, branch: &str) {
+        if branch.is_empty() || crate::watchdog::branches::is_fixed_remote_slot(branch) {
+            return;
+        }
+        self.ship
+            .q
+            .branch
+            .run(&self.dir, &["push", "-q", "origin", "--delete", branch], "");
+    }
+
     fn cloud_blocked(&self, why: &str) {
         files::say(
             self.tools(),

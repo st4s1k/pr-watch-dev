@@ -246,7 +246,9 @@ impl<'a> ActionsClient<'a> {
             .find(|r| r["status"] != "completed")
             .and_then(id_of)
         {
-            return self.watch_run(&active, log_path, stopped);
+            let out = self.watch_run(&active, log_path, stopped);
+            self.delete_release_branch();
+            return out;
         }
         let old: Vec<String> = runs.iter().filter_map(id_of).collect();
         if !old.is_empty() {

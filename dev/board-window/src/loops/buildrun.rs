@@ -169,6 +169,7 @@ impl<'a> Run<'a> {
 
     fn forget_next(&mut self, built: &str, item: &str, text: &str, why: &str) {
         self.drop_next(built, item, text, why);
+        self.git.cleanup_branch();
         self.base.clear();
         self.start.clear();
         self.keep_item.clear();
@@ -201,6 +202,7 @@ impl<'a> Run<'a> {
                     self.pass.say(&line);
                 }
                 if !on_it {
+                    self.git.cleanup_branch();
                     self.base.clear();
                     self.start.clear();
                 }
@@ -214,6 +216,7 @@ impl<'a> Run<'a> {
             }
             "parked" => {
                 if !on_it {
+                    self.git.cleanup_branch();
                     self.base.clear();
                     self.start.clear();
                 }

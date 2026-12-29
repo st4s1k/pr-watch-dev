@@ -78,6 +78,16 @@ pub trait CiWorld {
 pub struct CiCheck;
 
 impl CiCheck {
+    pub fn is_slot_branch(branch: &str) -> bool {
+        branch == TRAIN_BRANCH || branch == SHIP_BRANCH || OWN_BRANCHES.contains(&branch)
+    }
+
+    pub fn cleanup_dynamic(w: &dyn CiWorld, branch: &str) {
+        if !Self::is_slot_branch(branch) && !branch.is_empty() && branch != "main" {
+            let _ = w.push_ref("", branch);
+        }
+    }
+
     pub fn checked_ref_of(sha: &str) -> String {
         format!("refs/ci-checked/{}", short(sha))
     }
@@ -117,6 +127,7 @@ impl CiCheck {
     pub fn own_look(w: &dyn CiWorld, run: &mut CiRun) -> Option<CiOutcome> {
         let outcome = run.look(w)?;
         Self::record(w, run.sha(), &outcome);
+        Self::cleanup_dynamic(w, run.branch());
         Some(outcome)
     }
 

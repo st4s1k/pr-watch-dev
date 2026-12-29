@@ -16,4 +16,5 @@ pub trait Git {
     fn touched(&self, from: &str, to: &str, paths: &[String]) -> Option<Vec<String>>;
     fn read(&self, path: &str) -> String;
     fn write(&self, path: &str, text: &str);
+    fn cleanup_branch(&self) {}
 }

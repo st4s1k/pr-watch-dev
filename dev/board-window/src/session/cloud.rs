@@ -73,6 +73,7 @@ impl Cloud {
             waited += LOOK_SECONDS;
         };
         state.write(&format!("{answer}.cloud"), "");
+        sessions.cloud_drop_branch(&t.branch);
         (end, peak)
     }
 

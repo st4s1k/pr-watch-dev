@@ -419,14 +419,25 @@ impl<'a> TrainReal<'a> {
                 return false;
             }
         }
+        let prev = crate::watchdog::branches::current_local_branch(&dir);
         let branch = &self.real.q.branch;
         branch.run(&dir, &["cherry-pick", "--abort"], "");
         branch.run(&dir, &["rebase", "--abort"], "");
-        branch
+        let ok = branch
             .run(&dir, &["checkout", "-q", "-f", "--detach", base], "")
             .ok()
             && branch.run(&dir, &["reset", "-q", "--hard", base], "").ok()
-            && branch.run(&dir, &CLEAN_IGNORED, "").ok()
+            && branch.run(&dir, &CLEAN_IGNORED, "").ok();
+        if ok {
+            if let Some(prev_branch) = prev {
+                crate::watchdog::branches::delete_local_if_unused(
+                    &self.real.q.branch.repo,
+                    &self.real.state(""),
+                    &prev_branch,
+                );
+            }
+        }
+        ok
     }
 
     fn dev_checked(&self, sha: &str, files: Option<&[String]>) -> DevEnd {

@@ -383,7 +383,15 @@ impl ToolsTree {
     }
 
     pub fn drop_tree(&self, branch: &str) {
-        let (repo, tree) = (self.ship.borrow().q.branch.repo.clone(), self.tree());
+        let prev = if !branch.is_empty() && self.tree().is_dir() {
+            self.branch_now()
+        } else {
+            String::new()
+        };
+        let (repo, state, tree) = {
+            let ship = self.ship.borrow();
+            (ship.q.branch.repo.clone(), ship.state(""), self.tree())
+        };
         let path = tree.display().to_string();
         self.git(&repo, &["worktree", "unlock", &path]);
         if tree.is_dir() && !self.ok(&repo, &["worktree", "remove", "--force", &path]) {
@@ -392,6 +400,9 @@ impl ToolsTree {
         self.git(&repo, &["worktree", "prune"]);
         if !branch.is_empty() {
             self.delete_branch(branch);
+            if !prev.is_empty() && prev != branch {
+                crate::watchdog::branches::delete_local_if_unused(&repo, &state, &prev);
+            }
         }
     }
 

@@ -107,6 +107,7 @@ impl<'a> Watch<'a> {
             self.guarded("target net", || self.health.target_net());
             self.guarded("sonar net", || self.health.sonar_net());
             self.guarded("gcp idle", || self.health.gcp_idle());
+            self.guarded("branch hygiene", || self.health.branch_net());
             self.guarded("github alerts", || self.releases.alerts_poll());
             self.guarded("spend now", || {
                 let now = self.clock.seconds() * 1000;

@@ -26,6 +26,7 @@ mod artifact;
 mod autoscale;
 mod batch;
 mod boardwindow;
+mod branches;
 mod brokentests;
 mod bugitems;
 mod buildloop;

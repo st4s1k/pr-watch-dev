@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 pub const ARGS: &str = "<version> --out <folder> [--trial]";
 pub const HELP: &str = "the files of a release built by GitHub from this checkout's HEAD: HEAD goes to the branch release-build/cut (through the pre-push strings check), release-build.yml is dispatched on it with the version, and the run's files are fetched into <folder>, each checked against its .sha256. The window app's symbol table of that build takes the place of the one in this checkout's target/; without it none is left there, and the files still count. The branch is always removed; a stop, or 90 minutes, cancels the run. Only while the repo variable RELEASE_BUILDS is on; --trial runs without that switch, on the branch release-build/trial. It publishes nothing.\nLast line: what was fetched, or why not. Exit 0 the files are there, 3 nothing was sent (the switch), 1 GitHub did not build them and <folder> holds none, 128 and the signal's number after a stop.";
 pub const BRANCH_PREFIX: &str = "release-build/";
+pub const TRIAL_BRANCH: &str = "release-build/trial";
 pub const WORKFLOW: &str = "release-build.yml";
 const FILES: &str = "release-files";
 const APP_SYMBOLS: &str = "app-symbols";

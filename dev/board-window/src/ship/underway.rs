@@ -43,12 +43,15 @@ impl<W: Deref<Target: CiWorld + Sized>> UnderWay<W> {
         let mut under_way = Self { world, run, span };
         match under_way.follow(stop, CiRun::begin) {
             Ok(Ok(())) => Ok(under_way),
-            Ok(Err(why)) => Err(Self::unavailable(
-                &*under_way.world,
-                &under_way.span,
-                sha,
-                &why,
-            )),
+            Ok(Err(why)) => {
+                CiCheck::cleanup_dynamic(&*under_way.world, under_way.run.branch());
+                Err(Self::unavailable(
+                    &*under_way.world,
+                    &under_way.span,
+                    sha,
+                    &why,
+                ))
+            }
             Err(RunCancelled) => Err(NotStarted::Cancelled),
         }
     }
@@ -80,6 +83,7 @@ impl<W: Deref<Target: CiWorld + Sized>> UnderWay<W> {
 
     fn end(&mut self) {
         self.run.cancel(&*self.world);
+        CiCheck::cleanup_dynamic(&*self.world, self.run.branch());
         self.span.record("result", "cancelled");
     }
 
@@ -110,6 +114,7 @@ impl<W: Deref<Target: CiWorld + Sized>> CiUnderWay for UnderWay<W> {
         self.run.wait_from_now(&*self.world);
         let outcome = self.follow(stop, CiRun::look)?;
         Self::settle(&*self.world, &self.span, self.run.sha(), &outcome);
+        CiCheck::cleanup_dynamic(&*self.world, self.run.branch());
         Ok(outcome)
     }
 

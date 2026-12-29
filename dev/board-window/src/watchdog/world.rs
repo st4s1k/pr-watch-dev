@@ -506,6 +506,10 @@ impl Health for Real {
     fn gcp_idle(&self) {
         GcpIdle::tick(&RealGcpIdle::at(&self.tools, false));
     }
+
+    fn branch_net(&self) {
+        crate::watchdog::branches::BranchHygiene::run_all(&self.tools);
+    }
 }
 
 fn is_cmd(command: &str, name: &str) -> bool {

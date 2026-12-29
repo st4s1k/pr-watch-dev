@@ -123,8 +123,15 @@ impl CiWorld for RealCi<'_> {
     }
 
     fn push_ref(&self, sha: &str, branch: &str) -> Result<(), Error> {
-        let target = format!("{sha}:refs/heads/{branch}");
         let git = &self.real.q.branch;
+        if sha.is_empty() {
+            let ran = git.run(&git.repo, &["push", "-q", "origin", "--delete", branch], "");
+            if ran.ok() || ran.stderr.contains("remote ref does not exist") {
+                return Ok(());
+            }
+            return Err(Error::Refused(ran.refusal()));
+        }
+        let target = format!("{sha}:refs/heads/{branch}");
         let ran = git.run(&git.repo, &["push", "-q", "origin", &target, "--force"], "");
         if ran.ok() {
             Ok(())

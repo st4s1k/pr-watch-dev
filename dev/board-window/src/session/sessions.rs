@@ -30,6 +30,7 @@ pub trait Sessions {
     fn cloud_tip(&self, _branch: &str) -> Option<(String, String)> {
         None
     }
+    fn cloud_drop_branch(&self, _branch: &str) {}
     fn cloud_blocked(&self, _why: &str) {}
     fn usage(&self, sids: &[String]) -> String;
 }

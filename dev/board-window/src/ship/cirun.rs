@@ -81,6 +81,10 @@ impl CiRun {
         &self.sha
     }
 
+    pub fn branch(&self) -> &str {
+        &self.branch
+    }
+
     pub fn begin(&mut self, w: &dyn CiWorld) -> Option<Result<(), Error>> {
         if self.tries == 0 {
             return Some(Ok(()));

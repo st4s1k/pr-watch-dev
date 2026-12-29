@@ -52,6 +52,7 @@ pub struct Real {
     pub ship: RefCell<Ship>,
     how: How,
     worker: RefCell<Worker>,
+    pushed_remote: RefCell<Vec<String>>,
 }
 
 pub struct PassRef<'a>(pub &'a RefCell<Pass>);
@@ -110,7 +111,30 @@ impl Real {
             worker: RefCell::new(Worker::new(claims, count)),
             ship: RefCell::new(ship),
             how,
+            pushed_remote: RefCell::new(Vec::new()),
         }
+    }
+
+    fn drop_pushed_remotes(&self) {
+        let branches: Vec<String> = self.pushed_remote.borrow_mut().drain(..).collect();
+        if branches.is_empty() {
+            return;
+        }
+        let repo = self.ship.borrow().q.branch.repo.clone();
+        for branch in branches {
+            self.git(&repo, &["push", "-q", "origin", "--delete", &branch]);
+        }
+    }
+
+    fn delete_prev_local(&self, prev: Option<String>) {
+        let Some(branch) = prev else {
+            return;
+        };
+        let (repo, state) = {
+            let ship = self.ship.borrow();
+            (ship.q.branch.repo.clone(), ship.state(""))
+        };
+        crate::watchdog::branches::delete_local_if_unused(&repo, &state, &branch);
     }
 
     fn folder(&self) -> String {
@@ -238,7 +262,11 @@ impl Git for Real {
     fn set_aside(&self, base: &str) {
         let dev = self.dev_dir();
         if self.may_leave() {
-            self.git(&dev, &["checkout", "-q", "--detach", base]);
+            let prev = crate::watchdog::branches::current_local_branch(&dev);
+            if self.git(&dev, &["checkout", "-q", "--detach", base]).ok() {
+                self.delete_prev_local(prev);
+            }
+            self.drop_pushed_remotes();
         }
     }
 
@@ -256,6 +284,10 @@ impl Git for Real {
 
     fn write(&self, path: &str, text: &str) {
         LaneStart(&self.ship.borrow()).write(path, text);
+    }
+
+    fn cleanup_branch(&self) {
+        self.drop_pushed_remotes();
     }
 }
 
@@ -304,7 +336,14 @@ impl BuildCloud for Real {
 
     fn push_branch(&self, branch: &str) -> bool {
         let repo = self.ship.borrow().q.branch.repo.clone();
-        self.git(&repo, &["push", "origin", branch]).ok()
+        let ok = self.git(&repo, &["push", "origin", branch]).ok();
+        if ok && !crate::watchdog::branches::is_fixed_remote_slot(branch) {
+            let mut pushed = self.pushed_remote.borrow_mut();
+            if !pushed.iter().any(|b| b == branch) {
+                pushed.push(branch.to_string());
+            }
+        }
+        ok
     }
 
     fn cloud_prompt(&self) -> String {
@@ -566,10 +605,14 @@ impl BuildShip for Real {
             .stdout
             .trim()
             .is_empty()
-            || !self.git(&dev, &["checkout", "-q", "--detach", sha]).ok()
         {
             return None;
         }
+        let prev = crate::watchdog::branches::current_local_branch(&dev);
+        if !self.git(&dev, &["checkout", "-q", "--detach", sha]).ok() {
+            return None;
+        }
+        self.delete_prev_local(prev);
         let tools = self.ship.borrow().q.tools.clone();
         let log = DevHome::of(&tools)
             .join("sessions")

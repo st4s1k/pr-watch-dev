@@ -17,4 +17,5 @@ pub trait Health {
     fn orphan_net(&self);
     fn sonar_net(&self);
     fn gcp_idle(&self) {}
+    fn branch_net(&self) {}
 }
