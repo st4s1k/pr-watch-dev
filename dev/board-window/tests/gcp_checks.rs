@@ -156,6 +156,7 @@ impl SshTransport for FakeSsh {
 struct FakeCiEnv {
     dir: PathBuf,
     kind: Option<RepoKind>,
+    sibling_sha: String,
     files: Vec<String>,
     now: AtomicI64,
     pushes: Mutex<Vec<(String, String, String)>>,
@@ -168,6 +169,7 @@ impl FakeCiEnv {
         Self {
             dir,
             kind: Some(RepoKind::App),
+            sibling_sha: "cafebabe98765432".to_string(),
             files,
             now: AtomicI64::new(now),
             pushes: Mutex::new(Vec::new()),
@@ -200,6 +202,25 @@ impl GcpCiEnv for FakeCiEnv {
     }
 
     fn push_ssh(
+        &self,
+        _ssh_cmd: &str,
+        remote_url: &str,
+        sha: &str,
+        branch: &str,
+    ) -> Result<(), GcpError> {
+        self.pushes.lock().unwrap().push((
+            remote_url.to_string(),
+            sha.to_string(),
+            branch.to_string(),
+        ));
+        Ok(())
+    }
+
+    fn app_sibling_sha(&self) -> Result<String, GcpError> {
+        Ok(self.sibling_sha.clone())
+    }
+
+    fn push_app_sibling_ssh(
         &self,
         _ssh_cmd: &str,
         remote_url: &str,
@@ -483,7 +504,10 @@ fn watchdog_idle_tick_stops_after_idle_minutes_or_stop_all_and_updates_spend() {
 
 struct FakeRemoteWorld {
     dir: PathBuf,
+    kind: RepoKind,
+    sibling_sha: String,
     now: i64,
+    pushes: Mutex<Vec<(String, String)>>,
     local_calls: Mutex<Vec<Vec<String>>>,
 }
 
@@ -493,7 +517,7 @@ impl RemoteCargoWorld for FakeRemoteWorld {
     }
 
     fn repo_kind(&self) -> Option<RepoKind> {
-        Some(RepoKind::App)
+        Some(self.kind)
     }
 
     fn head_sha(&self) -> Result<String, GcpError> {
@@ -504,7 +528,28 @@ impl RemoteCargoWorld for FakeRemoteWorld {
         Ok(b"diff --git a/a b/a\n".to_vec())
     }
 
-    fn push_head(&self, _ssh_cmd: &str, _remote_url: &str, _sha: &str) -> Result<(), GcpError> {
+    fn push_head(&self, _ssh_cmd: &str, remote_url: &str, sha: &str) -> Result<(), GcpError> {
+        self.pushes
+            .lock()
+            .unwrap()
+            .push((remote_url.to_string(), sha.to_string()));
+        Ok(())
+    }
+
+    fn app_sibling_sha(&self) -> Result<String, GcpError> {
+        Ok(self.sibling_sha.clone())
+    }
+
+    fn push_app_sibling(
+        &self,
+        _ssh_cmd: &str,
+        remote_url: &str,
+        sha: &str,
+    ) -> Result<(), GcpError> {
+        self.pushes
+            .lock()
+            .unwrap()
+            .push((remote_url.to_string(), sha.to_string()));
         Ok(())
     }
 
@@ -537,7 +582,10 @@ fn remote_cargo_uses_vm_when_enabled_and_falls_back_to_local_when_disabled_unrea
 
     let world = FakeRemoteWorld {
         dir: dir.clone(),
+        kind: RepoKind::App,
+        sibling_sha: "cafebabe98765432".to_string(),
         now,
+        pushes: Mutex::new(Vec::new()),
         local_calls: Mutex::new(Vec::new()),
     };
     let client = FakeGcpClient::running("34.120.2.9");
@@ -581,7 +629,7 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
     use prw_dev::ship::gcpci::PROVISIONING_EXIT;
 
     let checks = Checks::of(&["crates/core/src/lib.rs".to_string()]);
-    let script = GcpCi::check_script(RepoKind::App, "1234567890abcdef", &checks);
+    let script = GcpCi::check_script(RepoKind::App, "1234567890abcdef", None, &checks);
     assert!(script.contains(
         "trap 'touch /var/lib/prw-check/heartbeat; rm -rf /var/lib/prw-check/work/1234567' EXIT"
     ));
@@ -606,6 +654,7 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
     let remote_script = RemoteCargo::remote_script(
         RepoKind::App,
         "1234567890abcdef",
+        None,
         &["check".to_string()],
         true,
     );
@@ -647,4 +696,173 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
         matches!(outcome, CiOutcome::Unavailable(ref why) if why.contains("provisioning")),
         "expected CiOutcome::Unavailable while VM provisions, saw {outcome:?}"
     );
+}
+
+#[test]
+fn gcp_ci_and_remote_cargo_for_dev_push_sibling_pr_watch_and_build_session_host() {
+    use prw_dev::ship::cargo::Checks;
+
+    let dir = temp_dir("dev-sibling");
+    let cfg = GcpVmConfig {
+        enabled: true,
+        project: "prw-test".to_string(),
+        monthly_cap_usd: 80.0,
+        ..GcpVmConfig::default()
+    };
+    cfg.save(&dir).unwrap();
+
+    let mut env = FakeCiEnv::new(
+        dir.clone(),
+        vec!["dev/board-window/src/lib.rs".to_string()],
+        1_798_243_200,
+    );
+    env.kind = Some(RepoKind::Dev);
+    let client = FakeGcpClient::running("34.120.2.9");
+    let ssh = FakeSsh::ok(0, "all green\n", "");
+
+    let outcome = GcpCi::run_check(&env, &client, &ssh, "deadbeef12345678", &|| false);
+    assert_eq!(
+        outcome,
+        CiOutcome::Green {
+            tree: "tree1234567890".to_string()
+        }
+    );
+
+    let pushes = env.pushes.lock().unwrap().clone();
+    assert_eq!(pushes.len(), 2);
+    assert_eq!(
+        pushes[0],
+        (
+            "ssh://prw@34.120.2.9/var/lib/prw-check/pr-watch-dev.git".to_string(),
+            "deadbeef12345678".to_string(),
+            "check/deadbee".to_string(),
+        )
+    );
+    assert_eq!(
+        pushes[1],
+        (
+            "ssh://prw@34.120.2.9/var/lib/prw-check/pr-watch.git".to_string(),
+            "cafebabe98765432".to_string(),
+            "check/cafebab".to_string(),
+        )
+    );
+
+    let checks = Checks::of(&["dev/board-window/src/lib.rs".to_string()]);
+    let script = GcpCi::check_script(
+        RepoKind::Dev,
+        "deadbeef12345678",
+        Some("cafebabe98765432"),
+        &checks,
+    );
+    assert!(!script.contains("archive"));
+    assert!(script.contains(
+        "trap 'touch /var/lib/prw-check/heartbeat; rm -rf /var/lib/prw-check/work/deadbee' EXIT"
+    ));
+    assert!(script.contains(
+        "git clone -q --shared --no-checkout /var/lib/prw-check/pr-watch-dev.git /var/lib/prw-check/work/deadbee/pr-watch-dev && git -C /var/lib/prw-check/work/deadbee/pr-watch-dev checkout -q --detach deadbeef12345678"
+    ));
+    assert!(script.contains(
+        "git clone -q --shared --no-checkout /var/lib/prw-check/pr-watch.git /var/lib/prw-check/work/deadbee/pr-watch && git -C /var/lib/prw-check/work/deadbee/pr-watch checkout -q --detach cafebabe98765432"
+    ));
+    assert!(script.contains("cd /var/lib/prw-check/work/deadbee/pr-watch-dev"));
+    assert!(script.contains(
+        "cargo clippy --manifest-path dev/board-window/Cargo.toml --lib --bins -- -D warnings"
+    ));
+    let build_pos = script
+        .find(
+            "cargo build --manifest-path ../pr-watch/Cargo.toml -p prw-host --bin pr-watch-session",
+        )
+        .expect("builds pr-watch-session from sibling pr-watch");
+    let install_pos = script
+        .find("install -m 755 \"$CARGO_TARGET_DIR/debug/pr-watch-session\" \"$HOME/.pr-watch-dev/bin/pr-watch-session\"")
+        .expect("installs pr-watch-session from CARGO_TARGET_DIR");
+    let nextest_pos = script
+        .find("cargo nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml")
+        .expect("runs board nextest");
+    assert!(build_pos < install_pos);
+    assert!(install_pos < nextest_pos);
+
+    let remote_world = FakeRemoteWorld {
+        dir,
+        kind: RepoKind::Dev,
+        sibling_sha: "cafebabe98765432".to_string(),
+        now: 1_798_243_200,
+        pushes: Mutex::new(Vec::new()),
+        local_calls: Mutex::new(Vec::new()),
+    };
+    let remote_ssh = FakeSsh::ok(0, "ok\n", "");
+    let remote_out = RemoteCargo::run(
+        &remote_world,
+        &client,
+        &remote_ssh,
+        &[
+            "check".to_string(),
+            "--manifest-path".to_string(),
+            "dev/board-window/Cargo.toml".to_string(),
+        ],
+    );
+    assert!(remote_out.used_remote);
+    assert_eq!(
+        remote_world.pushes.lock().unwrap().clone(),
+        vec![
+            (
+                "ssh://prw@34.120.2.9/var/lib/prw-check/pr-watch-dev.git".to_string(),
+                "1234567890abcdef".to_string(),
+            ),
+            (
+                "ssh://prw@34.120.2.9/var/lib/prw-check/pr-watch.git".to_string(),
+                "cafebabe98765432".to_string(),
+            ),
+        ]
+    );
+    let remote_script = remote_ssh.commands.lock().unwrap()[0].clone();
+    assert!(!remote_script.contains("archive"));
+    assert!(remote_script.contains(
+        "trap 'touch /var/lib/prw-check/heartbeat; rm -rf /var/lib/prw-check/work/rc-1234567' EXIT"
+    ));
+    assert!(remote_script.contains(
+        "git clone -q --shared --no-checkout /var/lib/prw-check/pr-watch-dev.git /var/lib/prw-check/work/rc-1234567/pr-watch-dev && git -C /var/lib/prw-check/work/rc-1234567/pr-watch-dev checkout -q --detach 1234567890abcdef"
+    ));
+    assert!(remote_script.contains(
+        "git clone -q --shared --no-checkout /var/lib/prw-check/pr-watch.git /var/lib/prw-check/work/rc-1234567/pr-watch && git -C /var/lib/prw-check/work/rc-1234567/pr-watch checkout -q --detach cafebabe98765432"
+    ));
+    assert!(remote_script.contains("cd /var/lib/prw-check/work/rc-1234567/pr-watch-dev"));
+    assert!(remote_script.contains("git apply --allow-empty -"));
+}
+
+#[test]
+fn resolve_app_sha_prefers_origin_main_and_falls_back_to_head() {
+    use std::process::Command;
+
+    let dir = temp_dir("resolve-app-sha");
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    run_git(&["init", "-q", "-b", "main"]);
+    run_git(&["config", "user.name", "Test"]);
+    run_git(&["config", "user.email", "test@example.invalid"]);
+    fs::write(dir.join("a.txt"), "one\n").unwrap();
+    run_git(&["add", "a.txt"]);
+    run_git(&["commit", "-q", "-m", "first"]);
+    let first = run_git(&["rev-parse", "HEAD"]);
+    assert_eq!(GcpCi::resolve_app_sha(&dir).unwrap(), first);
+
+    fs::write(dir.join("a.txt"), "two\n").unwrap();
+    run_git(&["add", "a.txt"]);
+    run_git(&["commit", "-q", "-m", "second"]);
+    let second = run_git(&["rev-parse", "HEAD"]);
+    run_git(&["update-ref", "refs/remotes/origin/main", &first]);
+    assert_ne!(first, second);
+    assert_eq!(GcpCi::resolve_app_sha(&dir).unwrap(), first);
 }

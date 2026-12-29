@@ -128,6 +128,28 @@ impl SystemSsh {
         set_mode(known_hosts_path, 0o600)?;
         Ok(())
     }
+
+    pub fn push_git_ref(
+        repo: &Path,
+        ssh_cmd: &str,
+        remote_url: &str,
+        sha: &str,
+        branch: &str,
+    ) -> Result<(), GcpError> {
+        let refspec = format!("{sha}:refs/heads/{branch}");
+        let out = Command::new("git")
+            .current_dir(repo)
+            .env("GIT_SSH_COMMAND", ssh_cmd)
+            .args(["push", "-q", "--force", remote_url, &refspec])
+            .output()?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(GcpError::Ssh(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            ))
+        }
+    }
 }
 
 impl SshTransport for SystemSsh {

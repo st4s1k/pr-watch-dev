@@ -19,6 +19,7 @@ use crate::gcp::ssh::{SshPaths, SshTransport, SystemSsh, SSH_USER};
 use crate::gcp::state::{GcpVmState, VmStatus};
 use crate::gcp::{GcpError, SystemClock};
 use crate::githubrun::{COPY, DEV_COPY};
+use crate::program::Program;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -67,6 +68,14 @@ pub trait GcpCiEnv {
         sha: &str,
         branch: &str,
     ) -> Result<(), GcpError>;
+    fn app_sibling_sha(&self) -> Result<String, GcpError>;
+    fn push_app_sibling_ssh(
+        &self,
+        ssh_cmd: &str,
+        remote_url: &str,
+        sha: &str,
+        branch: &str,
+    ) -> Result<(), GcpError>;
     fn record_checked(&self, sha: &str, tree: &str) -> bool;
     fn say(&self, line: &str);
     fn sleep(&self, secs: u64);
@@ -90,21 +99,75 @@ impl GcpCi {
         SpendGuard::check_budget(&state, &cfg, now_secs).is_ok()
     }
 
-    pub fn check_script(kind: RepoKind, sha: &str, checks: &Checks) -> String {
+    pub fn sibling_app_repo(tools: &Path) -> Result<PathBuf, GcpError> {
+        Program::shared_app_repo(tools)
+            .ok_or_else(|| GcpError::NotConfigured("sibling pr-watch repo not found".to_string()))
+    }
+
+    pub fn resolve_app_sha(repo: &Path) -> Result<String, GcpError> {
+        for rev in ["origin/main", "HEAD"] {
+            let out = Command::new("git")
+                .current_dir(repo)
+                .args(["rev-parse", "--verify", "--quiet", rev])
+                .output()?;
+            if out.status.success() {
+                let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !sha.is_empty() {
+                    return Ok(sha);
+                }
+            }
+        }
+        Err(GcpError::Ssh(format!(
+            "cannot resolve origin/main or HEAD in {}",
+            repo.display()
+        )))
+    }
+
+    pub fn checkout_workspace(
+        kind: RepoKind,
+        run_dir: &str,
+        sha: &str,
+        app_sha: Option<&str>,
+    ) -> Vec<String> {
+        match kind {
+            RepoKind::App => vec![
+                format!("rm -rf {run_dir} && mkdir -p {REMOTE_ROOT}/work"),
+                checkout_snippet(REMOTE_REPO_APP, run_dir, sha),
+                format!("cd {run_dir}"),
+            ],
+            RepoKind::Dev => {
+                let sibling_sha = app_sha.unwrap_or("HEAD");
+                let dev_dir = format!("{run_dir}/pr-watch-dev");
+                let app_dir = format!("{run_dir}/pr-watch");
+                vec![
+                    format!("rm -rf {run_dir} && mkdir -p {run_dir}"),
+                    checkout_snippet(REMOTE_REPO_DEV, &dev_dir, sha),
+                    checkout_snippet(REMOTE_REPO_APP, &app_dir, sibling_sha),
+                    format!("cd {dev_dir}"),
+                ]
+            }
+        }
+    }
+
+    pub fn check_script(
+        kind: RepoKind,
+        sha: &str,
+        app_sha: Option<&str>,
+        checks: &Checks,
+    ) -> String {
         let short_sha = short(sha);
-        let remote_repo = kind.remote_repo();
-        let work_dir = format!("{REMOTE_ROOT}/work/{short_sha}");
+        let run_dir = format!("{REMOTE_ROOT}/work/{short_sha}");
         let mut steps: Vec<String> = vec![
             format!("touch {REMOTE_HEARTBEAT}"),
-            format!("trap 'touch {REMOTE_HEARTBEAT}; rm -rf {work_dir}' EXIT"),
+            format!("trap 'touch {REMOTE_HEARTBEAT}; rm -rf {run_dir}' EXIT"),
             format!("export PATH=\"$HOME/.cargo/bin:{REMOTE_STUBS_DIR}:$PATH\""),
             format!(
                 "if ! cargo fmt --version >/dev/null 2>&1 || ! cargo clippy --version >/dev/null 2>&1 || ! cargo nextest --version >/dev/null 2>&1; then echo 'GCP VM toolchain still provisioning' >&2; exit {PROVISIONING_EXIT}; fi"
             ),
             stubs_setup_snippet(),
-            format!("rm -rf {work_dir} && mkdir -p {REMOTE_ROOT}/work"),
-            checkout_snippet(remote_repo, &work_dir, sha),
-            format!("cd {work_dir}"),
+        ];
+        steps.extend(Self::checkout_workspace(kind, &run_dir, sha, app_sha));
+        steps.extend([
             format!("export CARGO_TARGET_DIR={REMOTE_TARGET_DIR}"),
             "export CARGO_INCREMENTAL=0".to_string(),
             "export CARGO_BUILD_JOBS=8".to_string(),
@@ -113,7 +176,7 @@ impl GcpCi {
             "export CC_x86_64_pc_windows_msvc=/usr/bin/true".to_string(),
             "export CXX_x86_64_pc_windows_msvc=/usr/bin/true".to_string(),
             format!("export AR_x86_64_pc_windows_msvc={REMOTE_STUBS_DIR}/ar"),
-        ];
+        ]);
         match kind {
             RepoKind::App => {
                 if checks.app {
@@ -139,9 +202,24 @@ impl GcpCi {
             }
             RepoKind::Dev => {
                 steps.push(
-                    "cargo fmt --manifest-path dev/board-window/Cargo.toml --check".to_string(),
+                    "cargo fmt --manifest-path dev/board-window/Cargo.toml --all --check"
+                        .to_string(),
+                );
+                steps.push(
+                    "cargo clippy --manifest-path dev/board-window/Cargo.toml --lib --bins -- -D warnings"
+                        .to_string(),
                 );
                 steps.push("cargo clippy --manifest-path dev/board-window/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used".to_string());
+                steps.push(format!("touch {REMOTE_HEARTBEAT}"));
+                steps.push(
+                    "cargo build --manifest-path ../pr-watch/Cargo.toml -p prw-host --bin pr-watch-session"
+                        .to_string(),
+                );
+                steps.push("mkdir -p \"$HOME/.pr-watch-dev/bin\"".to_string());
+                steps.push(
+                    "install -m 755 \"$CARGO_TARGET_DIR/debug/pr-watch-session\" \"$HOME/.pr-watch-dev/bin/pr-watch-session\""
+                        .to_string(),
+                );
                 steps.push(format!("touch {REMOTE_HEARTBEAT}"));
                 steps.push(
                     "cargo nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml"
@@ -151,6 +229,9 @@ impl GcpCi {
                     if *dir != "dev/board-window" {
                         steps.push(format!(
                             "cargo fmt --manifest-path {dir}/Cargo.toml --check"
+                        ));
+                        steps.push(format!(
+                            "cargo clippy --manifest-path {dir}/Cargo.toml --lib --bins -- -D warnings"
                         ));
                         steps.push(format!("cargo clippy --manifest-path {dir}/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used"));
                         steps.push(format!(
@@ -266,10 +347,32 @@ impl GcpCi {
         if let Err(err) = env.push_ssh(&ssh_cmd, &remote_url, sha, &branch) {
             return CiOutcome::Unavailable(format!("GCP VM git push failed: {err}"));
         }
+        let app_sha = if kind == RepoKind::Dev {
+            let sibling_sha = match env.app_sibling_sha() {
+                Ok(sibling_sha) => sibling_sha,
+                Err(err) => {
+                    return CiOutcome::Unavailable(format!(
+                        "GCP VM sibling pr-watch sha unavailable: {err}"
+                    ));
+                }
+            };
+            let app_remote_url = format!("ssh://{SSH_USER}@{ip}{REMOTE_REPO_APP}");
+            let app_branch = format!("check/{}", short(&sibling_sha));
+            if let Err(err) =
+                env.push_app_sibling_ssh(&ssh_cmd, &app_remote_url, &sibling_sha, &app_branch)
+            {
+                return CiOutcome::Unavailable(format!(
+                    "GCP VM sibling pr-watch push failed: {err}"
+                ));
+            }
+            Some(sibling_sha)
+        } else {
+            None
+        };
 
         let files = env.changed_files(sha);
         let checks = Checks::of(&files);
-        let script = Self::check_script(kind, sha, &checks);
+        let script = Self::check_script(kind, sha, app_sha.as_deref(), &checks);
         let start_ts = env.now();
         let output = match ssh.exec(&paths, &ip, &script) {
             Ok(out) => out,
@@ -450,19 +553,23 @@ impl GcpCiEnv for RealGcpCiEnv<'_> {
         sha: &str,
         branch: &str,
     ) -> Result<(), GcpError> {
-        let refspec = format!("{sha}:refs/heads/{branch}");
-        let out = Command::new("git")
-            .current_dir(&self.real.q.branch.repo)
-            .env("GIT_SSH_COMMAND", ssh_cmd)
-            .args(["push", "-q", "--force", remote_url, &refspec])
-            .output()?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(GcpError::Ssh(
-                String::from_utf8_lossy(&out.stderr).trim().to_string(),
-            ))
-        }
+        SystemSsh::push_git_ref(&self.real.q.branch.repo, ssh_cmd, remote_url, sha, branch)
+    }
+
+    fn app_sibling_sha(&self) -> Result<String, GcpError> {
+        let repo = GcpCi::sibling_app_repo(&self.real.q.tools)?;
+        GcpCi::resolve_app_sha(&repo)
+    }
+
+    fn push_app_sibling_ssh(
+        &self,
+        ssh_cmd: &str,
+        remote_url: &str,
+        sha: &str,
+        branch: &str,
+    ) -> Result<(), GcpError> {
+        let repo = GcpCi::sibling_app_repo(&self.real.q.tools)?;
+        SystemSsh::push_git_ref(&repo, ssh_cmd, remote_url, sha, branch)
     }
 
     fn record_checked(&self, sha: &str, tree: &str) -> bool {

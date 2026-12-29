@@ -1,9 +1,8 @@
 use crate::cmds::devhome::DevHome;
 use crate::gcp::auth::{SystemStore, TokenCache};
 use crate::gcp::client::{
-    checkout_snippet, stubs_setup_snippet, ComputeClient, GcpClient, ReqwestGceHttp,
-    REMOTE_HEARTBEAT, REMOTE_REPO_APP, REMOTE_REPO_DEV, REMOTE_ROOT, REMOTE_STUBS_DIR,
-    REMOTE_TARGET_DIR,
+    stubs_setup_snippet, ComputeClient, GcpClient, ReqwestGceHttp, REMOTE_HEARTBEAT,
+    REMOTE_REPO_APP, REMOTE_ROOT, REMOTE_STUBS_DIR, REMOTE_TARGET_DIR,
 };
 use crate::gcp::config::GcpVmConfig;
 use crate::gcp::spend::SpendGuard;
@@ -12,7 +11,7 @@ use crate::gcp::state::{GcpVmState, VmStatus};
 use crate::gcp::{GcpError, SystemClock};
 use crate::program::Program;
 use crate::ship::ciworld::RealCi;
-use crate::ship::gcpci::RepoKind;
+use crate::ship::gcpci::{GcpCi, RepoKind};
 use crate::ship::short;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,6 +34,8 @@ pub trait RemoteCargoWorld {
     fn head_sha(&self) -> Result<String, GcpError>;
     fn dirty_patch(&self) -> Result<Vec<u8>, GcpError>;
     fn push_head(&self, ssh_cmd: &str, remote_url: &str, sha: &str) -> Result<(), GcpError>;
+    fn app_sibling_sha(&self) -> Result<String, GcpError>;
+    fn push_app_sibling(&self, ssh_cmd: &str, remote_url: &str, sha: &str) -> Result<(), GcpError>;
     fn run_local_cargo(&self, args: &[String]) -> CargoOutcome;
     fn now(&self) -> i64;
     fn sleep(&self, secs: u64);
@@ -43,10 +44,15 @@ pub trait RemoteCargoWorld {
 pub struct RemoteCargo;
 
 impl RemoteCargo {
-    pub fn remote_script(kind: RepoKind, sha: &str, args: &[String], has_patch: bool) -> String {
+    pub fn remote_script(
+        kind: RepoKind,
+        sha: &str,
+        app_sha: Option<&str>,
+        args: &[String],
+        has_patch: bool,
+    ) -> String {
         let short_sha = short(sha);
-        let work_dir = format!("{REMOTE_ROOT}/work/rc-{short_sha}");
-        let remote_repo = kind.remote_repo();
+        let run_dir = format!("{REMOTE_ROOT}/work/rc-{short_sha}");
         let quoted_args = args
             .iter()
             .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
@@ -58,15 +64,13 @@ impl RemoteCargo {
             "true"
         };
         let stubs = stubs_setup_snippet();
-        let checkout = checkout_snippet(remote_repo, &work_dir, sha);
+        let checkout = GcpCi::checkout_workspace(kind, &run_dir, sha, app_sha).join("\n");
         format!(
             "set -euo pipefail\n\
              touch {REMOTE_HEARTBEAT}\n\
-             trap 'touch {REMOTE_HEARTBEAT}; rm -rf {work_dir}' EXIT\n\
+             trap 'touch {REMOTE_HEARTBEAT}; rm -rf {run_dir}' EXIT\n\
              {stubs}\n\
-             rm -rf {work_dir} && mkdir -p {REMOTE_ROOT}/work\n\
              {checkout}\n\
-             cd {work_dir}\n\
              {apply_patch}\n\
              export PATH=\"$HOME/.cargo/bin:{REMOTE_STUBS_DIR}:$PATH\"\n\
              export CARGO_TARGET_DIR={REMOTE_TARGET_DIR}\n\
@@ -122,14 +126,18 @@ impl RemoteCargo {
         let sha = world.head_sha()?;
         let patch = world.dirty_patch()?;
         let ssh_cmd = SystemSsh::git_ssh_command(&paths);
-        let remote_repo = match kind {
-            RepoKind::App => REMOTE_REPO_APP,
-            RepoKind::Dev => REMOTE_REPO_DEV,
-        };
-        let remote_url = format!("ssh://{SSH_USER}@{ip}{remote_repo}");
+        let remote_url = format!("ssh://{SSH_USER}@{ip}{}", kind.remote_repo());
         world.push_head(&ssh_cmd, &remote_url, &sha)?;
+        let app_sha = if kind == RepoKind::Dev {
+            let sibling_sha = world.app_sibling_sha()?;
+            let app_remote_url = format!("ssh://{SSH_USER}@{ip}{REMOTE_REPO_APP}");
+            world.push_app_sibling(&ssh_cmd, &app_remote_url, &sibling_sha)?;
+            Some(sibling_sha)
+        } else {
+            None
+        };
 
-        let script = Self::remote_script(kind, &sha, args, !patch.is_empty());
+        let script = Self::remote_script(kind, &sha, app_sha.as_deref(), args, !patch.is_empty());
         let output: SshOutput = if patch.is_empty() {
             ssh.exec(&paths, &ip, &script)?
         } else {
@@ -223,6 +231,7 @@ fn ensure_running_ip(
 }
 
 struct RealRemoteCargoWorld {
+    tools: PathBuf,
     state_dir: PathBuf,
     cwd: PathBuf,
 }
@@ -269,19 +278,19 @@ impl RemoteCargoWorld for RealRemoteCargoWorld {
     }
 
     fn push_head(&self, ssh_cmd: &str, remote_url: &str, sha: &str) -> Result<(), GcpError> {
-        let refspec = format!("{sha}:refs/heads/remote-cargo/{}", short(sha));
-        let out = Command::new("git")
-            .current_dir(&self.cwd)
-            .env("GIT_SSH_COMMAND", ssh_cmd)
-            .args(["push", "-q", "--force", remote_url, &refspec])
-            .output()?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(GcpError::Ssh(
-                String::from_utf8_lossy(&out.stderr).trim().to_string(),
-            ))
-        }
+        let branch = format!("remote-cargo/{}", short(sha));
+        SystemSsh::push_git_ref(&self.cwd, ssh_cmd, remote_url, sha, &branch)
+    }
+
+    fn app_sibling_sha(&self) -> Result<String, GcpError> {
+        let repo = GcpCi::sibling_app_repo(&self.tools)?;
+        GcpCi::resolve_app_sha(&repo)
+    }
+
+    fn push_app_sibling(&self, ssh_cmd: &str, remote_url: &str, sha: &str) -> Result<(), GcpError> {
+        let repo = GcpCi::sibling_app_repo(&self.tools)?;
+        let branch = format!("remote-cargo/{}", short(sha));
+        SystemSsh::push_git_ref(&repo, ssh_cmd, remote_url, sha, &branch)
     }
 
     fn run_local_cargo(&self, args: &[String]) -> CargoOutcome {
@@ -317,6 +326,7 @@ pub fn main(tools: &Path, args: &[String]) -> i32 {
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| tools.to_path_buf());
     let world = RealRemoteCargoWorld {
+        tools: tools.to_path_buf(),
         state_dir: DevHome::of(tools).join("state"),
         cwd,
     };
