@@ -13,3 +13,5 @@ same switches, limits and wait. The dashboard queues nothing (one reader of GitH
 then its card says "Starts by itself", with no Review now. Pushes into an entry already queued count once against the
 daily limit. They make one pass.
 Why: the page previously showed Review now for minutes before the watcher saw the new PR, leaving the user unsure why auto-review did not start. The page now shows only what the check saw.
+Then (2026-12-29) the card label is "Review starts soon" instead of "Starts by itself".
+Why: "Starts by itself" omitted what starts, leaving a My PRs row unclear before its private review queued.
