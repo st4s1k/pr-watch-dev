@@ -991,7 +991,7 @@ fn hail_mary_and_batch_round_trip_from_standing_into_flight_and_default_cleanly(
     let mut idle = parsed;
     idle.set_stage(Stage::Idle, "", 102);
     assert!(!idle.hail_mary);
-    assert!(idle.batch.is_empty());
+    assert_eq!(idle.batch, Vec::<String>::new());
     let idle_json = serde_json::to_string(&idle).unwrap();
     assert!(!idle_json.contains("hail_mary"));
     assert!(!idle_json.contains("batch"));
@@ -1004,5 +1004,96 @@ fn hail_mary_and_batch_round_trip_from_standing_into_flight_and_default_cleanly(
     );
     let f_legacy = item_of(&legacy);
     assert!(!f_legacy.hail_mary);
-    assert!(f_legacy.batch.is_empty());
+    assert_eq!(f_legacy.batch, Vec::<String>::new());
+}
+
+#[test]
+fn standing_groom_with_live_pid_reads_as_grooming_for_tools_and_lane_workers() {
+    use prw_dev_reader::reader::runner::State;
+    use prw_dev_reader::standing::{Stage, Standing, Stop};
+
+    let pid = i32::try_from(std::process::id()).unwrap();
+    let since = ts("2026-10-30 10:26");
+    let mut s = Standing::new("tools", "tools2", Stage::Groom, since);
+    s.item = "1 added to the tools' queue".into();
+    s.pid = pid;
+    let t = world("groom-live", &serde_json::to_value(&s).unwrap());
+    let live = flight_of(&t, &Sessions::default(), &[]).unwrap();
+    match live {
+        InFlight::Grooming {
+            since: at,
+            elapsed_secs,
+            note,
+            step,
+        } => {
+            assert_ne!(at, "");
+            assert_eq!(elapsed_secs, 240);
+            assert_eq!(note, "1 added to the tools' queue");
+            assert!(step.is_none());
+        }
+        other => panic!("expected InFlight::Grooming, got {other:?}"),
+    }
+
+    let mut stopped = s.clone();
+    stopped.set_stop(Stop::ByYou, since + 60);
+    t.file(
+        "state/standing-tools.json",
+        &serde_json::to_string(&stopped).unwrap(),
+    );
+    assert_eq!(
+        flight_of(&t, &Sessions::default(), &[]).unwrap(),
+        InFlight::Nothing
+    );
+
+    let mut dead = s;
+    dead.pid = 999_999;
+    t.file(
+        "state/standing-tools.json",
+        &serde_json::to_string(&dead).unwrap(),
+    );
+    assert_eq!(
+        flight_of(&t, &Sessions::default(), &[]).unwrap(),
+        InFlight::Nothing
+    );
+
+    let w = Tools::new("groom-bugs-worker");
+    let mut b = Standing::new("bugs", "bugs2", Stage::Groom, since);
+    b.item = "2 added to Bugs".into();
+    b.pid = 500;
+    w.file(
+        "state/standing-bugs2.json",
+        &serde_json::to_string(&b).unwrap(),
+    );
+    w.file("state/queue.log", "");
+    w.file("case/now.txt", "2026-10-30 10:30");
+    w.file("case/ps.txt", "500 1 00:05 /bin/prw-dev run loop bugs\n");
+    w.file("case/panes.txt", "pr-watch-bugs-2 500\n");
+    let mut read = json!({});
+    prw_dev_reader::reader::Moment::made_up(w.path(), &w.path().join("case"))
+        .overlay(&mut Kept::default(), &mut read);
+    let snap = prw_dev_reader::snapshot::Snapshot::of(&read);
+    let worker2 = snap.lane("bugs2").expect("bugs2 worker");
+    assert_eq!(worker2.runner.as_ref().unwrap().state, State::Running);
+    assert!(matches!(
+        worker2.flight,
+        Ok(InFlight::Grooming {
+            elapsed_secs: 240,
+            ref note,
+            ..
+        }) if note == "2 added to Bugs"
+    ));
+
+    b.pid = 999_999;
+    w.file(
+        "state/standing-bugs2.json",
+        &serde_json::to_string(&b).unwrap(),
+    );
+    let mut read_dead = json!({});
+    prw_dev_reader::reader::Moment::made_up(w.path(), &w.path().join("case"))
+        .overlay(&mut Kept::default(), &mut read_dead);
+    let snap_dead = prw_dev_reader::snapshot::Snapshot::of(&read_dead);
+    assert_eq!(
+        snap_dead.lane("bugs2").unwrap().flight.as_ref().unwrap(),
+        &InFlight::Nothing
+    );
 }

@@ -178,11 +178,27 @@ fn tools_builds(kept: &mut Kept, state: &Path) -> bool {
     let Ok(Some(r)) = tools::record_for(kept, state, 1) else {
         return false;
     };
-    r.by == By::Runner
+    !r.grooming
+        && r.by == By::Runner
         && matches!(
             r.stage,
             StageName::Build | StageName::Check | StageName::Merge
         )
+}
+
+fn worker_grooming(kept: &mut Kept, state: &Path, key: &str, table: &[Proc]) -> bool {
+    let path = state.join(crate::standing::Standing::worker_file(key));
+    let Some(text) = kept.read(&path) else {
+        return false;
+    };
+    let Some(s) = crate::standing::Standing::parse(&text) else {
+        return false;
+    };
+    if s.stage != crate::standing::Stage::Groom || s.stop.is_some() || s.pid <= 0 {
+        return false;
+    }
+    let pid = s.pid.to_string();
+    table.iter().any(|p| p.pid == pid) || (table.is_empty() && crate::cmds::files::alive(s.pid))
 }
 
 fn one(
@@ -248,6 +264,7 @@ fn one(
         String::new()
     };
     let release_suite = alive && lanes::in_release_suite(lines);
+    let grooming_now = alive && worker_grooming(kept, w.state, row.key, w.table);
     let state = if restarting {
         State::Restarting
     } else if !alive {
@@ -264,7 +281,7 @@ fn one(
         State::Paused
     } else if shipping_now {
         State::Shipping
-    } else if !wait_for.is_empty() || release_suite || !idle {
+    } else if !wait_for.is_empty() || release_suite || grooming_now || !idle {
         State::Running
     } else {
         State::Waiting

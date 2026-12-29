@@ -73,7 +73,7 @@ fn a_mode_that_is_none_exits_2_with_the_usage_and_writes_nothing() {
         let out = w.mode(&[word]);
         assert_eq!(out.status.code(), Some(2), "{word}");
         assert!(
-            String::from_utf8_lossy(&out.stderr).starts_with("usage: mode [normal|away]"),
+            String::from_utf8_lossy(&out.stderr).starts_with("usage: mode [normal|auto|away]"),
             "{word}"
         );
         assert_eq!(w.read().unwrap(), json!({"mode": "normal"}), "{word}");

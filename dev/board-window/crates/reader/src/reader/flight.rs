@@ -91,6 +91,16 @@ pub(super) fn ship_logs(commit: &str) -> Vec<(String, String)> {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum InFlight {
     Item(Box<Flight>),
+    Grooming {
+        #[serde(default)]
+        since: String,
+        #[serde(default)]
+        elapsed_secs: u64,
+        #[serde(default)]
+        note: String,
+        #[serde(default)]
+        step: Option<LastStep>,
+    },
     Released {
         version: String,
         at: Option<String>,
@@ -111,6 +121,10 @@ impl InFlight {
             InFlight::Item(f) => Some(f),
             _ => None,
         }
+    }
+
+    pub fn is_active(&self) -> bool {
+        matches!(self, InFlight::Item(_) | InFlight::Grooming { .. })
     }
 }
 
@@ -409,6 +423,49 @@ fn earlier_try(c: &Ctx, item: &str) -> String {
     )
 }
 
+pub(crate) fn groom_step(sessions: &Sessions, own: &str, now: Timestamp) -> Option<LastStep> {
+    let s = sessions
+        .runner
+        .iter()
+        .find(|s| s.label == "groom" && (s.lane == own || s.lane.is_empty()))?;
+    let age = (now.as_second() - s.step_at?).max(0).cast_unsigned();
+    (!s.step_words.is_empty()).then(|| LastStep {
+        words: s.step_words.clone(),
+        age,
+    })
+}
+
+pub(crate) fn live_groom(
+    s: &Standing,
+    table: &[Proc],
+    sessions: &Sessions,
+    own: &str,
+    now: Timestamp,
+) -> Option<InFlight> {
+    if s.stage != standing::Stage::Groom || s.stop.is_some() || s.pid <= 0 {
+        return None;
+    }
+    let pid = s.pid.to_string();
+    let alive = table.iter().any(|p| p.pid == pid)
+        || (table.is_empty() && crate::cmds::files::alive(s.pid));
+    if !alive {
+        return None;
+    }
+    let since_ts = (s.since > 0)
+        .then(|| Timestamp::from_second(s.since).ok())
+        .flatten();
+    let since = since_ts.map_or(String::new(), hm);
+    let elapsed_secs = since_ts.map_or(0, |t| {
+        (now.as_second() - t.as_second()).max(0).cast_unsigned()
+    });
+    Some(InFlight::Grooming {
+        since,
+        elapsed_secs,
+        note: dots_off(&s.item),
+        step: groom_step(sessions, own, now),
+    })
+}
+
 fn lane(kept: &mut Kept, c: &Ctx) -> Result<InFlight, Error> {
     let u = hang::kept_usuals(kept, c.row.key, c.lines, c.with.log);
     let ship = c.runner.ship.as_ref();
@@ -439,6 +496,13 @@ fn lane(kept: &mut Kept, c: &Ctx) -> Result<InFlight, Error> {
     }
     if let Some(b) = &c.runner.building {
         return Ok(InFlight::Item(Box::new(building(kept, c, &u, b))));
+    }
+    if let Some(grooming) = c
+        .standing
+        .as_ref()
+        .and_then(|s| live_groom(s, c.with.table, c.with.sessions, c.row.own, c.now))
+    {
+        return Ok(grooming);
     }
     if let Some((item, start, next)) = building::held_item(c.lines).filter(|_| c.runner.held()) {
         let b = building::since(item, Some(start), c.now);

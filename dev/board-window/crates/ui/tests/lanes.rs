@@ -1374,3 +1374,70 @@ fn next_release_strip_scan_stopped_shows_stopped_row() {
         );
     }
 }
+
+#[test]
+fn worker_in_flight_card_shows_grooming_status_and_clears_when_done() {
+    use prw_dev_ui::reader::laststep::LastStep;
+    use prw_dev_ui::reader::runner::State;
+
+    let mut r = saved();
+    r["runners"]["tools2"] = r["runners"]["tools"].clone();
+    r["runners"]["tools2"]["Ok"]["running"] = json!(true);
+    r["runners"]["tools2"]["Ok"]["state"] = json!(State::Running);
+    r["flights"]["tools2"] = json!(Ok::<_, String>(InFlight::Grooming {
+        since: "10:26".into(),
+        elapsed_secs: 240,
+        note: "2 added to the tools' queue".into(),
+        step: Some(LastStep {
+            words: "Checking overlap".into(),
+            age: 5,
+        }),
+    }));
+    let mut h = board(r.clone(), 1600.0);
+    let frame = card(&h, "TOOLS 2 IN FLIGHT").frame;
+    let texts = texts_and_dots(&h).0;
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.words == "Grooming new items…" && frame.contains_rect(t.rect)),
+        "expected Grooming new items… on TOOLS 2 IN FLIGHT"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.words == "4 min" && frame.contains_rect(t.rect)),
+        "expected elapsed 4 min on TOOLS 2 IN FLIGHT"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.words.contains("Checking overlap") && frame.contains_rect(t.rect)),
+        "expected live step detail on TOOLS 2 IN FLIGHT"
+    );
+    assert!(
+        texts
+            .iter()
+            .all(|t| !(t.words == "Nothing builds or ships now." && frame.contains_rect(t.rect))),
+        "grooming worker must not say Nothing builds or ships now."
+    );
+
+    r["flights"]["tools2"] = json!(Ok::<_, String>(InFlight::Nothing));
+    r["runners"]["tools2"]["Ok"]["state"] = json!(State::Waiting);
+    let next = prw_dev_ui::snapshot::Snapshot::of(&r);
+    h.state_mut().reading(Ok(std::sync::Arc::new(next)));
+    settle(&mut h);
+    let frame2 = card(&h, "TOOLS 2 IN FLIGHT").frame;
+    let texts2 = texts_and_dots(&h).0;
+    assert!(
+        texts2
+            .iter()
+            .any(|t| t.words == "Nothing builds or ships now." && frame2.contains_rect(t.rect)),
+        "expected idle text once grooming finishes"
+    );
+    assert!(
+        texts2
+            .iter()
+            .all(|t| !(t.words == "Grooming new items…" && frame2.contains_rect(t.rect))),
+        "grooming text should clear once idle"
+    );
+}

@@ -54,12 +54,18 @@ impl LaneHead {
     }
 
     pub fn grooming(snap: &Snapshot, lane: &str) -> bool {
-        snap.sessions.runner.iter().any(|s| {
-            s.label == "groom"
-                && (s.lane.is_empty()
-                    || s.lane == crate::reader::sessions::SWEEP_LANE
-                    || s.lane == lane)
-        })
+        let worker_grooming = snap
+            .lane(lane)
+            .into_iter()
+            .chain(snap.workers(lane).iter())
+            .any(|w| matches!(w.flight, Ok(InFlight::Grooming { .. })));
+        worker_grooming
+            || snap.sessions.runner.iter().any(|s| {
+                s.label == "groom"
+                    && (s.lane.is_empty()
+                        || s.lane == crate::reader::sessions::SWEEP_LANE
+                        || s.lane == lane)
+            })
     }
 
     fn parked_fact(count: usize) -> Fact {

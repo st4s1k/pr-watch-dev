@@ -181,7 +181,7 @@ fn legacy_stage(stage: Stage) -> &'static str {
         Stage::Check | Stage::Tests | Stage::Fix => "check",
         Stage::Merge | Stage::Push | Stage::Rebase => "merge",
         Stage::Live | Stage::Release => "live",
-        Stage::Idle | Stage::Suite | Stage::Triage | Stage::HealthCheck => "done",
+        Stage::Idle | Stage::Suite | Stage::Triage | Stage::HealthCheck | Stage::Groom => "done",
     }
 }
 

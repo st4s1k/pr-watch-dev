@@ -36,6 +36,7 @@ pub enum Stage {
     HealthCheck,
     Fix,
     Rebase,
+    Groom,
 }
 
 impl Stage {
@@ -54,6 +55,7 @@ impl Stage {
             Self::Triage => "triage",
             Self::HealthCheck => "health check",
             Self::Fix => "Fix",
+            Self::Groom => "Groom",
             Self::Idle => "Idle",
         }
     }
@@ -67,7 +69,7 @@ impl Stage {
             Self::Release => Some(StageName::Release),
             Self::Merge => Some(StageName::Merge),
             Self::Live => Some(StageName::Live),
-            Self::Idle | Self::Suite | Self::Triage | Self::HealthCheck => None,
+            Self::Idle | Self::Suite | Self::Triage | Self::HealthCheck | Self::Groom => None,
         }
     }
 
@@ -79,6 +81,7 @@ impl Stage {
             Self::Fix => Some("fix"),
             Self::Rebase => Some("rebase"),
             Self::Triage => Some("triage"),
+            Self::Groom => Some("groom"),
             _ => None,
         }
     }
@@ -404,7 +407,7 @@ impl Standing {
             Stage::Suite => u.suite,
             Stage::Triage => u.triage,
             Stage::HealthCheck => 0.5,
-            Stage::Idle | Stage::Merge | Stage::Live => 10.0,
+            Stage::Idle | Stage::Merge | Stage::Live | Stage::Groom => 10.0,
         }
     }
 

@@ -511,16 +511,20 @@ pub fn read(
         let listed = if *name == "tools" {
             let primary = tools_records.iter().find(|(n, _)| *n == 1).map(|(_, r)| r);
             let (building, mut out) = match primary {
-                Some(Ok(Some(r))) if matches!(r.stage, StageName::Build | StageName::Check) => {
+                Some(Ok(Some(r)))
+                    if !r.grooming && matches!(r.stage, StageName::Build | StageName::Check) =>
+                {
                     (Some(r.item.as_str()), vec![])
                 }
-                Some(Ok(Some(r))) => (None, vec![r.item.as_str()]),
+                Some(Ok(Some(r))) if !r.grooming => (None, vec![r.item.as_str()]),
                 _ => (None, vec![]),
             };
             for (n, rec) in tools_records {
                 if *n >= 2 {
                     if let Ok(Some(r)) = rec {
-                        out.push(r.item.as_str());
+                        if !r.grooming {
+                            out.push(r.item.as_str());
+                        }
                     }
                 }
             }

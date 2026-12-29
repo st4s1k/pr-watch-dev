@@ -40,6 +40,7 @@ pub trait GroomWorld {
     fn sweep_task(&mut self) -> Option<String>;
     fn session(&mut self, task: &str, label: &str) -> End;
     fn say(&mut self, line: &str);
+    fn standing_groom(&mut self, _note: Option<&str>) {}
 }
 
 fn named(list: &str) -> &str {
@@ -220,11 +221,14 @@ fn taken(w: &mut dyn GroomWorld, ran: &mut usize) -> bool {
         ));
         return true;
     }
+    let summary = started_by(&lines);
     w.groomed();
     w.begin();
-    w.say(&format!("groom: {}", started_by(&lines)));
+    w.say(&format!("groom: {summary}"));
+    w.standing_groom(Some(&summary));
     let task = groom_prompt(&w.tools(), &w.repo(), &w.scope(), &titles);
     let end = w.session(&task, "groom");
+    w.standing_groom(None);
     report(w);
     if end.limited || end.offline || end.cutoff.login {
         w.want(&lines);
@@ -503,5 +507,18 @@ impl GroomWorld for Real {
 
     fn say(&mut self, line: &str) {
         self.session.say(line);
+    }
+
+    fn standing_groom(&mut self, note: Option<&str>) {
+        match note {
+            Some(note) => crate::standing::update_current(|s, now| {
+                s.set_stage(crate::standing::Stage::Groom, note, now);
+            }),
+            None => crate::standing::update_current(|s, now| {
+                if s.stage == crate::standing::Stage::Groom {
+                    s.set_stage(crate::standing::Stage::Idle, "", now);
+                }
+            }),
+        }
     }
 }

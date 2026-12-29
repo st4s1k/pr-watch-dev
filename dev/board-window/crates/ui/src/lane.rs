@@ -103,7 +103,7 @@ impl Lanes {
                 Open::under(ui, b, l.key);
                 for each in &workers {
                     if each.runner.as_ref().is_ok_and(|r| r.running)
-                        || matches!(each.flight, Ok(InFlight::Item(_)))
+                        || each.flight.as_ref().is_ok_and(InFlight::is_active)
                     {
                         FlightPart::show(ui, b, each, unit);
                     }

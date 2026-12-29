@@ -712,3 +712,103 @@ fn groom_prompt_reads_decisions_and_building_from_pr_watch_dev_when_split() {
         "{prompt}"
     );
 }
+
+#[test]
+fn inline_groom_sets_standing_groom_during_session_and_skips_when_empty_or_clean() {
+    use prw_dev::standing::{Stage, Standing};
+
+    struct Tracked {
+        inner: Fake,
+        standing: Standing,
+        stages_seen: Vec<Stage>,
+    }
+
+    impl GroomWorld for Tracked {
+        fn tools(&self) -> String {
+            self.inner.tools()
+        }
+        fn repo(&self) -> String {
+            self.inner.repo()
+        }
+        fn scope(&self) -> String {
+            self.inner.scope()
+        }
+        fn want(&mut self, lines: &[String]) {
+            self.inner.want(lines);
+        }
+        fn wanted(&mut self) -> Vec<String> {
+            self.inner.wanted()
+        }
+        fn take(&mut self) -> Vec<String> {
+            self.inner.take()
+        }
+        fn paused(&mut self) -> bool {
+            self.inner.paused()
+        }
+        fn lock(&mut self) -> bool {
+            self.inner.lock()
+        }
+        fn wait(&mut self) {
+            self.inner.wait();
+        }
+        fn unlock(&mut self) {
+            self.inner.unlock();
+        }
+        fn groomed(&mut self) {
+            self.inner.groomed();
+        }
+        fn begin(&mut self) {
+            self.inner.begin();
+        }
+        fn summary(&mut self) -> String {
+            self.inner.summary()
+        }
+        fn clean(&mut self, titles: &[String]) -> bool {
+            self.inner.clean(titles)
+        }
+        fn sweep_task(&mut self) -> Option<String> {
+            self.inner.sweep_task()
+        }
+        fn session(&mut self, task: &str, label: &str) -> End {
+            self.stages_seen.push(self.standing.stage);
+            self.inner.session(task, label)
+        }
+        fn say(&mut self, line: &str) {
+            self.inner.say(line);
+        }
+        fn standing_groom(&mut self, note: Option<&str>) {
+            match note {
+                Some(note) => self.standing.set_stage(Stage::Groom, note, 100),
+                None => self.standing.set_stage(Stage::Idle, "", 200),
+            }
+            self.stages_seen.push(self.standing.stage);
+        }
+    }
+
+    let mut clean_w = Tracked {
+        inner: world("tools"),
+        standing: Standing::new("tools", "tools2", Stage::Idle, 50),
+        stages_seen: vec![],
+    };
+    assert_eq!(groom_on(&mut clean_w, "tools", &[]), 0);
+    assert_eq!(clean_w.stages_seen, []);
+    assert_eq!(clean_w.standing.stage, Stage::Idle);
+
+    clean_w.inner.clean = true;
+    assert_eq!(groom_on(&mut clean_w, "tools", &titles(&["Clean."])), 0);
+    assert_eq!(clean_w.stages_seen, []);
+    assert_eq!(clean_w.standing.stage, Stage::Idle);
+
+    let mut active_w = Tracked {
+        inner: world("tools"),
+        standing: Standing::new("tools", "tools2", Stage::Idle, 50),
+        stages_seen: vec![],
+    };
+    assert_eq!(groom_on(&mut active_w, "tools", &titles(&["New."])), 1);
+    assert_eq!(
+        active_w.stages_seen,
+        [Stage::Groom, Stage::Groom, Stage::Idle]
+    );
+    assert_eq!(active_w.standing.stage, Stage::Idle);
+    assert_eq!(active_w.standing.item, "");
+}

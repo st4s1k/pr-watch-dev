@@ -47,6 +47,7 @@ pub struct Record {
     pub branch: String,
     pub hail_mary: bool,
     pub batch: Vec<String>,
+    pub grooming: bool,
 }
 
 const STAGES: [(StageName, &str, &str, &str, f64); 4] = [
@@ -83,7 +84,39 @@ fn parse_standing(v: &Value, file: &str) -> Result<Option<Record>, Error> {
     }
     let s: Standing = serde_json::from_value(v.clone())
         .map_err(|e| Error::Unread(format!("{file} is not standing: {e}")))?;
-    if s.item.is_empty() || s.stage == StandingStage::Idle || s.stop.is_some() {
+    if s.stage == StandingStage::Idle || s.stop.is_some() {
+        return Ok(None);
+    }
+    if s.stage == StandingStage::Groom {
+        if s.pid <= 0 || !crate::cmds::files::alive(s.pid) {
+            return Ok(None);
+        }
+        let since = (s.since > 0)
+            .then(|| Timestamp::from_second(s.since).ok())
+            .flatten();
+        let meta = s.tools.unwrap_or_default();
+        return Ok(Some(Record {
+            item: dots_off(&s.item),
+            size: None,
+            kind: None,
+            by: By::Runner,
+            stage: StageName::Build,
+            since,
+            note: if meta.note.is_empty() {
+                dots_off(&s.item)
+            } else {
+                meta.note
+            },
+            at: BTreeMap::new(),
+            held: BTreeMap::new(),
+            failed: None,
+            branch: String::new(),
+            hail_mary: false,
+            batch: vec![],
+            grooming: true,
+        }));
+    }
+    if s.item.is_empty() {
         return Ok(None);
     }
     let stage = match s.stage {
@@ -161,6 +194,7 @@ fn parse_standing(v: &Value, file: &str) -> Result<Option<Record>, Error> {
         branch: meta.branch,
         hail_mary: s.hail_mary,
         batch: s.batch,
+        grooming: false,
     }))
 }
 
@@ -438,6 +472,18 @@ pub fn read(
     let Some(r) = record.as_ref().map_err(Error::again)? else {
         return Ok(InFlight::Nothing);
     };
+    if r.grooming {
+        let since = r.since.map_or(String::new(), hm);
+        let elapsed_secs = r.since.map_or(0, |t| {
+            (now.as_second() - t.as_second()).max(0).cast_unsigned()
+        });
+        return Ok(InFlight::Grooming {
+            since,
+            elapsed_secs,
+            note: r.note.clone(),
+            step: super::flight::groom_step(sessions, "tools", now),
+        });
+    }
     let paused = tools_paused_at(kept, &DevHome::of(tools).join("state"));
     let mut all = timed_stages(r, paused, now);
     let built_row = finished_built(r, spent.built);

@@ -1,5 +1,6 @@
-use crate::common::{self, saved};
+use crate::common::{self, saved, Text};
 use crate::lanehead::runner;
+use eframe::egui::vec2;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use prw_dev_ui::cards::fit_title;
@@ -87,24 +88,53 @@ fn lanes(width: f32) -> Harness<'static, Board> {
     common::card_alone(DevCard::Lanes, width, 2400.0, Board::new(building_bugs()))
 }
 
-fn title_row(h: &Harness<'static, Board>) -> Vec<String> {
+fn title_items(h: &Harness<'static, Board>) -> Vec<Text> {
     let all = common::texts_and_dots(h).0;
     let y = all
         .iter()
         .find(|t| t.words == "App bugs" && t.rect.min.x < 120.0)
         .map(|t| t.rect.center().y)
         .expect("the App bugs title is drawn");
-    let mut row: Vec<_> = all
-        .iter()
+    let mut row: Vec<Text> = all
+        .into_iter()
         .filter(|t| (t.rect.center().y - y).abs() < 6.0 && !t.words.trim().is_empty())
         .collect();
     row.sort_by(|a, b| a.rect.min.x.total_cmp(&b.rect.min.x));
-    row.into_iter().map(|t| t.words.clone()).collect()
+    row
+}
+
+fn title_row(h: &Harness<'static, Board>) -> Vec<String> {
+    title_items(h).into_iter().map(|t| t.words).collect()
+}
+
+fn narrow_lanes() -> Harness<'static, Board> {
+    let wide = 1400.0;
+    let mut h = lanes(wide);
+    let row = title_items(&h);
+    assert!(
+        row.iter().any(|t| t.words == "Building · since 05:51"),
+        "wide pane should fit full pill: {:?}",
+        row.iter().map(|t| &t.words).collect::<Vec<_>>()
+    );
+    let quota_end = row
+        .iter()
+        .find(|t| t.words.contains("Gemini quota"))
+        .map(|t| t.rect.max.x)
+        .expect("Gemini quota in wide pane");
+    let right_start = row
+        .iter()
+        .find(|t| t.words.starts_with("Hail Mary"))
+        .map(|t| t.rect.min.x)
+        .expect("Hail Mary toggle in wide pane");
+    let narrow = (quota_end + (wide - right_start)).ceil();
+    h.set_size(vec2(narrow, 2400.0));
+    h.run_steps(4);
+    h
 }
 
 #[test]
 fn a_building_lane_keeps_its_quota_figure_in_a_narrow_pane() {
-    let row = title_row(&lanes(700.0));
+    let row = title_row(&narrow_lanes());
     assert!(
         row.iter().any(|t| t.contains("Gemini quota")),
         "the quota is gone: {row:?}"
@@ -121,7 +151,7 @@ fn a_building_lane_shows_since_when_the_pane_is_wide() {
 
 #[test]
 fn the_short_pill_says_its_full_words_on_hover() {
-    let mut h = lanes(700.0);
+    let mut h = narrow_lanes();
     assert!(h.query_by_label_contains("since 05:51").is_none());
     h.query_all_by_label("Building")
         .next()

@@ -40,12 +40,12 @@ impl FlightPart {
     fn has_more_workers(b: &Board, l: &Lane) -> bool {
         b.snap.workers(l.key).iter().any(|each| {
             each.runner.as_ref().is_ok_and(|r| r.running)
-                || matches!(each.flight, Ok(InFlight::Item(_)))
+                || each.flight.as_ref().is_ok_and(InFlight::is_active)
         })
     }
 
     fn is_building(l: &Lane) -> bool {
-        matches!(l.flight, Ok(InFlight::Item(_)))
+        l.flight.as_ref().is_ok_and(InFlight::is_active)
             || l.queue.rows.iter().any(|x| x.building)
             || l.runner
                 .as_ref()
@@ -148,6 +148,17 @@ impl FlightPart {
                     Self::building_row(ui, l.key, x);
                 }
             }
+            (
+                _,
+                Ok(InFlight::Grooming {
+                    since,
+                    elapsed_secs,
+                    note,
+                    step,
+                }),
+            ) => {
+                Self::grooming_body(ui, since, *elapsed_secs, note, step.as_ref());
+            }
             (_, Ok(InFlight::Released { version, at })) => {
                 grid(ui, &format!("{} last release", l.key), 2, |ui| {
                     row(ui, "Last release", |ui| {
@@ -201,6 +212,46 @@ impl FlightPart {
             }
             (_, Ok(InFlight::Nothing)) => {
                 quiet(ui, "Nothing builds or ships now.", tok.faint);
+            }
+        }
+    }
+
+    fn grooming_body(
+        ui: &mut Ui,
+        since: &str,
+        elapsed_secs: u64,
+        note: &str,
+        step: Option<&crate::reader::laststep::LastStep>,
+    ) {
+        let tok = theme::tokens(ui.ctx());
+        let elapsed = if elapsed_secs >= 60 {
+            format!("{} min", elapsed_secs / 60)
+        } else if elapsed_secs > 0 {
+            format!("{elapsed_secs} s")
+        } else {
+            String::new()
+        };
+        ui.horizontal_wrapped(|ui| {
+            mark_box(ui, None, tok.green);
+            ui.label(
+                RichText::new("Grooming new items…")
+                    .font(semibold(BODY))
+                    .color(tok.text),
+            );
+            if !elapsed.is_empty() {
+                ui.label(RichText::new(elapsed).color(tok.muted));
+            }
+            if !since.is_empty() {
+                ui.label(RichText::new(format!("since {since}")).color(tok.faint));
+            }
+        });
+        if !note.is_empty() {
+            quiet(ui, note, tok.muted);
+        }
+        if let Some(step) = step {
+            let (line, silent) = step.line();
+            if !line.is_empty() {
+                quiet(ui, line, if silent { tok.amber } else { tok.faint });
             }
         }
     }
