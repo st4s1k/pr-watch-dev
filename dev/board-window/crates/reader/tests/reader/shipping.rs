@@ -242,3 +242,31 @@ fn build_minutes_keeps_began_across_non_terminal_build_session_lines() {
     .collect();
     assert_eq!(ShipTimes(&lines).build_minutes(), Some(45.0));
 }
+
+#[test]
+fn pushed_commit_awaiting_future_release_is_not_shipping() {
+    let mut ship = Ship::begun("abc1234".into(), "A change".into(), StageState::Done);
+    ship.push = StageState::Done;
+    ship.release = StageState::Waits;
+    ship.cut = None;
+    assert!(!ship.shipping());
+
+    ship.cut = Some(prw_dev_reader::reader::runners::Releasing {
+        version: "v1.2.4".into(),
+        minutes: 0,
+        seconds: 15,
+    });
+    assert!(ship.shipping());
+
+    ship.cut = None;
+    ship.release = StageState::Running;
+    assert!(ship.shipping());
+
+    ship.release = StageState::Waits;
+    ship.push = StageState::Running;
+    assert!(ship.shipping());
+
+    ship.push = StageState::Done;
+    ship.check = StageState::Running;
+    assert!(ship.shipping());
+}

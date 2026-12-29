@@ -1622,4 +1622,104 @@ mod drawn_workers {
             "Skips plan and review; builds up to 5 items in one batch per lane"
         );
     }
+
+    #[test]
+    fn held_app_features_with_two_workers_shows_wait_reasons_and_no_stale_release() {
+        use prw_dev_ui::reader::shipping::{Ship, StageState};
+
+        let mut r = saved();
+        let mut ship = Ship::begun("abc1234".into(), "Shipped earlier".into(), StageState::Done);
+        ship.push = StageState::Done;
+        ship.release = StageState::Waits;
+        common::runner(&mut r, "queue", |x| {
+            (x.running, x.state, x.building, x.paused, x.bugs_wait) =
+                (true, State::Waiting, None, None, 1);
+            x.ship = Some(ship);
+        });
+        common::flight(&mut r, "queue", |f| {
+            *f = InFlight::Shipped {
+                item: "Shipped earlier".into(),
+                commit: "abc1234".into(),
+                at: "01:15".into(),
+                release: "Waits for the next release.".into(),
+                parts: None,
+            };
+        });
+        r["runners"]["queue2"] = r["runners"]["queue"].clone();
+        r["runners"]["queue2"]["Ok"]["bugs_wait"] = json!(0);
+        r["flights"]["queue2"] = json!(Ok::<_, String>(InFlight::Released {
+            version: "v1.462.0".into(),
+            at: Some("00:30".into()),
+        }));
+        r["holds"]["waiting"] = json!({
+            "app": "waits: 1 bugs queued",
+        });
+
+        let mut h = common::drawn_from(Board::new(r), WIDE);
+        tall(&mut h);
+        settle(&mut h);
+        let texts = texts_and_dots(&h).0;
+        let lane = common::card(&h, "FEATURES").frame;
+        let f1 = common::card(&h, "FEATURES IN FLIGHT").frame;
+        let f2 = common::card(&h, "FEATURES 2 IN FLIGHT").frame;
+
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.words == "Waits for 1 App bug" && lane.contains_rect(t.rect)),
+            "lane header should show wait reason"
+        );
+        assert!(
+            texts
+                .iter()
+                .all(|t| !(t.words == "Shipping" && lane.contains_rect(t.rect))),
+            "lane header must not show Shipping"
+        );
+        assert!(
+            texts.iter().any(|t| t.words == "Waiting: 1 bug queued in App bugs"
+                && f1.contains_rect(t.rect)),
+            "worker 1 should show top wait reason"
+        );
+        assert!(
+            texts.iter().any(|t| t.words == "Waiting: 1 bug queued in App bugs"
+                && f2.contains_rect(t.rect)),
+            "worker 2 should inherit and show top wait reason"
+        );
+        assert!(
+            texts
+                .iter()
+                .all(|t| !(t.words == "Last release" && f2.contains_rect(t.rect))),
+            "worker 2 must not show Last release"
+        );
+        assert!(
+            texts
+                .iter()
+                .all(|t| !(t.words == "v1.462.0" && f2.contains_rect(t.rect))),
+            "worker 2 must not show stale release version"
+        );
+    }
+
+    #[test]
+    fn idle_worker_held_by_usage_gate_shows_gate_wait_line_at_top() {
+        let mut r = saved();
+        common::runner(&mut r, "queue", |x| {
+            (x.running, x.state, x.building, x.bugs_wait) = (true, State::Paused, None, 0);
+            x.paused = Some(prw_dev_ui::reader::gateheld::GatePause {
+                until: "16:37".into(),
+                next_look: "16:40".into(),
+            });
+        });
+        common::flight(&mut r, "queue", |f| *f = InFlight::Nothing);
+        let mut h = common::drawn_from(Board::new(r), WIDE);
+        tall(&mut h);
+        settle(&mut h);
+        let texts = texts_and_dots(&h).0;
+        let f1 = common::card(&h, "FEATURES IN FLIGHT").frame;
+        assert!(
+            texts.iter().any(
+                |t| t.words == "Waiting for usage gate until 16:37" && f1.contains_rect(t.rect)
+            ),
+            "idle worker held by usage gate should show gate wait line at top"
+        );
+    }
 }

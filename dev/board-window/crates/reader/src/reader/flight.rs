@@ -519,6 +519,9 @@ fn lane(kept: &mut Kept, c: &Ctx) -> Result<InFlight, Error> {
     if let Some(s) = ship.filter(|s| released_elsewhere(s)) {
         return shipped_item(kept, c, &u, s);
     }
+    if crate::control::worker::LaneWorker::of_key(c.row.key).is_some() {
+        return Ok(InFlight::Nothing);
+    }
     Ok(match ship.filter(|s| s.release == StageState::Done) {
         Some(s) => InFlight::Released {
             version: s.version.clone(),

@@ -214,18 +214,41 @@ impl Holds {
     }
 
     pub fn wait_of(&self, key: &str) -> Option<&str> {
-        let found = if let Some(worker) = crate::control::worker::LaneWorker::of_key(key) {
-            self.waiting
+        fn active(w: &String) -> Option<&str> {
+            (!w.is_empty() && w != OFF_WHY).then_some(w.as_str())
+        }
+        let worker = crate::control::worker::LaneWorker::of_key(key).or_else(|| {
+            let (base, digits) = key.rsplit_once('-')?;
+            if digits.bytes().all(|b| b.is_ascii_digit()) {
+                crate::control::worker::LaneWorker::of_key(&format!("{base}{digits}"))
+            } else {
+                None
+            }
+        });
+        if let Some(worker) = worker {
+            let own_key = worker.key();
+            if self.waiting.get(key).is_some_and(|w| w == OFF_WHY)
+                || self.waiting.get(own_key).is_some_and(|w| w == OFF_WHY)
+            {
+                return None;
+            }
+            return self
+                .waiting
                 .get(key)
-                .or_else(|| self.waiting.get(&format!("{}{}", worker.row.0, worker.n)))
-        } else {
-            self.waiting
-                .get(&crate::control::id_of(key))
-                .or_else(|| self.waiting.get(key))
-        };
-        found
-            .map(String::as_str)
-            .filter(|w| !w.is_empty() && *w != OFF_WHY)
+                .and_then(active)
+                .or_else(|| self.waiting.get(own_key).and_then(active))
+                .or_else(|| {
+                    self.waiting
+                        .get(&format!("{}{}", worker.row.0, worker.n))
+                        .and_then(active)
+                })
+                .or_else(|| self.waiting.get(worker.row.0).and_then(active))
+                .or_else(|| self.waiting.get(worker.row.1).and_then(active));
+        }
+        self.waiting
+            .get(&crate::control::id_of(key))
+            .or_else(|| self.waiting.get(key))
+            .and_then(active)
     }
 
     pub fn job_paused(&self, key: &str) -> Option<&At> {

@@ -231,3 +231,51 @@ fn blocked_tooltip_joins_multiple_blocked_items_with_newlines_and_skips_building
         )
     );
 }
+
+#[test]
+fn held_lane_with_shipped_commit_shows_wait_reason_instead_of_shipping() {
+    let mut ship = prw_dev_ui::reader::shipping::Ship::begun(
+        "abc1234".into(),
+        "Earlier item".into(),
+        StageState::Done,
+    );
+    ship.push = StageState::Done;
+    ship.release = StageState::Waits;
+    assert!(!ship.shipping());
+
+    let runner = Runner {
+        running: true,
+        state: State::Waiting,
+        paused: None,
+        stopped: None,
+        bugs_wait: 1,
+        building: None,
+        ship: Some(ship),
+        mac_held: String::new(),
+        wait_for: String::new(),
+        release_suite: false,
+    };
+    let lane = Lane {
+        key: "queue",
+        title: "FEATURES",
+        name: "App features",
+        runner: Ok(runner),
+        flight: Ok(InFlight::Shipped {
+            item: "Earlier item".into(),
+            commit: "abc1234".into(),
+            at: "01:00".into(),
+            release: "Waits for the next release.".into(),
+            parts: None,
+        }),
+        queue: Listed::default(),
+        parked: Listed::default(),
+        later: Listed::default(),
+        done: Ok(vec![]),
+        stuck: None,
+        wait: Some("waits: 1 bugs queued".into()),
+    };
+    assert_eq!(
+        LaneHead::state(&lane),
+        ("Waits for 1 App bug".into(), Tone::Muted, false)
+    );
+}

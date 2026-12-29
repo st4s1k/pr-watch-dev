@@ -33,3 +33,22 @@ fn pause_resume_and_pause_here_show_at_once() {
     b.press("unpause-at", cmd(&["pause-at", "bugs"]));
     assert!(!lanes(&b).here.contains_key("bugs"));
 }
+
+#[test]
+fn extra_worker_wait_of_falls_back_to_lane_wait() {
+    let mut h = Holds::default();
+    h.waiting
+        .insert("app".into(), "waits: 1 bugs queued".into());
+    assert_eq!(h.wait_of("queue"), Some("waits: 1 bugs queued"));
+    assert_eq!(h.wait_of("queue2"), Some("waits: 1 bugs queued"));
+    assert_eq!(h.wait_of("queue-2"), Some("waits: 1 bugs queued"));
+
+    h.waiting
+        .insert("queue2".into(), "waits: another reason".into());
+    assert_eq!(h.wait_of("queue2"), Some("waits: another reason"));
+    assert_eq!(h.wait_of("queue-2"), Some("waits: another reason"));
+
+    h.waiting.insert("queue2".into(), holds::OFF_WHY.into());
+    assert_eq!(h.wait_of("queue2"), None);
+    assert_eq!(h.wait_of("queue-2"), None);
+}

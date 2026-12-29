@@ -52,6 +52,90 @@ impl FlightPart {
                 .is_ok_and(|r| matches!(r.state, State::Building | State::Shipping))
     }
 
+    fn effective_wait<'a>(b: &'a Board, l: &'a Lane) -> Option<&'a str> {
+        l.wait.as_deref().or_else(|| {
+            let worker = crate::control::worker::LaneWorker::of_key(l.key)?;
+            b.snap
+                .lane(worker.row.1)
+                .and_then(|parent| parent.wait.as_deref())
+        })
+    }
+
+    fn format_wait(raw: &str) -> Option<String> {
+        let raw = raw.trim();
+        if raw.is_empty()
+            || raw == crate::reader::holds::OFF_WHY
+            || raw.starts_with("paused by the usage gate")
+        {
+            return None;
+        }
+        if let Some(rest) = raw.strip_prefix("waits: ") {
+            if let Some(n) = rest.strip_suffix(" bugs queued") {
+                return Some(if n == "1" {
+                    "Waiting: 1 bug queued in App bugs".to_string()
+                } else {
+                    format!("Waiting: {n} bugs queued in App bugs")
+                });
+            }
+            return Some(format!("Waiting: {rest}"));
+        }
+        if raw.starts_with("Waiting") {
+            return Some(raw.to_string());
+        }
+        Some(format!("Waiting: {raw}"))
+    }
+
+    pub fn wait_line(b: &Board, l: &Lane) -> Option<String> {
+        if Self::is_building(l) {
+            return None;
+        }
+        if !matches!(
+            l.flight,
+            Ok(InFlight::Nothing | InFlight::Shipped { .. } | InFlight::Released { .. })
+        ) {
+            return None;
+        }
+        let runner = l.runner.as_ref().ok()?;
+        if !runner.running {
+            return None;
+        }
+        if let Some(p) = runner.paused.as_ref() {
+            return Some(match (p.until.as_str(), p.next_look.as_str()) {
+                ("", "") => "Waiting for usage gate".to_string(),
+                ("", look) => format!("Waiting for usage gate · looks again {look}"),
+                (until, _) => format!("Waiting for usage gate until {until}"),
+            });
+        }
+        if runner.state == State::Paused {
+            return Some("Waiting for usage gate".to_string());
+        }
+        if let Some(text) = Self::effective_wait(b, l).and_then(Self::format_wait) {
+            return Some(text);
+        }
+        let bugs_wait = if runner.bugs_wait > 0 {
+            runner.bugs_wait
+        } else {
+            crate::control::worker::LaneWorker::of_key(l.key)
+                .and_then(|w| b.snap.lane(w.row.1))
+                .and_then(|parent| parent.runner.as_ref().ok())
+                .map_or(0, |r| r.bugs_wait)
+        };
+        if bugs_wait > 0 {
+            return Some(if bugs_wait == 1 {
+                "Waiting: 1 bug queued in App bugs".to_string()
+            } else {
+                format!("Waiting: {bugs_wait} bugs queued in App bugs")
+            });
+        }
+        if !runner.wait_for.is_empty() {
+            return Some(format!("Waiting: {}", runner.wait_for));
+        }
+        if runner.held() {
+            return Some(format!("Waiting: {}", runner.mac_held));
+        }
+        None
+    }
+
     pub fn show(ui: &mut Ui, b: &mut Board, l: &Lane, unit: Option<f64>) {
         let key = format!("{} IN FLIGHT", l.title);
         let owner = l.name.to_lowercase();
@@ -73,7 +157,9 @@ impl FlightPart {
             part_head = part_head.actions_width(Controls::header_action_w(ui, action));
         }
         if !Self::is_building(l) {
-            if let Some((words, tone, busy)) = l.wait.as_deref().and_then(LaneHead::wait_chip) {
+            if let Some((words, tone, busy)) =
+                Self::effective_wait(b, l).and_then(LaneHead::wait_chip)
+            {
                 part_head = part_head.pill(words, tone, busy);
             }
         }
@@ -117,6 +203,7 @@ impl FlightPart {
 
     fn lane_body(ui: &mut Ui, b: &mut Board, l: &Lane, unit: Option<f64>) {
         let tok = theme::tokens(ui.ctx());
+        let is_extra_worker = crate::control::worker::LaneWorker::of_key(l.key).is_some();
         if l.key == "tools" {
             let by = match &l.flight {
                 Ok(InFlight::Item(f)) if matches!(f.by, Some(By::Hand)) => "by hand",
@@ -136,6 +223,13 @@ impl FlightPart {
         ) = (&l.runner, &l.flight, building)
         {
             return Self::building_row(ui, l.key, x);
+        }
+        let wait_text = Self::wait_line(b, l);
+        if let Some(wait) = &wait_text {
+            ui.horizontal_wrapped(|ui| {
+                mark_box(ui, None, tok.amber);
+                ui.add(Label::new(RichText::new(wait).font(semibold(BODY)).color(tok.text)).wrap());
+            });
         }
         match (&l.runner, &l.flight) {
             (Err(why), _) | (_, Err(why)) => quiet(ui, why.to_string(), tok.red),
@@ -158,6 +252,9 @@ impl FlightPart {
                 }),
             ) => {
                 Self::grooming_body(ui, since, *elapsed_secs, note, step.as_ref());
+            }
+            (_, Ok(InFlight::Released { .. })) if is_extra_worker => {
+                quiet(ui, "Nothing builds or ships now.", tok.faint);
             }
             (_, Ok(InFlight::Released { version, at })) => {
                 grid(ui, &format!("{} last release", l.key), 2, |ui| {

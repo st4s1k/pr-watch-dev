@@ -445,7 +445,11 @@ impl LaneHead {
         }
         let words = if let Some(rest) = raw.strip_prefix("waits: ") {
             if let Some(n) = rest.strip_suffix(" bugs queued") {
-                format!("Waits for {n} App bugs")
+                if n == "1" {
+                    "Waits for 1 App bug".to_string()
+                } else {
+                    format!("Waits for {n} App bugs")
+                }
             } else {
                 format!("Waits for {rest}")
             }
@@ -492,12 +496,21 @@ impl LaneHead {
         if runner.state == State::Shipping {
             return ("Shipping".into(), Tone::Green, true);
         }
-        if runner.state == State::Running {
-            return ("Running".into(), Tone::Green, true);
-        }
         if runner.state == State::Paused {
             let (words, tone) = GateWords::hold(&runner.paused.clone().unwrap_or_default());
             return (words, tone, false);
+        }
+        let idle_flight = !l.flight.as_ref().is_ok_and(InFlight::is_active);
+        if idle_flight && runner.running {
+            if let Some(chip) = l.wait.as_deref().and_then(Self::wait_chip) {
+                return chip;
+            }
+            if runner.bugs_wait > 0 {
+                return ("Waits for App bugs".into(), Tone::Muted, false);
+            }
+        }
+        if runner.state == State::Running {
+            return ("Running".into(), Tone::Green, true);
         }
         match runner.bugs_wait {
             0 => (

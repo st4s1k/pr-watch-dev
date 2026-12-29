@@ -54,7 +54,8 @@ impl Ship {
         !self.parked
             && (self.check != StageState::Done
                 || self.push != StageState::Done
-                || self.release != StageState::Done)
+                || (self.release != StageState::Done
+                    && !(self.release == StageState::Waits && self.cut.is_none())))
     }
 
     pub fn begun(commit: String, title: String, check: StageState) -> Ship {
