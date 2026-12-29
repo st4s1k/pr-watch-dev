@@ -404,6 +404,25 @@ pub fn run_on(q: &Queue, args: &[String]) -> Told {
     }
 }
 
+fn lane_arg(args: &[String]) -> &str {
+    args.get(1)
+        .map(String::as_str)
+        .filter(|list| LISTS.contains(list))
+        .unwrap_or("")
+}
+
+fn queue_for(tools: &Path, args: &[String]) -> Queue {
+    Queue::at_for_lane(
+        tools,
+        lane_arg(args),
+        &crate::ship::shipenv::ShipEnv::from_process(),
+    )
+}
+
+pub fn run(tools: &Path, args: &[String]) -> Told {
+    run_on(&queue_for(tools, args), args)
+}
+
 pub fn main(tools: &Path, args: &[String]) -> i32 {
     match args
         .iter()
@@ -423,7 +442,7 @@ pub fn main(tools: &Path, args: &[String]) -> i32 {
         [scope @ ("queues" | "tools"), list @ ("Queue" | "Bugs" | "Refactor" | "tools"), _, ..] => {
             groom_on(&mut real(tools, scope), list, &args[2..]);
         }
-        _ => return run_on(&Queue::at(tools), args).print(),
+        _ => return run(tools, args).print(),
     }
     0
 }
