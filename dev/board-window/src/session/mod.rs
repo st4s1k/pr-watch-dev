@@ -256,13 +256,21 @@ impl<'a> Session<'a> {
     }
 
     pub fn run(&self, task: &str, label: &str, opts: Opts) -> End {
-        let span = SessionSpan::open(label, &opts.item);
-        let end = span.in_scope(|| self.walk(task, label, opts));
-        SessionSpan::ended(&span, &end);
-        end
+        self.walk(task, label, opts)
+    }
+
+    fn in_opt_span<T>(span: Option<&tracing::Span>, f: impl FnOnce() -> T) -> T {
+        match span {
+            Some(span) => span.in_scope(f),
+            None => f(),
+        }
     }
 
     fn walk(&self, task: &str, label: &str, mut opts: Opts) -> End {
+        enum TurnStep {
+            Done(End),
+            CutOff,
+        }
         let stage = if opts.retry {
             "retry"
         } else {
@@ -283,14 +291,21 @@ impl<'a> Session<'a> {
         );
         let (lane, pauses, held) = (self.config.lane(), self.config.pauses(), self.config.held());
         let folder = crate::snapshot::Snapshot::folder(crate::ship::lane::Lane::state_of(&lane));
-        SessionSpan::stage(
-            stage,
-            (!lane.is_empty() || !opts.item.is_empty()).then_some(folder),
-        );
+        let span_lane = (!lane.is_empty() || !opts.item.is_empty()).then_some(folder);
+        let item = opts.item.clone();
+        let open_span = || {
+            let span = SessionSpan::open(label, &item);
+            span.in_scope(|| SessionSpan::stage(stage, span_lane));
+            span
+        };
+        let mut span = open_span();
         let mut run = Run::new(&prompt_tpl);
-        let mut chain = match self.init_chain(label, stage, &opts, &s) {
+        let mut chain = match span.in_scope(|| self.init_chain(label, stage, &opts, &s)) {
             Ok(chain) => chain,
-            Err(end) => return end,
+            Err(end) => {
+                SessionSpan::ended(&span, &end);
+                return end;
+            }
         };
         let env = WalkEnv {
             prompt_tpl: &prompt_tpl,
@@ -301,7 +316,7 @@ impl<'a> Session<'a> {
             pauses: &pauses,
             costs: &costs,
             base_flows: &s.flows,
-            item: opts.item.clone(),
+            item: item.clone(),
         };
         let mut never = || false;
         let over: &mut dyn FnMut() -> bool = opts.over.take().unwrap_or(&mut never);
@@ -309,51 +324,81 @@ impl<'a> Session<'a> {
         let done: &mut dyn FnMut() -> bool = opts.done.take().unwrap_or(&mut never_done);
         let mut answer = String::new();
         loop {
-            let at = match self.pick_step(&mut chain, &env, &opts, &held, &answer, over) {
-                Ok(idx) => idx,
-                Err(end) => return end,
-            };
-            let meta = self.step_meta(&mut chain, label, at);
-            if !run.sid.is_empty() && run.sid_agy != meta.on_agy {
-                run.afresh(&prompt_tpl);
-            }
-            answer = self.config.answer_file(label);
-            self.write_before(&chain, &run, &meta, &env, &answer);
-            let outcome = self.run_start(&mut run, &chain, &meta, &env, &answer, &mut opts);
-            if let Some(end) = outcome.cloud_stopped {
-                return end;
-            }
-            let (text, err) = (
-                self.state.read(&answer),
-                self.state.read(&format!("{answer}.err")),
-            );
-            let output = TurnOutput {
-                text: &text,
-                err: &err,
-            };
-            let ended = self.classify_end(&meta, &run, &outcome, &env, &output, done);
-            let turn = StepTurn {
-                prompt_tpl: &prompt_tpl,
-                label,
-                at,
-                step: meta.step,
-                outcome: &outcome,
-                answer: &answer,
-                text: &text,
-                err: &err,
-            };
-            match self.advance(ended, &mut chain, &mut run, &turn) {
-                Ok(Some(result)) => {
-                    return self.finish_end(
+            let step_end = span.in_scope(|| {
+                let at = match self.pick_step(&mut chain, &env, &opts, &held, &answer, over) {
+                    Ok(idx) => idx,
+                    Err(end) => {
+                        chain.told = None;
+                        return TurnStep::Done(end);
+                    }
+                };
+                let meta = self.step_meta(&mut chain, label, at);
+                if !run.sid.is_empty() && run.sid_agy != meta.on_agy {
+                    run.afresh(&prompt_tpl);
+                }
+                answer = self.config.answer_file(label);
+                self.write_before(&chain, &run, &meta, &env, &answer);
+                let outcome = self.run_start(&mut run, &chain, &meta, &env, &answer, &mut opts);
+                if let Some(end) = outcome.cloud_stopped {
+                    return TurnStep::Done(end);
+                }
+                let (text, err) = (
+                    self.state.read(&answer),
+                    self.state.read(&format!("{answer}.err")),
+                );
+                let output = TurnOutput {
+                    text: &text,
+                    err: &err,
+                };
+                let ended = self.classify_end(&meta, &run, &outcome, &env, &output, done);
+                let turn = StepTurn {
+                    prompt_tpl: &prompt_tpl,
+                    label,
+                    at,
+                    step: meta.step,
+                    outcome: &outcome,
+                    answer: &answer,
+                    text: &text,
+                    err: &err,
+                };
+                match self.advance(ended, &mut chain, &mut run, &turn) {
+                    Ok(Some(result)) => TurnStep::Done(self.finish_end(
                         &meta,
                         &run,
                         &outcome,
                         &env,
-                        FinishedTurn { answer, result },
-                    );
+                        FinishedTurn {
+                            answer: answer.clone(),
+                            result,
+                        },
+                    )),
+                    Ok(None) => {
+                        let model = if meta.on_agy {
+                            meta.agy_model.as_str()
+                        } else {
+                            meta.step_s.model.as_str()
+                        };
+                        SessionSpan::ran(
+                            &answer,
+                            meta.step,
+                            (model, &meta.step_s.effort),
+                            outcome.ram,
+                        );
+                        TurnStep::CutOff
+                    }
+                    Err(end) => TurnStep::Done(end),
                 }
-                Ok(None) => {}
-                Err(end) => return end,
+            });
+            match step_end {
+                TurnStep::Done(end) => {
+                    SessionSpan::ended(&span, &end);
+                    return end;
+                }
+                TurnStep::CutOff => {
+                    SessionSpan::cut_off(&span);
+                    drop(span);
+                    span = open_span();
+                }
             }
         }
     }
@@ -599,18 +644,20 @@ impl<'a> Session<'a> {
     ) -> Result<usize, End> {
         let (label, stage) = (env.label, env.stage);
         loop {
-            let ready = Waits::ready(
-                self.clock,
-                self.state,
-                self.config,
-                &Wait {
-                    file: &opts.ends,
-                    held,
-                    item: &opts.item,
-                    wait_only: true,
-                },
-                over,
-            );
+            let ready = Self::in_opt_span(chain.told.as_ref(), || {
+                Waits::ready(
+                    self.clock,
+                    self.state,
+                    self.config,
+                    &Wait {
+                        file: &opts.ends,
+                        held,
+                        item: &opts.item,
+                        wait_only: true,
+                    },
+                    over,
+                )
+            });
             if ready == Ready::HolderGoesOn {
                 return Err(End::waits_for_source());
             }
@@ -628,8 +675,8 @@ impl<'a> Session<'a> {
             chain.walk.urgent = self.config.urgent(&opts.item);
             let at = match chain.picked.take() {
                 Some(idx) => idx,
-                None => self
-                    .next_ready_from(
+                None => Self::in_opt_span(chain.told.as_ref(), || {
+                    self.next_ready_from(
                         chain.start_at,
                         &chain.steps,
                         &chain.tried,
@@ -637,7 +684,8 @@ impl<'a> Session<'a> {
                         chain.masters,
                         &mut chain.quota,
                     )
-                    .unwrap_or(chain.steps.len()),
+                })
+                .unwrap_or(chain.steps.len()),
             };
             if at < chain.steps.len() {
                 standing::update_current(standing::Standing::clear_wait);
@@ -651,7 +699,8 @@ impl<'a> Session<'a> {
                 chain.start_at = at;
                 return Ok(at);
             }
-            if self.look_again(chain, label, stage) {
+            let wait_span = chain.told.clone();
+            if Self::in_opt_span(wait_span.as_ref(), || self.look_again(chain, label, stage)) {
                 chain.steps = self.rechain(chain);
                 chain.quota.fresh_walk();
                 chain.picked = None;
@@ -741,11 +790,14 @@ impl<'a> Session<'a> {
             (WaitWhy::Room, None)
         };
         standing::update_current(|s, now| s.set_wait(wait_why, wait_until, now));
-        self.clock.sleep(ROOM_LOOK);
-        if chain.walk.waits(chain.masters) {
-            self.look_again(chain, label, stage);
-            chain.steps = self.rechain(chain);
-        }
+        let wait_span = chain.told.clone();
+        Self::in_opt_span(wait_span.as_ref(), || {
+            self.clock.sleep(ROOM_LOOK);
+            if chain.walk.waits(chain.masters) {
+                self.look_again(chain, label, stage);
+                chain.steps = self.rechain(chain);
+            }
+        });
         chain.quota.fresh_walk();
         chain.picked = None;
         chain.start_at = 0;
@@ -998,7 +1050,7 @@ impl<'a> Session<'a> {
             "  {label} session {said}: it goes on in the same session when it is green"
         ));
         if wait > 0 {
-            self.clock.sleep(wait);
+            crate::pausespan::PauseSpan::of(said).in_scope(|| self.clock.sleep(wait));
         }
         chain.picked = None;
         chain.start_at = at;
@@ -1019,7 +1071,7 @@ impl<'a> Session<'a> {
             "  {label} session {said}: it goes on in the same session when it is green"
         ));
         if wait > 0 {
-            self.clock.sleep(wait);
+            crate::pausespan::PauseSpan::of(said).in_scope(|| self.clock.sleep(wait));
         }
         chain.picked = None;
         chain.start_at = at;

@@ -5653,3 +5653,131 @@ fn a_session_start_whose_gate_picks_nothing_writes_none() {
     assert!(end.waits(), "{}", end.result);
     assert_eq!(room_start(&lines).fields["picked"], "none");
 }
+
+#[test]
+fn cutoff_and_resume_emits_separate_non_failing_session_spans_and_wraps_after_drop() {
+    use prw_dev::cmds::optimizer::analyze::Analyzer;
+    use prw_dev::cmds::optimizer::scorecard::Budgets;
+    use prw_dev::cmds::tracetally::TraceDay;
+
+    let mut w = Fake {
+        lane: "bugs",
+        charter: "# Who",
+        ..world(&[
+            failed("API Error: ECONNRESET\n", "s1\n"),
+            answered("READY abc build\n"),
+        ])
+    };
+    let (end, lines) = traced("cutoff-spans", || {
+        run_session(&mut w, "Do the task.", "build", Opts::default())
+    });
+    assert_eq!(end.result, "READY abc build");
+
+    let sessions: Vec<_> = lines.iter().filter(|l| l.name == "session").collect();
+    assert_eq!(sessions.len(), 2, "{lines:?}");
+    let (first, second) = (sessions[0], sessions[1]);
+    assert_ne!(first.id, second.id);
+    assert_eq!(first.fields["stage"], "build");
+    assert_eq!(first.fields["lane"], "bugs");
+    assert_eq!(first.fields["result"], "cut off");
+    assert!(!TraceDay::failed(first));
+
+    assert_eq!(second.fields["stage"], "build");
+    assert_eq!(second.fields["lane"], "bugs");
+    assert_eq!(second.fields["result"], "READY abc build");
+    assert!(!TraceDay::failed(second));
+
+    let after_drop: Vec<_> = lines
+        .iter()
+        .filter(|l| {
+            l.name == "wait"
+                && l.fields.get("for").and_then(|v| v.as_str()) == Some("paused")
+                && l.parent.as_deref() == Some(first.id.as_str())
+        })
+        .collect();
+    assert_eq!(after_drop.len(), 1, "{lines:?}");
+
+    let analysis = Analyzer::analyze(&lines, "2026-12-28", &Budgets::default(), None, "", "");
+    assert_eq!(analysis.observed.get("retries:pct"), Some(&0));
+}
+
+#[test]
+fn room_wait_nests_inner_start_room_and_wait_paused_without_double_subtracting_session() {
+    use prw_dev::cmds::tracetally::TraceDay;
+    use prw_dev::control::holds::Bar;
+
+    let mut w = Fake {
+        no_room: false,
+        no_room_looks: 3,
+        looks: [None, Some(Bar::Paused), None].into(),
+        ..room_world(false)
+    };
+    let (end, lines) = traced("room-wait-nested", || {
+        run_session(&mut w, "Do it.", "build", Opts::default())
+    });
+    assert_eq!(end.result, "READY abc1234 build");
+
+    let sessions: Vec<_> = lines.iter().filter(|l| l.name == "session").collect();
+    assert_eq!(sessions.len(), 1, "{lines:?}");
+    let session = sessions[0];
+
+    let room_waits: Vec<_> = lines
+        .iter()
+        .filter(|l| {
+            l.name == "wait" && l.fields.get("for").and_then(|v| v.as_str()) == Some("room")
+        })
+        .collect();
+    assert_eq!(room_waits.len(), 1, "{lines:?}");
+    let room_wait = room_waits[0];
+    assert_eq!(room_wait.parent.as_deref(), Some(session.id.as_str()));
+
+    let paused: Vec<_> = lines
+        .iter()
+        .filter(|l| {
+            l.name == "wait" && l.fields.get("for").and_then(|v| v.as_str()) == Some("paused")
+        })
+        .collect();
+    assert_eq!(paused.len(), 1, "{lines:?}");
+    assert_eq!(
+        paused[0].parent.as_deref(),
+        Some(room_wait.id.as_str()),
+        "wait:paused inside room wait must parent under wait:room: {lines:?}"
+    );
+
+    let starts: Vec<_> = lines
+        .iter()
+        .filter(|l| {
+            l.name == "start" && l.fields.get("step").and_then(|v| v.as_str()) == Some("room")
+        })
+        .collect();
+    assert_eq!(starts.len(), 3, "{lines:?}");
+    assert_eq!(starts[0].parent.as_deref(), Some(session.id.as_str()));
+    assert_eq!(starts[1].parent.as_deref(), Some(room_wait.id.as_str()));
+    assert_eq!(starts[2].parent.as_deref(), Some(room_wait.id.as_str()));
+
+    let session_id = session.id.clone();
+    let room_wait_id = room_wait.id.clone();
+    let mut timed = lines;
+    for line in &mut timed {
+        if line.id == session_id {
+            line.ms = 1_000;
+        } else if line.id == room_wait_id {
+            line.ms = 600;
+        } else if line.parent.as_deref() == Some(room_wait_id.as_str()) {
+            line.ms = 200;
+        } else {
+            line.ms = 50;
+        }
+    }
+    let samples = TraceDay::new(&timed).samples(|line, self_ms| {
+        (line.name == "session").then(|| (TraceDay::step_of(line), self_ms))
+    });
+    assert_eq!(
+        samples
+            .iter()
+            .find(|(k, _)| k == "session:build")
+            .map(|(_, v)| v.as_slice()),
+        Some([350u64].as_slice()),
+        "inner wait:room children must not be subtracted twice from session self_ms: {samples:?}"
+    );
+}

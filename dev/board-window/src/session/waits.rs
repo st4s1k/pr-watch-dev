@@ -134,6 +134,7 @@ impl Waits {
         let mut said = String::new();
         let mut h = Hold::default();
         let mut pause = None;
+        let mut mac_pause = None;
         let mut waited = false;
         let mut unread = false;
         loop {
@@ -163,16 +164,21 @@ impl Waits {
                     let hold = h.said.trim_start().strip_prefix("holds: ");
                     let hold = hold.unwrap_or(&h.said);
                     if !held.is_empty() {
+                        drop(mac_pause.take());
                         return Self::holder_goes_on(state, hold, false);
                     }
                     state.waiting(hold);
                     standing::update_current(|s, now| s.set_wait(WaitWhy::Hold, None, now));
+                    mac_pause
+                        .get_or_insert_with(|| crate::pausespan::PauseSpan::of(hold).entered());
                     waited = true;
                     clock.nap(POLL);
                     continue;
                 }
+                drop(mac_pause.take());
                 return Self::end(state, Ready::Go { waited }, false);
             }
+            drop(mac_pause.take());
             if !held.is_empty() {
                 return Self::holder_goes_on(state, &why, unread);
             }

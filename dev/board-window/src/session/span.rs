@@ -69,4 +69,8 @@ impl SessionSpan {
         };
         span.record("result", result);
     }
+
+    pub(super) fn cut_off(span: &Span) {
+        span.record("result", "cut off");
+    }
 }

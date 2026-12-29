@@ -478,3 +478,29 @@ fn goes_on_uses_network_words_when_holds_file_is_unread() {
     assert_eq!(on.said, "cut off (the network or the API)");
     assert!(GoesOn::of(&UnreadState, "", "", false).is_none());
 }
+
+#[test]
+fn mac_holds_naps_emit_wait_paused_span() {
+    let mut w = Fake {
+        macs: [true, true, false].into(),
+        ..world(&[])
+    };
+    let (ok, lines) = traced("mac-holds-span", || starts(&mut w, "", false));
+    assert!(ok);
+    assert_eq!(w.slept, [10, 10]);
+    let waits: Vec<_> = lines
+        .iter()
+        .filter(|l| {
+            l.name == "wait" && l.fields.get("for").and_then(|v| v.as_str()) == Some("paused")
+        })
+        .collect();
+    assert_eq!(waits.len(), 1, "{lines:?}");
+    assert!(
+        waits[0]
+            .fields
+            .get("what")
+            .and_then(|v| v.as_str())
+            .is_some_and(|what| what.contains("waits for the Mac")),
+        "{waits:?}"
+    );
+}
