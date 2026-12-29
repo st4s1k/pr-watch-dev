@@ -462,6 +462,19 @@ impl<'a> TrainReal<'a> {
         between == commits && authors_ok
     }
 
+    fn reusable_green_tip(&self, base: &str, car: &TrainCar, commits: &[String]) -> Option<String> {
+        let tip = self.own.green_tip_on(car, base)?;
+        if tip == car.sha {
+            return self.fast_forward(base, car, commits).then_some(tip);
+        }
+        let count = self
+            .real
+            .out(&["rev-list", "--count", &format!("{base}..{tip}")])
+            .parse::<usize>()
+            .ok()?;
+        (count == commits.len()).then_some(tip)
+    }
+
     fn restack_all(&self, stacked: &[StackedCar]) -> Option<Vec<StackedCar>> {
         let mut base = self.real.main_head();
         let mut moved = Vec::with_capacity(stacked.len());
@@ -540,6 +553,9 @@ impl TrainWorld for TrainReal<'_> {
         let commits = self.car_commits(car);
         if commits.is_empty() {
             return self.prepare_train_tree(base).then(|| base.to_string());
+        }
+        if let Some(tip) = self.reusable_green_tip(base, car, &commits) {
+            return self.prepare_train_tree(&tip).then_some(tip);
         }
         if self.fast_forward(base, car, &commits) {
             return self.prepare_train_tree(&car.sha).then(|| car.sha.clone());
@@ -726,24 +742,25 @@ impl OwnChecks for TrainReal<'_> {
     }
 
     fn proven_on(&self, main: &str, stacked: &[StackedCar]) -> Option<StackedCar> {
-        let eligible = |car: &TrainCar| {
-            self.own.saved(car) == Some(Own::Green)
-                && self.fast_forward(main, car, &self.car_commits(car))
+        let tip_for = |car: &TrainCar| {
+            let commits = self.car_commits(car);
+            self.reusable_green_tip(main, car, &commits).or_else(|| {
+                (self.own.saved(car) == Some(Own::Green) && self.fast_forward(main, car, &commits))
+                    .then(|| car.sha.clone())
+            })
         };
-        if let Some(item) = stacked.iter().find(|item| eligible(&item.car)) {
-            return Some(StackedCar {
+        if let Some(found) = stacked.iter().find_map(|item| {
+            tip_for(&item.car).map(|tip| StackedCar {
                 car: item.car.clone(),
-                tip: item.car.sha.clone(),
-            });
+                tip,
+            })
+        }) {
+            return Some(found);
         }
         let mut waiting = self.waiting_cars();
         waiting.retain(|car| !self.stays_out(car));
         waiting
             .into_iter()
-            .find(|car| eligible(car))
-            .map(|car| StackedCar {
-                tip: car.sha.clone(),
-                car,
-            })
+            .find_map(|car| tip_for(&car).map(|tip| StackedCar { car, tip }))
     }
 }

@@ -1940,15 +1940,8 @@ fn own_start_claims_slot_before_pre_check_and_frees_on_failure() {
     );
     queueworld::git(&wt, &["commit", "-q", "-m", "Add a"]);
     let c1 = queueworld::git(&wt, &["rev-parse", "HEAD"]);
-    queueworld::git(
-        &w.clone,
-        &[
-            "remote",
-            "set-url",
-            "origin",
-            "https://github.com/st4s1k/pr-watch.git",
-        ],
-    );
+    let gh = github_like_origin(&w);
+    let _ = gh;
 
     let mut ship = Ship::on(queueworld::queue_of(&w.clone), Lane::of("", "", "", ""));
     ship.work = w.tmp.join("work");
@@ -2821,4 +2814,376 @@ fn replayed_cloud_checked_macos_train_tip_runs_fmt_only_before_ci() {
     assert_eq!(full, Ok(TrainCheck::Green));
     assert_eq!(unchecked.ci_calls, ["tip-moved"]);
     assert_eq!(unchecked.steps_of("cargo"), ["cargo quick tip-moved"]);
+}
+
+fn github_like_origin(w: &queueworld::World) -> std::path::PathBuf {
+    let gh = w.tmp.join("github.com/st4s1k/pr-watch.git");
+    fs::create_dir_all(gh.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&w.origin, &gh).unwrap();
+    queueworld::git(
+        &w.clone,
+        &["remote", "set-url", "origin", gh.to_str().unwrap()],
+    );
+    gh
+}
+
+fn seed_tiny_workspace(repo: &Path) -> String {
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/core\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(repo.join("crates/core/src")).unwrap();
+    fs::write(
+        repo.join("crates/core/Cargo.toml"),
+        "[package]\nname = \"core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::write(repo.join("crates/core/src/lib.rs"), "pub mod notifier;\n").unwrap();
+    fs::write(
+        repo.join("crates/core/src/notifier.rs"),
+        "pub struct Pick {\n    pub a: u8,\n}\n\npub fn base_pick() -> Pick {\n    Pick { a: 1 }\n}\n",
+    )
+    .unwrap();
+    queueworld::git(
+        repo,
+        &[
+            "add",
+            "Cargo.toml",
+            "crates/core/Cargo.toml",
+            "crates/core/src/lib.rs",
+            "crates/core/src/notifier.rs",
+        ],
+    );
+    queueworld::git(repo, &["commit", "-q", "-m", "Seed workspace"]);
+    queueworld::git(repo, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn own_start_checks_waiting_car_on_moved_main_and_marks_semantic_clash_red() {
+    let w = queueworld::ready("train-own-moved-main-clash");
+    let m0 = seed_tiny_workspace(&w.clone);
+    queueworld::git(&w.clone, &["push", "-q", "origin", "HEAD:main"]);
+
+    let wt = w.tmp.join("wt-car");
+    queueworld::git(
+        &w.clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt.to_str().unwrap(),
+            &m0,
+        ],
+    );
+    let car_sha = commit_file(
+        &wt,
+        "crates/core/src/notifier.rs",
+        "pub struct Pick {\n    pub a: u8,\n    pub b: u8,\n}\n\npub fn base_pick() -> Pick {\n    Pick { a: 1, b: 2 }\n}\n",
+        "Add field b to Pick",
+    );
+
+    let other = queueworld::second(&w);
+    fs::write(
+        other.branch.repo.join("crates/core/src/lib.rs"),
+        "pub mod extra;\npub mod notifier;\n",
+    )
+    .unwrap();
+    fs::write(
+        other.branch.repo.join("crates/core/src/extra.rs"),
+        "use crate::notifier::Pick;\n\npub fn other_pick() -> Pick {\n    Pick { a: 3 }\n}\n",
+    )
+    .unwrap();
+    queueworld::git(
+        &other.branch.repo,
+        &["add", "crates/core/src/lib.rs", "crates/core/src/extra.rs"],
+    );
+    queueworld::git(
+        &other.branch.repo,
+        &["commit", "-q", "-m", "Add extra Pick"],
+    );
+    queueworld::git(&other.branch.repo, &["push", "-q", "origin", "HEAD:main"]);
+
+    github_like_origin(&w);
+
+    let mut ship = Ship::on(queueworld::queue_of(&w.clone), Lane::of("", "", "", ""));
+    ship.work = w.tmp.join("work");
+    ship.cargo = w.tmp.join("cargo-home");
+    ship.loud = false;
+    let train = TrainReal::of(&ship);
+    let car = TrainCar {
+        pid: std::process::id(),
+        ..real_car("", "app", &car_sha, "Add field b to Pick", "", &m0)
+    };
+
+    train.own_start(&car);
+    let Some(Own::Red(fail)) = train.own_of(&car) else {
+        panic!(
+            "semantic clash with moved main must turn Own::Red: {:?}",
+            train.own_of(&car)
+        );
+    };
+    assert_eq!(fail.bad, ["clippy"], "must fail in clippy, not guard test");
+    let log = fs::read_to_string(&fail.log).unwrap_or_default();
+    assert!(
+        log.contains("missing field `b`"),
+        "clippy log must report the semantic clash with moved main: {log}"
+    );
+    assert!(
+        !ship.work.join(format!("own-{}", car.id)).exists(),
+        "own worktree must be cleaned up after red quick check"
+    );
+}
+
+struct FakeOwnCi<'a> {
+    real: &'a Ship,
+}
+
+impl prw_dev::ship::cicheck::CiWorld for FakeOwnCi<'_> {
+    fn tree_of(&self, sha: &str) -> Option<String> {
+        prw_dev::ship::ciworld::RealCi::from(self.real, sha).tree_of(sha)
+    }
+
+    fn push_ref(&self, _sha: &str, _branch: &str) -> Result<(), prw_dev::Error> {
+        Ok(())
+    }
+
+    fn list_runs(&self, _sha: &str, _branch: &str) -> Option<Vec<String>> {
+        Some(vec!["run-1".to_string()])
+    }
+
+    fn run_status(&self, _run_id: &str) -> prw_dev::ship::cicheck::CiRunStatus {
+        prw_dev::ship::cicheck::CiRunStatus::Green
+    }
+
+    fn cancel(&self, _run_id: &str) {}
+
+    fn rerun(&self, _run_id: &str) -> bool {
+        true
+    }
+
+    fn record_checked(&self, sha: &str, tree: &str) -> bool {
+        prw_dev::ship::ciworld::RealCi::from(self.real, sha).record_checked(sha, tree)
+    }
+
+    fn sleep(&self, _seconds: u64) {}
+
+    fn now(&self) -> u64 {
+        100
+    }
+
+    fn stopped(&self) -> bool {
+        false
+    }
+
+    fn say(&self, _line: &str) {}
+}
+
+#[test]
+fn own_start_clean_on_moved_main_lands_via_proven_on_and_invalidates_on_next_main_move() {
+    use prw_dev::ship::git::CloudChecks;
+
+    let w = queueworld::ready("train-own-moved-main-green");
+    let live_bin = Program::of(&w.q.tools);
+    fs::create_dir_all(live_bin.parent().unwrap()).unwrap();
+    fs::write(
+        &live_bin,
+        "#!/bin/sh\ngrep -q Bad work.md && exit 1\nexit 0\n",
+    )
+    .unwrap();
+    fs::set_permissions(&live_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let m0 = seed_tiny_workspace(&w.clone);
+    queueworld::git(&w.clone, &["push", "-q", "origin", "HEAD:main"]);
+
+    let wt_cure = w.tmp.join("wt-cure");
+    queueworld::git(
+        &w.clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt_cure.to_str().unwrap(),
+            &m0,
+        ],
+    );
+    let cure_sha = commit_file(
+        &wt_cure,
+        "crates/core/src/cure.rs",
+        "pub fn cure() {}\n",
+        "Clean cure on m0",
+    );
+
+    let other = queueworld::second(&w);
+    let m1 = commit_file(
+        &other.branch.repo,
+        "crates/core/src/other.rs",
+        "pub fn other() {}\n",
+        "Main moved to m1",
+    );
+    queueworld::git(&other.branch.repo, &["push", "-q", "origin", "HEAD:main"]);
+
+    let wt_bad = w.tmp.join("wt-bad");
+    queueworld::git(
+        &w.clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "tools/bad-doc",
+            wt_bad.to_str().unwrap(),
+            &m0,
+        ],
+    );
+    let bad_sha = commit_file(&wt_bad, "dev/work.md", "# Bad\n", "Bad tools doc");
+
+    github_like_origin(&w);
+
+    let mut ship = Ship::on(queueworld::queue_of(&w.clone), Lane::of("", "", "", ""));
+    ship.work = w.tmp.join("work");
+    ship.cargo = w.tmp.join("cargo-home");
+    ship.loud = false;
+
+    let cure_car = TrainCar {
+        pid: std::process::id(),
+        ..real_car("", "app", &cure_sha, "Clean cure on m0", "", &m0)
+    };
+    let own = OwnReal::of(&ship);
+    let ci = FakeOwnCi { real: &ship };
+    own.start_with_ci(&cure_car, &ci);
+    assert_eq!(own.look_with_ci(&cure_car, &ci), Some(Own::Green));
+
+    let checked_sha = own
+        .green_tip_on(&cure_car, &m1)
+        .expect("green_tip_on must match moved main m1");
+    assert_ne!(checked_sha, cure_sha);
+    assert!(ship.is_ancestor(&m1, &checked_sha));
+    assert!(ship.cloud_checked(&checked_sha));
+    assert!(ship.work.join(format!("own-{}", cure_car.id)).is_dir());
+
+    let train = TrainReal::of(&ship);
+    assert_eq!(
+        train.stack_car(&m1, &cure_car),
+        Some(checked_sha.clone()),
+        "stack_car must reuse green_tip_on without re-cherry-picking"
+    );
+
+    train.enqueue(&cure_car);
+    let mut bad_car = real_car("tools", "tools", &bad_sha, "Bad tools doc", "tools", &m0);
+    bad_car.branch = "tools/bad-doc".to_string();
+    MergeTrain::process_batch(&train, vec![bad_car]);
+    assert_eq!(
+        queueworld::git(&w.origin, &["rev-parse", "main"]),
+        checked_sha
+    );
+    assert_eq!(
+        train.read_result(&cure_car.id),
+        Some(TrainResult::Shipped {
+            sha: checked_sha.clone()
+        })
+    );
+
+    let wt_late = w.tmp.join("wt-late");
+    queueworld::git(
+        &w.clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt_late.to_str().unwrap(),
+            &m0,
+        ],
+    );
+    let late_sha = commit_file(
+        &wt_late,
+        "crates/core/src/late.rs",
+        "pub fn late() {}\n",
+        "Late clean car",
+    );
+    let late_car = TrainCar {
+        pid: std::process::id(),
+        ..real_car("", "app", &late_sha, "Late clean car", "", &m0)
+    };
+    let late_own = OwnReal::of(&ship);
+    late_own.start_with_ci(&late_car, &ci);
+    assert_eq!(late_own.look_with_ci(&late_car, &ci), Some(Own::Green));
+    assert!(late_own.green_tip_on(&late_car, &checked_sha).is_some());
+    train.enqueue(&late_car);
+
+    queueworld::git(&other.branch.repo, &["fetch", "-q", "origin"]);
+    queueworld::git(
+        &other.branch.repo,
+        &["reset", "-q", "--hard", "origin/main"],
+    );
+    let m2 = commit_file(
+        &other.branch.repo,
+        "crates/core/src/after.rs",
+        "pub fn after() {}\n",
+        "Further main move",
+    );
+    queueworld::git(&other.branch.repo, &["push", "-q", "origin", "HEAD:main"]);
+
+    let fresh_main = train.fetch_main();
+    assert_eq!(fresh_main, m2);
+    assert!(late_own.green_tip_on(&late_car, &fresh_main).is_none());
+    assert!(train.proven_on(&fresh_main, &[]).is_none());
+
+    train.own_end(&cure_car);
+    assert!(!ship.work.join(format!("own-{}", cure_car.id)).exists());
+    train.own_end(&late_car);
+    assert!(!ship.work.join(format!("own-{}", late_car.id)).exists());
+}
+
+#[test]
+fn own_start_skips_and_cleans_worktree_on_cherry_pick_conflict() {
+    let w = queueworld::ready("train-own-moved-main-conflict");
+    let m0 = seed_tiny_workspace(&w.clone);
+    queueworld::git(&w.clone, &["push", "-q", "origin", "HEAD:main"]);
+
+    let wt = w.tmp.join("wt-conflict");
+    queueworld::git(
+        &w.clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt.to_str().unwrap(),
+            &m0,
+        ],
+    );
+    let car_sha = commit_file(
+        &wt,
+        "crates/core/src/notifier.rs",
+        "pub struct Pick {\n    pub a: u16,\n}\n",
+        "Car edits notifier",
+    );
+
+    let other = queueworld::second(&w);
+    commit_file(
+        &other.branch.repo,
+        "crates/core/src/notifier.rs",
+        "pub struct Pick {\n    pub a: u32,\n}\n",
+        "Main edits notifier",
+    );
+    queueworld::git(&other.branch.repo, &["push", "-q", "origin", "HEAD:main"]);
+
+    github_like_origin(&w);
+
+    let mut ship = Ship::on(queueworld::queue_of(&w.clone), Lane::of("", "", "", ""));
+    ship.work = w.tmp.join("work");
+    ship.loud = false;
+    let train = TrainReal::of(&ship);
+    let car = TrainCar {
+        pid: std::process::id(),
+        ..real_car("", "app", &car_sha, "Car edits notifier", "", &m0)
+    };
+
+    train.own_start(&car);
+    assert_eq!(train.own_of(&car), None);
+    assert!(!ship.work.join(format!("own-{}", car.id)).exists());
 }
