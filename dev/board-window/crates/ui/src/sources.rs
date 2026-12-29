@@ -27,7 +27,6 @@ pub struct Sources;
 impl Sources {
     pub const ORDER_LABEL: &str = "Auto";
     pub const AUTO_OPTION: &str = "Auto (priority order)";
-    pub const PIN_PICK: &str = "use source";
 
     pub const ALL: [(Source, &str, &str); 4] = [
         (Source::Order, "order", Self::ORDER_LABEL),
@@ -48,12 +47,8 @@ impl Sources {
         ]
     }
 
-    pub fn effective_pinned(b: &Board, s: &Settings) -> Option<Step> {
-        match b.picks.get(Self::PIN_PICK) {
-            Some(picked) if picked == Self::AUTO_OPTION => None,
-            Some(picked) => Step::ALL.into_iter().find(|step| step.label() == picked),
-            None => s.orders.pinned,
-        }
+    pub fn effective_pinned(b: &Board, _s: &Settings) -> Option<Step> {
+        b.snap.settings.orders.pinned
     }
 
     pub fn set_pin(b: &mut Board, step: Option<Step>) {
@@ -65,8 +60,6 @@ impl Sources {
             format!("use source: {label}"),
             cmd(&["set-order", "pin", word]),
         );
-        b.picks
-            .insert(Self::PIN_PICK.to_string(), label.to_string());
     }
 
     pub fn pin_picker(ui: &mut Ui, b: &mut Board, s: &Settings, name: &str, face: &str) {
@@ -311,6 +304,7 @@ impl Sources {
     pub fn body(ui: &mut Ui, b: &mut Board) {
         let s = b.snap.settings.as_ref().clone();
         Self::use_row(ui, b, &s);
+        let s = b.snap.settings.as_ref().clone();
         Self::switches(ui, b, &s);
         OrdersTable::draw(ui, b, &s);
     }

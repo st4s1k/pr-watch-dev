@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 pub const FILE: &str = "sources.json";
+pub const SET_ORDER_USAGE: &str = "usage: set-order <plan|build> add <api|antigravity-claude-subscription|antigravity-gemini-subscription|subscription|antigravity-claude-api|antigravity-gemini-api> | <plan|build> remove|up|down <n> | build mirror on|off | gate-fallback on|off | pin <api|antigravity-claude-subscription|antigravity-gemini-subscription|subscription|antigravity-claude-api|antigravity-gemini-api|auto>";
+pub const MIRROR_ON: &str = "set-order: Mirror Plan is on, so Build follows the Plan order; run set-order build mirror off first";
 const ORDER_VERSION: u64 = 2;
 pub const NEON: &str = "gemini-4-neon";
 const DEFAULT_EQUAL: [(&str, &str, &str, &str); 10] = [
@@ -131,6 +133,10 @@ impl Step {
         self.word().into()
     }
 
+    pub fn by_word(word: &str) -> Option<Step> {
+        Self::ALL.into_iter().find(|step| step.word() == word)
+    }
+
     pub fn parse(text: &str) -> Option<Step> {
         let text = text.trim();
         if let Some(step) = Self::ALL.into_iter().find(|step| step.word() == text) {
@@ -192,6 +198,94 @@ impl Step {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderStage {
+    Plan,
+    Build,
+}
+
+impl OrderStage {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::Build => "build",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "plan" => Some(Self::Plan),
+            "build" => Some(Self::Build),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderChange {
+    Add { stage: OrderStage, step: Step },
+    Remove { stage: OrderStage, index: usize },
+    Up { stage: OrderStage, index: usize },
+    Down { stage: OrderStage, index: usize },
+    Mirror { on: bool },
+    GateFallback { on: bool },
+    Pin { step: Option<Step> },
+}
+
+impl OrderChange {
+    fn parse_index(n: &str) -> Option<usize> {
+        let Ok(n) = n.parse::<usize>() else {
+            return None;
+        };
+        (n >= 1).then(|| n - 1)
+    }
+
+    fn parse_on_off(word: &str) -> Option<bool> {
+        match word {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        }
+    }
+
+    pub fn parse(args: &[&str]) -> Result<Self, Error> {
+        let usage = || Error::Usage(SET_ORDER_USAGE.into());
+        match args {
+            ["pin", "auto"] => Ok(Self::Pin { step: None }),
+            ["pin", word] => Step::by_word(word)
+                .map(|step| Self::Pin { step: Some(step) })
+                .ok_or_else(usage),
+            ["gate-fallback", way] => Self::parse_on_off(way)
+                .map(|on| Self::GateFallback { on })
+                .ok_or_else(usage),
+            ["build", "mirror", way] => Self::parse_on_off(way)
+                .map(|on| Self::Mirror { on })
+                .ok_or_else(usage),
+            [stage_word, "add", word] => {
+                let stage = OrderStage::parse(stage_word).ok_or_else(usage)?;
+                let step = Step::by_word(word).ok_or_else(usage)?;
+                Ok(Self::Add { stage, step })
+            }
+            [stage_word, "remove", n] => {
+                let stage = OrderStage::parse(stage_word).ok_or_else(usage)?;
+                let index = Self::parse_index(n).ok_or_else(usage)?;
+                Ok(Self::Remove { stage, index })
+            }
+            [stage_word, "up", n] => {
+                let stage = OrderStage::parse(stage_word).ok_or_else(usage)?;
+                let index = Self::parse_index(n).ok_or_else(usage)?;
+                Ok(Self::Up { stage, index })
+            }
+            [stage_word, "down", n] => {
+                let stage = OrderStage::parse(stage_word).ok_or_else(usage)?;
+                let index = Self::parse_index(n).ok_or_else(usage)?;
+                Ok(Self::Down { stage, index })
+            }
+            _ => Err(usage()),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Orders {
     pub plan: Vec<Step>,
@@ -232,6 +326,113 @@ impl Orders {
             &mut self.plan
         } else {
             &mut self.build
+        }
+    }
+
+    pub fn of_stage(&self, stage: OrderStage) -> &[Step] {
+        match stage {
+            OrderStage::Plan => &self.plan,
+            OrderStage::Build => &self.build,
+        }
+    }
+
+    pub fn of_stage_mut(&mut self, stage: OrderStage) -> &mut Vec<Step> {
+        match stage {
+            OrderStage::Plan => &mut self.plan,
+            OrderStage::Build => &mut self.build,
+        }
+    }
+
+    pub fn apply(&mut self, change: &OrderChange) -> Result<String, Error> {
+        let usage = || Error::Usage(SET_ORDER_USAGE.into());
+        match *change {
+            OrderChange::Pin { step } => {
+                self.pinned = step;
+                let said = step.map_or("auto", |s| s.word());
+                Ok(format!("pinned source: {said}"))
+            }
+            OrderChange::GateFallback { on } => {
+                self.gate_fallback = on;
+                let way = if on { "on" } else { "off" };
+                Ok(format!("gate fallback: {way}"))
+            }
+            OrderChange::Mirror { on } => {
+                self.mirror = on;
+                let way = if on { "on" } else { "off" };
+                Ok(format!("build order: mirror {way}"))
+            }
+            OrderChange::Add { stage, step } => {
+                if stage == OrderStage::Build && self.mirror {
+                    return Err(Error::Usage(MIRROR_ON.into()));
+                }
+                let steps = self.of_stage_mut(stage);
+                if steps.contains(&step) {
+                    return Err(Error::Usage(format!(
+                        "set-order: the {} order already has {}",
+                        stage.word(),
+                        step.text()
+                    )));
+                }
+                steps.push(step);
+                Ok(format!("{} order: added {}", stage.word(), step.text()))
+            }
+            OrderChange::Remove { stage, index } => {
+                if stage == OrderStage::Build && self.mirror {
+                    return Err(Error::Usage(MIRROR_ON.into()));
+                }
+                let steps = self.of_stage_mut(stage);
+                if index >= steps.len() {
+                    return Err(usage());
+                }
+                let removed = steps.remove(index);
+                Ok(format!(
+                    "{} order: removed {}",
+                    stage.word(),
+                    removed.text()
+                ))
+            }
+            OrderChange::Up { stage, index } => {
+                if stage == OrderStage::Build && self.mirror {
+                    return Err(Error::Usage(MIRROR_ON.into()));
+                }
+                let steps = self.of_stage_mut(stage);
+                if index >= steps.len() {
+                    return Err(usage());
+                }
+                if index == 0 {
+                    return Err(Error::Usage(
+                        "set-order: step 1 is already the first".into(),
+                    ));
+                }
+                let to = index - 1;
+                steps.swap(index, to);
+                Ok(format!(
+                    "{} order: moved {} up",
+                    stage.word(),
+                    steps[to].text()
+                ))
+            }
+            OrderChange::Down { stage, index } => {
+                if stage == OrderStage::Build && self.mirror {
+                    return Err(Error::Usage(MIRROR_ON.into()));
+                }
+                let steps = self.of_stage_mut(stage);
+                if index >= steps.len() {
+                    return Err(usage());
+                }
+                if index + 1 == steps.len() {
+                    return Err(Error::Usage(
+                        "set-order: the step is already the last".into(),
+                    ));
+                }
+                let to = index + 1;
+                steps.swap(index, to);
+                Ok(format!(
+                    "{} order: moved {} down",
+                    stage.word(),
+                    steps[to].text()
+                ))
+            }
         }
     }
 

@@ -497,3 +497,135 @@ fn synced_use_picker_and_auto_button_wire_set_order_pin() {
         assert!(ratio >= 4.5, "{name} muted contrast {ratio:.2} < 4.5");
     }
 }
+
+fn press_step_action(h: &mut H, step: &str, name: &str) {
+    let frame = card(h, "SOURCES").frame;
+    let row = h.get_by_label(&format!("{step} source")).rect();
+    h.query_all(By::new().label(name).role(Role::Button))
+        .find(|n| frame.contains(n.rect().center()) && row.y_range().contains(n.rect().center().y))
+        .unwrap_or_else(|| panic!("no {name} on {step}"))
+        .click();
+    settle(h);
+}
+
+#[test]
+fn set_order_controls_update_ui_same_frame_while_held_and_revert_on_failure() {
+    let rec = Recorder::new();
+    let _hold = rec.hold();
+    let mut h = open(saved(), &rec);
+
+    switch_named(&h, "Mirror Plan").click();
+    settle(&mut h);
+    assert!(!h.state().snap.settings.orders.mirror);
+    assert_eq!(
+        h.get_by_label("Build step 1 source").value().as_deref(),
+        Some(Step::ALL[0].label())
+    );
+
+    switch_named(&h, "Fall back on usage gate").click();
+    settle(&mut h);
+    assert!(h.state().snap.settings.orders.gate_fallback);
+
+    press_step_action(&mut h, "Plan step 4", "Move up");
+    assert_eq!(
+        h.get_by_label("Plan step 3 source").value().as_deref(),
+        Some("Claude API credit")
+    );
+    assert_eq!(
+        h.get_by_label("Plan step 4 source").value().as_deref(),
+        Some("Claude subscription")
+    );
+
+    press_step_action(&mut h, "Plan step 3", "Move down");
+    assert_eq!(
+        h.get_by_label("Plan step 4 source").value().as_deref(),
+        Some("Claude API credit")
+    );
+
+    press_step_action(&mut h, "Plan step 5", "Remove step");
+    assert_eq!(dropdowns(&h, "Plan add step"), 1);
+
+    choose(&mut h, "Plan add step", LEFT_OUT.label());
+    settle(&mut h);
+    assert_eq!(dropdowns(&h, "Plan add step"), 0);
+    assert_eq!(
+        h.get_by_label("Plan step 6 source").value().as_deref(),
+        Some(LEFT_OUT.label())
+    );
+
+    choose(&mut h, "Sources use", "Claude subscription");
+    settle(&mut h);
+    assert_eq!(
+        h.state().snap.settings.orders.pinned,
+        Some(Step::Subscription)
+    );
+    assert_eq!(
+        h.get_by_label("Sources use").value().as_deref(),
+        Some("Claude subscription")
+    );
+    assert_eq!(
+        h.get_by_label("Build usage source").value().as_deref(),
+        Some("Claude subscription")
+    );
+    h.get_by_label("Pinned \u{b7} in use");
+
+    let rec_fail = Recorder::new();
+    rec_fail.answers(Err("boom"));
+    let fail_hold = rec_fail.hold();
+    let mut hf = open(saved(), &rec_fail);
+    choose(&mut hf, "Sources use", "Claude subscription");
+    settle(&mut hf);
+    assert_eq!(
+        hf.state().snap.settings.orders.pinned,
+        Some(Step::Subscription)
+    );
+    drop(fail_hold);
+    wait_for(&mut hf, &rec_fail, 1);
+    settle(&mut hf);
+    assert_eq!(hf.state().snap.settings.orders.pinned, None);
+    assert_eq!(
+        hf.get_by_label("Sources use").value().as_deref(),
+        Some("Auto (priority order)")
+    );
+}
+
+#[test]
+fn rapid_move_up_clicks_after_busy_after_do_not_freeze_swapped_slot() {
+    let rec = Recorder::new();
+    let _hold = rec.hold();
+    let mut h = open(saved(), &rec);
+
+    press_step_action(&mut h, "Plan step 4", "Move up");
+    assert_eq!(
+        h.get_by_label("Plan step 3 source").value().as_deref(),
+        Some("Claude API credit")
+    );
+    assert_eq!(
+        h.get_by_label("Plan step 4 source").value().as_deref(),
+        Some("Claude subscription")
+    );
+
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    settle(&mut h);
+
+    let frame = card(&h, "SOURCES").frame;
+    let row4 = h.get_by_label("Plan step 4 source").rect();
+    let slot4_up = h
+        .query_all(By::new().label("Move up").role(Role::Button))
+        .find(|n| frame.contains(n.rect().center()) && row4.y_range().contains(n.rect().center().y))
+        .expect("Move up on Plan step 4");
+    assert!(
+        !slot4_up.accesskit_node().is_disabled(),
+        "newly swapped source at slot 4 must not be frozen by previous slot 4 job"
+    );
+
+    press_step_action(&mut h, "Plan step 3", "Move up");
+    assert_eq!(
+        h.get_by_label("Plan step 2 source").value().as_deref(),
+        Some("Claude API credit")
+    );
+    assert_eq!(
+        h.get_by_label("Plan step 3 source").value().as_deref(),
+        Some("Antigravity Gemini subscription")
+    );
+}

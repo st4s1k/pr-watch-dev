@@ -215,7 +215,15 @@ impl OrdersTable {
                                         });
                                     });
                                     row.col(|ui| {
-                                        Self::step_actions(ui, b, stage, title, i, steps.len());
+                                        Self::step_actions(
+                                            ui,
+                                            b,
+                                            stage,
+                                            title,
+                                            i,
+                                            *step,
+                                            steps.len(),
+                                        );
                                     });
                                     row.col(|_| {});
                                 });
@@ -230,10 +238,18 @@ impl OrdersTable {
         });
     }
 
-    fn step_actions(ui: &mut Ui, b: &mut Board, stage: &str, title: &str, i: usize, len: usize) {
+    fn step_actions(
+        ui: &mut Ui,
+        b: &mut Board,
+        stage: &str,
+        title: &str,
+        i: usize,
+        step: Step,
+        len: usize,
+    ) {
         ui.spacing_mut().item_spacing.x = ICON_GAP;
         let n = (i + 1).to_string();
-        let o = format!("{title} {n}");
+        let o = format!("{title} {n} {}", step.word());
         let first = (i == 0).then_some("It is the first step.");
         let last = (i + 1 == len).then_some("It is the last step.");
         Controls::quiet_why(

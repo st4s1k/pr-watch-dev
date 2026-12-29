@@ -398,7 +398,7 @@ impl Board {
 
     pub fn run(&mut self, what: &str, steps: Cmd) {
         if let Some(args) = steps.first() {
-            let op = PressOp::of(args);
+            let op = PressOp::of(args).map(|op| op.bind(&self.snap));
             let applied = op.is_some();
             self.holds.note(what, op);
             if applied {

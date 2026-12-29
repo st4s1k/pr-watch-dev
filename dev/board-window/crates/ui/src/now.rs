@@ -3,12 +3,179 @@ use crate::reader::gaterule::Gate;
 use crate::reader::holds::{now_hm, By, Holds, Pause};
 use crate::reader::items::{Listed, Priority};
 use crate::reader::queue::QueueRow;
+use crate::reader::sources::{OrderChange, OrderStage, Orders, Step};
 use crate::rowstate::LANES;
 use crate::snapshot::Snapshot;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
 pub struct Press;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderOp {
+    Raw(OrderChange),
+    MoveBefore {
+        stage: OrderStage,
+        moved: Step,
+        other: Step,
+    },
+    MoveAfter {
+        stage: OrderStage,
+        moved: Step,
+        other: Step,
+    },
+    RemoveStep {
+        stage: OrderStage,
+        step: Step,
+    },
+}
+
+impl OrderOp {
+    #[must_use]
+    pub fn bind(self, orders: &Orders) -> Self {
+        match self {
+            Self::Raw(OrderChange::Up { stage, index })
+                if !(stage == OrderStage::Build && orders.mirror) =>
+            {
+                let steps = orders.of_stage(stage);
+                match (
+                    index.checked_sub(1).and_then(|i| steps.get(i)),
+                    steps.get(index),
+                ) {
+                    (Some(&other), Some(&moved)) => Self::MoveBefore {
+                        stage,
+                        moved,
+                        other,
+                    },
+                    _ => self,
+                }
+            }
+            Self::Raw(OrderChange::Down { stage, index })
+                if !(stage == OrderStage::Build && orders.mirror) =>
+            {
+                let steps = orders.of_stage(stage);
+                match (steps.get(index), steps.get(index + 1)) {
+                    (Some(&moved), Some(&other)) => Self::MoveAfter {
+                        stage,
+                        moved,
+                        other,
+                    },
+                    _ => self,
+                }
+            }
+            Self::Raw(OrderChange::Remove { stage, index })
+                if !(stage == OrderStage::Build && orders.mirror) =>
+            {
+                match orders.of_stage(stage).get(index) {
+                    Some(&step) => Self::RemoveStep { stage, step },
+                    None => self,
+                }
+            }
+            other => other,
+        }
+    }
+
+    pub fn apply(&self, orders: &mut Orders) {
+        match *self {
+            Self::Raw(change) => {
+                let _applied = orders.apply(&change).is_ok();
+            }
+            Self::MoveBefore {
+                stage,
+                moved,
+                other,
+            } => {
+                if stage == OrderStage::Build && orders.mirror {
+                    return;
+                }
+                let steps = orders.of_stage_mut(stage);
+                let from = steps.iter().position(|s| *s == moved);
+                let to = steps.iter().position(|s| *s == other);
+                if let (Some(from), Some(to)) = (from, to) {
+                    if from > to {
+                        let step = steps.remove(from);
+                        steps.insert(to, step);
+                    }
+                }
+            }
+            Self::MoveAfter {
+                stage,
+                moved,
+                other,
+            } => {
+                if stage == OrderStage::Build && orders.mirror {
+                    return;
+                }
+                let steps = orders.of_stage_mut(stage);
+                let from = steps.iter().position(|s| *s == moved);
+                let to = steps.iter().position(|s| *s == other);
+                if let (Some(from), Some(to)) = (from, to) {
+                    if from < to {
+                        let step = steps.remove(from);
+                        steps.insert(to, step);
+                    }
+                }
+            }
+            Self::RemoveStep { stage, step } => {
+                if stage == OrderStage::Build && orders.mirror {
+                    return;
+                }
+                if let Some(index) = orders.of_stage(stage).iter().position(|s| *s == step) {
+                    let _applied = orders.apply(&OrderChange::Remove { stage, index }).is_ok();
+                }
+            }
+        }
+    }
+
+    pub fn agrees(&self, orders: &Orders) -> bool {
+        match *self {
+            Self::Raw(OrderChange::Pin { step }) => orders.pinned == step,
+            Self::Raw(OrderChange::GateFallback { on }) => orders.gate_fallback == on,
+            Self::Raw(OrderChange::Mirror { on }) => orders.mirror == on,
+            Self::Raw(OrderChange::Add { stage, step }) => {
+                (stage == OrderStage::Build && orders.mirror)
+                    || orders.of_stage(stage).contains(&step)
+            }
+            Self::Raw(
+                OrderChange::Remove { .. } | OrderChange::Up { .. } | OrderChange::Down { .. },
+            ) => false,
+            Self::MoveBefore {
+                stage,
+                moved,
+                other,
+            } => {
+                if stage == OrderStage::Build && orders.mirror {
+                    return true;
+                }
+                let steps = orders.of_stage(stage);
+                let pos = |step: Step| steps.iter().position(|s| *s == step);
+                match (pos(moved), pos(other)) {
+                    (Some(m), Some(o)) => m < o,
+                    _ => true,
+                }
+            }
+            Self::MoveAfter {
+                stage,
+                moved,
+                other,
+            } => {
+                if stage == OrderStage::Build && orders.mirror {
+                    return true;
+                }
+                let steps = orders.of_stage(stage);
+                let pos = |step: Step| steps.iter().position(|s| *s == step);
+                match (pos(moved), pos(other)) {
+                    (Some(m), Some(o)) => m > o,
+                    _ => true,
+                }
+            }
+            Self::RemoveStep { stage, step } => {
+                (stage == OrderStage::Build && orders.mirror)
+                    || !orders.of_stage(stage).contains(&step)
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PressOp {
@@ -71,6 +238,7 @@ pub enum PressOp {
         key: String,
         on: bool,
     },
+    SetOrder(OrderOp),
     SettleCut {
         lane: String,
         title: String,
@@ -172,7 +340,22 @@ impl PressOp {
                     on,
                 })
             }
+            "set-order" => {
+                let words: Vec<&str> = args[1..].iter().map(String::as_str).collect();
+                match OrderChange::parse(&words) {
+                    Ok(change) => Some(Self::SetOrder(OrderOp::Raw(change))),
+                    Err(_) => None,
+                }
+            }
             _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn bind(self, snap: &Snapshot) -> Self {
+        match self {
+            Self::SetOrder(op) => Self::SetOrder(op.bind(&snap.settings.orders)),
+            other => other,
         }
     }
 
@@ -310,6 +493,13 @@ impl PressOp {
                         .hail_mary = *on;
                 }
             }
+            Self::SetOrder(op) => {
+                let mut orders = snap.settings.orders.clone();
+                op.apply(&mut orders);
+                if orders != snap.settings.orders {
+                    Arc::make_mut(&mut snap.settings).orders = orders;
+                }
+            }
             Self::SettleCut { lane, title } => Self::parked_rows(snap, lane, title),
             _ => {}
         }
@@ -433,6 +623,7 @@ impl PressOp {
                 .lanes
                 .get(key)
                 .is_some_and(|l| l.hail_mary == *on),
+            Self::SetOrder(op) => op.agrees(&snap.settings.orders),
             Self::SettleCut { lane, title } => snap
                 .lane(lane)
                 .is_none_or(|l| !l.parked.rows.iter().any(|x| x.title == *title)),
