@@ -1,5 +1,5 @@
 use prw_dev::cmds::remotecargo::{CargoOutcome, RemoteCargo, RemoteCargoWorld};
-use prw_dev::gcp::client::{GcpClient, VmInfo};
+use prw_dev::gcp::client::{scrub_poisoned_static_libs_snippet, GcpClient, VmInfo};
 use prw_dev::gcp::config::GcpVmConfig;
 use prw_dev::gcp::ssh::{SshOutput, SshPaths, SshTransport};
 use prw_dev::gcp::state::{GcpVmState, VmStatus};
@@ -663,9 +663,11 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
     assert!(script.contains("rm -f /var/lib/prw-check/stubs/ar"));
     assert!(script.contains("if [ -d /var/lib/prw-check/target ]; then if [ ! -e /var/lib/prw-check/target-dev ]; then mv /var/lib/prw-check/target /var/lib/prw-check/target-dev; else rm -rf /var/lib/prw-check/target; fi; fi"));
     assert!(script.contains("mkdir -p /var/lib/prw-check/target-app /var/lib/prw-check/target-dev /var/lib/prw-check/target-slot /var/lib/prw-check/target-tb"));
-    assert!(script.contains("\"$t\"/debug/build/libsqlite3-sys-*"));
-    assert!(script.contains("[ ! -s \"$d/out/libsqlite3.a\" ]"));
-    assert!(script.contains("\"$t\"/debug/build/aws-lc-sys-*"));
+    assert!(script.contains("for d in \"$t\"/debug/build/*;"));
+    assert!(script.contains("cargo:rustc-link-lib=static=*|cargo::rustc-link-lib=static=*|cargo:rustc-link-lib=static:*=*|cargo::rustc-link-lib=static:*=*"));
+    assert!(script.contains("[ ! -s \"$d/out/lib${lib}.a\" ]"));
+    assert!(!script.contains("libsqlite3-sys-*"));
+    assert!(!script.contains("aws-lc-sys-*"));
     assert!(script.contains("ln -sfn /var/lib/prw-check/target-app target"));
     assert!(!script.contains("CARGO_TARGET_DIR"));
     assert!(script.contains("/var/lib/prw-check/stubs/win-ar"));
@@ -700,8 +702,10 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
         "trap 'touch /var/lib/prw-check/heartbeat; rm -rf /var/lib/prw-check/work/rc-1234567' EXIT"
     ));
     assert!(remote_script.contains("rm -f /var/lib/prw-check/stubs/ar"));
-    assert!(remote_script.contains("\"$t\"/debug/build/libsqlite3-sys-*"));
-    assert!(remote_script.contains("\"$t\"/debug/build/aws-lc-sys-*"));
+    assert!(remote_script.contains("for d in \"$t\"/debug/build/*;"));
+    assert!(remote_script.contains("cargo:rustc-link-lib=static=*|cargo::rustc-link-lib=static=*|cargo:rustc-link-lib=static:*=*|cargo::rustc-link-lib=static:*=*"));
+    assert!(!remote_script.contains("libsqlite3-sys-*"));
+    assert!(!remote_script.contains("aws-lc-sys-*"));
     assert!(remote_script.contains("ln -sfn /var/lib/prw-check/target-app target"));
     assert!(!remote_script.contains("CARGO_TARGET_DIR"));
     assert!(remote_script.contains("/var/lib/prw-check/stubs/win-ar"));
@@ -1026,4 +1030,127 @@ fn gcp_ci_and_remote_cargo_wait_for_ssh_readiness_and_respect_stop() {
     assert_eq!(cmds.len(), 4);
     assert_eq!(&cmds[..3], &["true", "true", "true"]);
     assert!(cmds[3].contains("cargo 'check'"));
+}
+
+#[test]
+fn scrub_poisoned_static_libs_removes_missing_or_empty_archives_and_keeps_healthy_and_windows_dirs()
+{
+    use std::process::Command;
+
+    let root = temp_dir("scrub-static-libs");
+    let target = root.join("target-dev");
+    let empty_target = root.join("target-empty");
+    let build = target.join("debug/build");
+    let win_build = target.join("x86_64-pc-windows-msvc/debug/build");
+    fs::create_dir_all(&build).unwrap();
+    fs::create_dir_all(&win_build).unwrap();
+    fs::create_dir_all(&empty_target).unwrap();
+
+    let make_dir = |base: &Path, name: &str, output: Option<&str>, files: &[(&str, &[u8])]| {
+        let dir = base.join(name);
+        let out = dir.join("out");
+        fs::create_dir_all(&out).unwrap();
+        if let Some(body) = output {
+            fs::write(dir.join("output"), body).unwrap();
+        }
+        for (file, bytes) in files {
+            fs::write(out.join(file), bytes).unwrap();
+        }
+        dir
+    };
+
+    let missing_aws = make_dir(
+        &build,
+        "aws-lc-sys-deadbeef",
+        Some("cargo:rustc-link-lib=static=aws_lc_0_48_0_crypto\n"),
+        &[],
+    );
+    let empty_second_ring = make_dir(
+        &build,
+        "ring-cafebabe",
+        Some(
+            "cargo::rustc-link-lib=static=ring_core_0_17_14_\n\
+             cargo::rustc-link-lib=static=ring_core_0_17_14__test\n",
+        ),
+        &[
+            ("libring_core_0_17_14_.a", b"!<arch>\n"),
+            ("libring_core_0_17_14__test.a", b""),
+        ],
+    );
+    let missing_bundle = make_dir(
+        &build,
+        "bundled-sys-faceb00c",
+        Some("cargo:rustc-link-lib=static:+bundle,-whole-archive=custom_mod\n"),
+        &[],
+    );
+    let empty_noverbatim = make_dir(
+        &build,
+        "noverb-sys-baadf00d",
+        Some("cargo::rustc-link-lib=static:-verbatim=custom_nv"),
+        &[("libcustom_nv.a", b"")],
+    );
+    let healthy_sqlite = make_dir(
+        &build,
+        "libsqlite3-sys-feedface",
+        Some("cargo:rustc-link-lib=static=sqlite3\n"),
+        &[("libsqlite3.a", b"!<arch>\n")],
+    );
+    let healthy_renamed = make_dir(
+        &build,
+        "renamed-sys-c0ffee00",
+        Some("cargo::rustc-link-lib=static:+bundle=real_name:alias_name\n"),
+        &[("libreal_name.a", b"!<arch>\n")],
+    );
+    let healthy_dylib = make_dir(
+        &build,
+        "openssl-sys-decafbad",
+        Some("cargo:rustc-link-lib=dylib=ssl\n"),
+        &[],
+    );
+    let no_output = make_dir(&build, "plain-build-badc0ffe", None, &[]);
+    let win_sqlite = make_dir(
+        &win_build,
+        "libsqlite3-sys-win",
+        Some("cargo:rustc-link-lib=static=sqlite3\n"),
+        &[("sqlite3.lib", b"")],
+    );
+
+    let t1 = target.to_string_lossy().into_owned();
+    let t2 = empty_target.to_string_lossy().into_owned();
+    let snippet = scrub_poisoned_static_libs_snippet(&[&t1, &t2]);
+    let status = Command::new("bash")
+        .args(["-euo", "pipefail", "-c", &snippet])
+        .output()
+        .unwrap();
+    assert!(
+        status.status.success(),
+        "scrub script failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&status.stdout),
+        String::from_utf8_lossy(&status.stderr)
+    );
+
+    assert!(!missing_aws.exists(), "missing aws-lc-sys archive removed");
+    assert!(
+        !empty_second_ring.exists(),
+        "ring dir with 0-byte archive removed"
+    );
+    assert!(
+        !missing_bundle.exists(),
+        "missing static:+bundle archive removed"
+    );
+    assert!(
+        !empty_noverbatim.exists(),
+        "0-byte static:-verbatim archive (no trailing newline) removed"
+    );
+    assert!(healthy_sqlite.exists(), "healthy static archive kept");
+    assert!(
+        healthy_renamed.exists(),
+        "healthy static:+bundle renamed archive kept"
+    );
+    assert!(healthy_dylib.exists(), "dylib build dir kept");
+    assert!(no_output.exists(), "build dir without output kept");
+    assert!(
+        win_sqlite.exists(),
+        "x86_64-pc-windows-msvc stub build dir kept untouched"
+    );
 }
