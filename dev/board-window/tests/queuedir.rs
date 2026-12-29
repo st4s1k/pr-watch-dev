@@ -2586,3 +2586,132 @@ fn done_promotes_tracked_open_topic_only_when_last_tracked_item_ships() {
         "{after_second}"
     );
 }
+
+#[test]
+fn queuedir_run_done_tools_checks_dev_repo_main_instead_of_sibling_app_repo() {
+    for var in ["PR_WATCH_REPO", "PR_WATCH_GIT", "QUEUE_BY", "LIFTED"] {
+        std::env::remove_var(var);
+    }
+    let tmp = crate::common::fresh(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "queuedir",
+        "done-tools-repo",
+    );
+    fs::create_dir_all(&tmp).unwrap();
+    let tmp = fs::canonicalize(tmp).unwrap();
+
+    for bare in ["app-origin.git", "dev-origin.git", "queue-origin.git"] {
+        git(&tmp, &["init", "-q", "--bare", "-b", "main", bare]);
+    }
+
+    let app_repo = tmp.join("pr-watch");
+    fs::create_dir_all(app_repo.join("crates")).unwrap();
+    fs::write(app_repo.join("Cargo.toml"), "[workspace]\n").unwrap();
+    git(&app_repo, &["init", "-q", "-b", "main"]);
+    identity(&app_repo);
+    git(&app_repo, &["add", "-A"]);
+    git(&app_repo, &["commit", "-q", "-m", "app start"]);
+    git(
+        &app_repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            tmp.join("app-origin.git").to_str().unwrap(),
+        ],
+    );
+    git(&app_repo, &["push", "-q", "-u", "origin", "main"]);
+    let app_sha = git(&app_repo, &["rev-parse", "HEAD"]);
+
+    let dev_repo = tmp.join("pr-watch-dev");
+    let tools = dev_repo.join("dev");
+    fs::create_dir_all(tools.join("state")).unwrap();
+    fs::write(tools.join("state/queue.log"), "").unwrap();
+    fs::write(tools.join("work.md"), "# Tools queue\n").unwrap();
+    fs::write(tools.join(".gitignore"), "state/\n/queue/\n").unwrap();
+    git(&dev_repo, &["init", "-q", "-b", "main"]);
+    identity(&dev_repo);
+    git(&dev_repo, &["add", "-A"]);
+    git(&dev_repo, &["commit", "-q", "-m", "dev start"]);
+    git(
+        &dev_repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            tmp.join("dev-origin.git").to_str().unwrap(),
+        ],
+    );
+    git(&dev_repo, &["push", "-q", "-u", "origin", "main"]);
+    let dev_sha = git(&dev_repo, &["rev-parse", "HEAD"]);
+    assert_ne!(dev_sha, app_sha);
+
+    let queue_dir = tools.join("queue");
+    fs::create_dir_all(&queue_dir).unwrap();
+    git(&queue_dir, &["init", "-q", "-b", "queue"]);
+    identity(&queue_dir);
+    git(
+        &queue_dir,
+        &[
+            "remote",
+            "add",
+            "origin",
+            tmp.join("queue-origin.git").to_str().unwrap(),
+        ],
+    );
+    git(
+        &queue_dir,
+        &["commit", "-q", "--allow-empty", "-m", "queue init"],
+    );
+    git(&queue_dir, &["push", "-q", "-u", "origin", "queue"]);
+
+    let tools_q = Queue::at_for_lane(
+        &tools,
+        "tools",
+        &prw_dev::ship::shipenv::ShipEnv::from_process(),
+    );
+    put(
+        &tools_q,
+        "queued",
+        "tools",
+        "tools-fix",
+        "Tools fix.",
+        json!({}),
+        true,
+    );
+    put(
+        &tools_q,
+        "queued",
+        "app",
+        "app-feat",
+        "App feat.",
+        json!({}),
+        true,
+    );
+
+    let tools_res = queuedir::run(
+        &tools,
+        &["done", "tools", "tools-fix", &dev_sha].map(String::from),
+    );
+    assert!(
+        tools_res
+            .as_ref()
+            .is_ok_and(|line| line.starts_with("done: Tools fix.")),
+        "expected tools done to check pr-watch-dev main, got: {tools_res:?}"
+    );
+    assert!(!queue_dir.join("parked/tools/tools-fix.json").exists());
+    assert!(!queue_dir.join("tools/tools-fix.json").exists());
+
+    let app_res = queuedir::run(
+        &tools,
+        &["done", "app", "app-feat", &app_sha].map(String::from),
+    );
+    assert!(
+        app_res
+            .as_ref()
+            .is_ok_and(|line| line.starts_with("done: App feat.")),
+        "expected app done to check sibling pr-watch main, got: {app_res:?}"
+    );
+    assert!(!queue_dir.join("parked/app/app-feat.json").exists());
+    assert!(!queue_dir.join("app/app-feat.json").exists());
+}

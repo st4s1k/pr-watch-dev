@@ -395,8 +395,23 @@ fn change(q: &Queue, how: &str, lane: &str, start: &str, last: &str, more: &str)
     }
 }
 
+fn lane_arg(args: &[String]) -> &str {
+    args.get(1)
+        .map(String::as_str)
+        .filter(|lane| crate::reader::items::lanes().any(|(k, _)| k == *lane))
+        .unwrap_or("")
+}
+
+fn queue_for(tools: &Path, args: &[String]) -> Queue {
+    Queue::at_for_lane(
+        tools,
+        lane_arg(args),
+        &crate::ship::shipenv::ShipEnv::from_process(),
+    )
+}
+
 pub fn run(tools: &Path, args: &[String]) -> Result<String, Error> {
-    run_on(&Queue::at(tools), args)
+    run_on(&queue_for(tools, args), args)
 }
 
 pub fn run_on(q: &Queue, args: &[String]) -> Result<String, Error> {
@@ -410,7 +425,7 @@ pub fn run_on(q: &Queue, args: &[String]) -> Result<String, Error> {
 }
 
 pub fn main(tools: &Path, args: &[String]) -> i32 {
-    match go(&Queue::at(tools), args) {
+    match go(&queue_for(tools, args), args) {
         Went::Pushed(line) => {
             println!("{line}");
             let by_runner = std::env::var("QUEUE_BY").is_ok_and(|v| !v.is_empty());
