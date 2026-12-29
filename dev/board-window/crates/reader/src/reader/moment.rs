@@ -543,7 +543,6 @@ impl Moment {
                 .iter()
                 .filter_map(|j| j.why.as_ref().map(|why| format!("{}: {why}", j.name))),
         );
-        unread.extend(lock.as_ref().err().map(|why| format!("Builds: {why}")));
         read.insert("runners".into(), Self::by_key(&runners));
         read.insert("flights".into(), Self::by_key(&flights));
         read.insert("tests_job".into(), json!(job));

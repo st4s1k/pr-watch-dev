@@ -64,6 +64,7 @@ await_holding_refcell_ref = "deny"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
+unused_must_use = "warn"
 
 [dependencies]
 prw-dev-reader = { path = "crates/reader" }

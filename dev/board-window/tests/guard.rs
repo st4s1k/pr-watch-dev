@@ -335,6 +335,39 @@ fn a_pipe_into_tail_or_head_whose_exit_is_used_is_refused() {
     .is_none());
     assert!(Guard::refusal(&bash("pbpaste | head -n 3 && pbpaste | wc -l")).is_none());
     assert!(Guard::refusal(&bash("sips -g pixelHeight a.png | tail -1 && echo ok")).is_none());
+    assert!(Guard::refusal(&bash(
+        "dev/board-window/target/release/prw-dev run queue-list tools 2>&1 | head -n 15 || ls -lt a | head -n 10"
+    ))
+    .is_none());
+    assert!(Guard::refusal(&bash(
+        "/x/prw-dev run overlap \"Some title\" | grep -v Cargo.toml | head -n 60 && echo ok"
+    ))
+    .is_none());
+    assert!(Guard::refusal(&bash(
+        "git -C /x checkout --help 2>/dev/null | grep -o -- \"--end-of-options\" | head -n 1 || echo no"
+    ))
+    .is_none());
+    assert!(Guard::refusal(&bash(
+        "nm -arch arm64 -n /x/bin | head -n 50 && git -C /x log --oneline"
+    ))
+    .is_none());
+    assert!(Guard::refusal(&bash(
+        "cargo nextest list -p prw-settings | tail -n 15 && git diff --stat"
+    ))
+    .is_none());
+    assert!(Guard::refusal(&bash(
+        "agy -p \"1. curl -sI https://example.com 2>&1 | head -2; echo exit=\\$?\""
+    ))
+    .is_none());
+    assert!(Guard::refusal(&bash(
+        "cat > note.md <<'EOF'\ncargo test | tail -5 && echo ok\nEOF"
+    ))
+    .is_none());
+    assert!(Guard::refusal(&bash(
+        "cargo nextest run -p prw-sessions 2>&1 | tail -n 20 && echo done"
+    ))
+    .is_some());
+    assert!(Guard::refusal(&bash("cargo fmt --check 2>&1 | head -30; echo fmt=$?")).is_some());
 }
 
 #[test]

@@ -177,6 +177,8 @@ fn rm_glob(cmd: &str) -> bool {
 }
 
 fn pipe_exit(cmd: &str) -> bool {
+    let stripped = strip_heredocs(cmd);
+    let cmd = stripped.as_str();
     let re = lazy_regex::regex!(
         r#"\|\s*(?:tail|head)\b(?:[^;&|\n]|\d?>&\d)*(?:(&&)|(\|\|)\s*([^\s;&|)'"]*)|[;\n][^;&|\n]*\$\?)"#
     );
@@ -185,11 +187,44 @@ fn pipe_exit(cmd: &str) -> bool {
             return false;
         }
         let before = &cmd[..cap.get(0).map_or(0, |m| m.start())];
-        if before.ends_with('|') {
+        if before.ends_with('|') || is_quoted(before) {
             return false;
         }
         !has_pipefail(before) && !is_read_only_pipe(before)
     })
+}
+
+fn is_quoted(before: &str) -> bool {
+    let bytes = before.as_bytes();
+    let (mut in_single, mut in_double, mut i) = (false, false, 0);
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        if in_double {
+            if b == b'"' {
+                in_double = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\'' => in_single = true,
+            b'"' => in_double = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    in_single || in_double
 }
 
 fn has_pipefail(before: &str) -> bool {
@@ -224,6 +259,13 @@ fn is_read_only_pipe(before: &str) -> bool {
     let Some((cmd, args)) = GuardShell::unwrap_command(&words) else {
         return false;
     };
+    if args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a == "--help")
+    {
+        return true;
+    }
     let mut iter = args.iter();
     if matches!(
         cmd,
@@ -250,6 +292,7 @@ fn is_read_only_pipe(before: &str) -> bool {
             | "df"
             | "du"
             | "pbpaste"
+            | "nm"
     ) {
         return true;
     }
@@ -265,11 +308,15 @@ fn is_read_only_pipe(before: &str) -> bool {
         return match rest.get(i).copied() {
             Some(
                 "status" | "log" | "grep" | "tag" | "show" | "diff" | "branch" | "ls-tree"
-                | "ls-files" | "ls-remote" | "rev-list" | "shortlog" | "merge-tree",
+                | "ls-files" | "ls-remote" | "rev-list" | "shortlog" | "merge-tree" | "help",
             ) => true,
             Some("worktree" | "stash") => rest.get(i + 1).copied() == Some("list"),
             _ => false,
         };
+    }
+    if cmd == "cargo" {
+        let rest: Vec<&str> = iter.map(String::as_str).collect();
+        return rest.first().copied() == Some("nextest") && rest.get(1).copied() == Some("list");
     }
     if cmd == "tmux" {
         let rest: Vec<&str> = iter.map(String::as_str).collect();
@@ -289,7 +336,10 @@ fn is_read_only_pipe(before: &str) -> bool {
     if cmd == "prw-dev" || cmd.ends_with("/prw-dev") {
         let rest: Vec<&str> = iter.map(String::as_str).collect();
         if rest.first().copied() == Some("run") {
-            return matches!(rest.get(1).copied(), Some("status" | "progress"));
+            return matches!(
+                rest.get(1).copied(),
+                Some("status" | "progress" | "queue-list" | "overlap" | "trace" | "next")
+            );
         }
     }
     false

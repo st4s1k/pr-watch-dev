@@ -127,14 +127,14 @@ fn the_pointer_on_builds_says_what_the_lock_is() {
 }
 
 #[test]
-fn a_lock_the_reader_could_not_read_is_no_lock_and_is_counted_in_the_read_row() {
+fn a_lock_the_reader_could_not_read_is_counted_in_the_builds_row() {
     let mut r = saved();
     r["build_lock"] =
         serde_json::json!(Err::<BuildLock, _>("state/origin-lock.json does not parse"));
-    common::set_unread(&mut r, &["Builds: state/origin-lock.json does not parse"]);
     let mut h = drawn_from(Board::new(r), WIDE);
-    assert_eq!(status(&h), "Status 1", "the Read row counts it");
+    assert_eq!(status(&h), "Status 1", "the Builds row counts it once");
     open_status(&mut h);
+    h.get_by_label("Not read");
     h.get_by_label_contains("state/origin-lock.json does not parse");
 }
 

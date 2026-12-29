@@ -458,13 +458,13 @@ fn the_overlay_makes_the_time_the_stuck_rows_and_the_build_lock_and_counts_a_loc
         .filter_map(|x| x.as_str())
         .collect();
     assert!(
-        unread
-            .iter()
-            .any(|x| x.starts_with("Builds: ") && x.contains("origin-lock.json")),
+        !unread.iter().any(|x| x.starts_with("Builds: ")),
         "{unread:?}"
     );
     assert!(
-        made["build_lock"]["Err"].is_string(),
+        made["build_lock"]["Err"]
+            .as_str()
+            .is_some_and(|x| x.contains("origin-lock.json")),
         "{}",
         made["build_lock"]
     );
