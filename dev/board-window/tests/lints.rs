@@ -360,3 +360,72 @@ fn lints_on_a_folder_by_another_name_runs_the_plain_clippy_only() {
     assert_eq!(code, Some(0), "{said}");
     assert_eq!(ran, "clippy --all-targets --message-format=json\n");
 }
+
+#[test]
+fn lints_and_changelog_merge_run_without_a_tools_folder() {
+    let dir = std::env::temp_dir().join(format!("lints-notools-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("home")).unwrap();
+    let exe = dir.join("prw-dev");
+    if fs::hard_link(env!("CARGO_BIN_EXE_prw-dev"), &exe).is_err() {
+        fs::copy(env!("CARGO_BIN_EXE_prw-dev"), &exe).unwrap();
+    }
+    let cargo = clean_cargo(&dir);
+    let lints = std::process::Command::new(&exe)
+        .args(["run", "lints", &dir.display().to_string()])
+        .current_dir(&dir)
+        .env("CARGO", &cargo)
+        .env("HOME", dir.join("home"))
+        .env("PR_WATCH_DEV_HOME", dir.join("home/dev"))
+        .env_remove("PR_WATCH_TOOLS")
+        .env_remove("PRW_DEV_TOOLS")
+        .output()
+        .unwrap();
+    assert_eq!(
+        lints.status.code(),
+        Some(0),
+        "{}{}",
+        String::from_utf8_lossy(&lints.stdout),
+        String::from_utf8_lossy(&lints.stderr)
+    );
+
+    let (base, ours, theirs) = (dir.join("base"), dir.join("ours"), dir.join("theirs"));
+    fs::write(
+        &base,
+        "# Changelog\n\n## Unreleased\n\n### Old\n\n- **Fixed** Old.\n",
+    )
+    .unwrap();
+    fs::write(
+        &ours,
+        "# Changelog\n\n## Unreleased\n\n### Main\n\n- **Added** Main.\n\n### Old\n\n- **Fixed** Old.\n",
+    )
+    .unwrap();
+    fs::write(
+        &theirs,
+        "# Changelog\n\n## Unreleased\n\n### Branch\n\n- **Added** Branch.\n\n### Old\n\n- **Fixed** Old.\n",
+    )
+    .unwrap();
+    let merged = std::process::Command::new(&exe)
+        .args(["run", "changelog-merge"])
+        .args([&base, &ours, &theirs])
+        .current_dir(&dir)
+        .env("HOME", dir.join("home"))
+        .env("PR_WATCH_DEV_HOME", dir.join("home/dev"))
+        .env_remove("PR_WATCH_TOOLS")
+        .env_remove("PRW_DEV_TOOLS")
+        .output()
+        .unwrap();
+    assert_eq!(
+        merged.status.code(),
+        Some(0),
+        "{}{}",
+        String::from_utf8_lossy(&merged.stdout),
+        String::from_utf8_lossy(&merged.stderr)
+    );
+    let text = fs::read_to_string(&ours).unwrap();
+    assert!(
+        text.contains("### Main\n") && text.contains("### Branch\n"),
+        "{text}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

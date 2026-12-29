@@ -104,7 +104,14 @@ impl Packages {
 
     pub fn read(folder: &Path) -> Packages {
         Command::new(Program::cargo_of_env())
-            .args(["metadata", "--no-deps", "--format-version=1", "--offline"])
+            .args([
+                "metadata",
+                "--no-deps",
+                "--format-version=1",
+                "--offline",
+                "--manifest-path",
+                "Cargo.toml",
+            ])
             .current_dir(folder)
             .stdin(Stdio::null())
             .stderr(Stdio::null())

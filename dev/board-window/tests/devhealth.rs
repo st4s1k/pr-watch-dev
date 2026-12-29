@@ -524,10 +524,10 @@ fn the_board_agrees_with_folders_tmux_and_log() {
         ),
         ["board: the tools runner shows not running, its session is running · tools"]
     );
-    let mut flying = tools(json!({"queue": {"count": 31}, "flight": {}}));
+    let mut flying = tools(json!({"queue": {"count": 31, "excluded": 1}, "flight": {}}));
     flying.folders.insert("tools".into(), 32);
     assert_eq!(lines(Facts::board_agrees, &flying), none());
-    flying.board["tools"]["flight"] = Value::Null;
+    flying.board["tools"]["queue"]["excluded"] = json!(0);
     assert_eq!(lines(Facts::board_agrees, &flying).len(), 1);
     let mut restarting = without(world(), TOOLS);
     restarting.restarts.insert(TOOLS.into());
@@ -1072,4 +1072,44 @@ fn a_compiler_wrapper_that_is_gone_is_one_line() {
         ["every build fails: cargo's compiler wrapper /h/.pr-watch-dev/bin/prw-cargo-slot is gone (prw-dev run setup board) · dev session"]
     );
     assert_eq!(gone.problems().len(), 1);
+}
+
+#[test]
+fn board_agrees_counts_excluded_items_across_all_lanes_and_workers() {
+    let mut shipping = world();
+    shipping.folders.insert("app".into(), 3);
+    shipping.board["queue"] = json!({"count": 2, "excluded": 1});
+    shipping.folders.insert("bugs".into(), 4);
+    shipping.board["bugs"]["queue"] = json!({"count": 3, "excluded": 1});
+    shipping.folders.insert("refactor".into(), 5);
+    shipping.board["refactor"]["queue"] = json!({"count": 2, "excluded": 3});
+    shipping.folders.insert("tests".into(), 3);
+    shipping.board["testfix"]["queue"] = json!({"count": 1, "excluded": 2});
+    shipping.folders.insert("tools".into(), 6);
+    shipping.board["tools"]["queue"] = json!({"count": 3, "excluded": 3});
+    shipping.board["tools"]["flight"] = Value::Null;
+    assert_eq!(lines(Facts::board_agrees, &shipping), none());
+
+    let mut tools_one = world();
+    tools_one.folders.insert("tools".into(), 32);
+    tools_one.board["tools"]["queue"] = json!({"count": 31, "excluded": 1});
+    tools_one.board["tools"]["flight"] = Value::Null;
+    assert_eq!(lines(Facts::board_agrees, &tools_one), none());
+
+    let mut tools_no_special_case = world();
+    tools_no_special_case.folders.insert("tools".into(), 32);
+    tools_no_special_case.board["tools"]["queue"] = json!({"count": 31, "excluded": 0});
+    tools_no_special_case.board["tools"]["flight"] = json!({});
+    assert_eq!(
+        lines(Facts::board_agrees, &tools_no_special_case),
+        ["board: the tools runner shows 31 waiting, its folder holds 32 · tools"]
+    );
+
+    let mut mismatch = world();
+    mismatch.folders.insert("bugs".into(), 5);
+    mismatch.board["bugs"]["queue"] = json!({"count": 2, "excluded": 1});
+    assert_eq!(
+        lines(Facts::board_agrees, &mismatch),
+        ["board: the bug runner shows 2 waiting, its folder holds 5 · tools"]
+    );
 }

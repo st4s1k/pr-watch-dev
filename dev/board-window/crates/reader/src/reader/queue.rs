@@ -415,13 +415,20 @@ fn lane(
     };
     let pic_waits = Waits::read(&state);
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let mut building_in_folder = false;
+    let mut excluded = 0usize;
     for i in order.picks() {
         let (item, md) = &found[i];
-        if building
-            .iter()
-            .chain(out)
-            .any(|t| matches_in_flight(t, &item.title))
-        {
+        if building.is_some_and(|t| matches_in_flight(t, &item.title)) {
+            if building_in_folder {
+                excluded += 1;
+            } else {
+                building_in_folder = true;
+            }
+            continue;
+        }
+        if out.iter().any(|t| matches_in_flight(t, &item.title)) {
+            excluded += 1;
             continue;
         }
         let mut r = row(item, md, tools, rows.len() + 1);
@@ -477,6 +484,7 @@ fn lane(
     Listed {
         rows: by_priority(rows, lifts, &HandOrder::read(kept, &state, ids.0)),
         bad: listed.bad,
+        excluded,
     }
 }
 

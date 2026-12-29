@@ -1014,6 +1014,7 @@ fn parked_table_shows_model_effort_est_and_title_keeps_remaining_width() {
                 },
             ],
             bad: vec![],
+            excluded: 0,
         },
     )];
     parked::price(&mut lanes, &prices, common::at("2026-12-03 12:00"));

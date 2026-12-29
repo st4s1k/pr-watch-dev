@@ -1,6 +1,6 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 const MISSING: &str = "pr-watch-session is missing: prw-dev run setup board installs it\n";
@@ -17,13 +17,15 @@ struct Ran {
 
 impl NoHost {
     fn new(name: &str) -> NoHost {
-        let top = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("hostmissing-{name}-{}", std::process::id()));
+        let top = std::env::temp_dir().join(format!("hostmissing-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&top);
         for dir in ["bin", "path", "home", "tools/state"] {
             fs::create_dir_all(top.join(dir)).unwrap();
         }
-        fs::hard_link(env!("CARGO_BIN_EXE_prw-dev"), top.join("bin/prw-dev")).unwrap();
+        let exe = top.join("bin/prw-dev");
+        if fs::hard_link(env!("CARGO_BIN_EXE_prw-dev"), &exe).is_err() {
+            fs::copy(env!("CARGO_BIN_EXE_prw-dev"), &exe).unwrap();
+        }
         let tmux = top.join("path/tmux");
         let called = top.join("tmux-called");
         fs::write(

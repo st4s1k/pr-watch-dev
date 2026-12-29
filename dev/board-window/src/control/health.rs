@@ -161,9 +161,9 @@ impl Lane {
 
 struct Shown {
     count: Option<i64>,
+    excluded: i64,
     running: bool,
     item: String,
-    flying: bool,
 }
 
 impl Shown {
@@ -184,9 +184,12 @@ impl Shown {
         };
         Some(Shown {
             count: block["queue"]["count"].as_i64(),
+            excluded: block["queue"]["excluded"]
+                .as_u64()
+                .and_then(|n| i64::try_from(n).ok())
+                .unwrap_or(0),
             running: block["runner"]["running"].as_bool().unwrap_or(false),
             item: item.as_str().unwrap_or("").to_string(),
-            flying: tools && !block["flight"].is_null(),
         })
     }
 }
@@ -590,8 +593,7 @@ impl Facts {
                     i64::try_from(self.folders.get(l.0).copied().unwrap_or(0)).unwrap_or(i64::MAX),
                 );
                 let mut found = vec![];
-                let held = shown.flying && shown.count.is_some_and(|c| c + 1 == folder);
-                if shown.count != Some(folder) && !held {
+                if shown.count.and_then(|c| c.checked_add(shown.excluded)) != Some(folder) {
                     let count = shown.count.map_or("unknown".to_string(), |c| c.to_string());
                     found.push(wrong(format!(
                         "shows {count} waiting, its folder holds {folder}"

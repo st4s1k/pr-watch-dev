@@ -187,7 +187,8 @@ impl Progress {
     }
 
     fn queue(&self, key: &str) -> Value {
-        json!({"count": Snapshot::queue_of(&self.board, key).rows.len()})
+        let q = Snapshot::queue_of(&self.board, key);
+        json!({"count": q.rows.len(), "excluded": q.excluded})
     }
 
     fn block(&self, key: &str) -> Value {

@@ -115,6 +115,7 @@ pub fn read(kept: &mut Kept, tools: &Path) -> Vec<(&'static str, Listed<ParkedRo
             let mut out = Listed {
                 rows: vec![],
                 bad: made.bad,
+                excluded: 0,
             };
             let mut rows = vec![];
             for (item, md, file) in &made.rows {

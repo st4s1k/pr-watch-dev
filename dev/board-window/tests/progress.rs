@@ -173,7 +173,7 @@ fn json_has_the_names_the_runner_reads() {
             serde_json::Value::Null
         )
     );
-    assert_eq!(d["queue"], serde_json::json!({"count": 2}));
+    assert_eq!(d["queue"], serde_json::json!({"count": 2, "excluded": 0}));
     let bugs = &d["bugs"];
     assert_eq!(
         bugs["building"],
@@ -389,4 +389,53 @@ fn the_error_watch_finds_the_runners_own_errors_in_the_parked_case() {
         .all(|r| r["id"].as_str().unwrap().starts_with("runner-")
             && r["lane"] == "tools"
             && r["failingSince"].is_string()));
+}
+
+#[test]
+fn progress_json_reports_excluded_count_for_shipping_and_extra_workers() {
+    let case = Case::new("room");
+    case.tools.item(
+        "tools",
+        "tool-one",
+        serde_json::json!({"title": "Tool one."}),
+    );
+    case.tools.item(
+        "tools",
+        "tool-two",
+        serde_json::json!({"title": "Tool two."}),
+    );
+    case.tools.item(
+        "tools",
+        "tool-three",
+        serde_json::json!({"title": "Tool three."}),
+    );
+    case.tools
+        .file("state/sessions.json", r#"{"tools":{"workers":2}}"#);
+    case.tools.file(
+        "state/standing-tools.json",
+        &serde_json::json!({"version": 1, "lane": "tools", "worker": "tools", "item": "Tool one", "stage": "merge", "since": 1, "pid": 0, "at": 1}).to_string(),
+    );
+    case.tools.file(
+        "state/standing-tools2.json",
+        &serde_json::json!({"version": 1, "lane": "tools", "worker": "tools2", "item": "Tool two", "stage": "build", "since": 1, "pid": 0, "at": 1}).to_string(),
+    );
+    case.tools.file(
+        "state/shipping-bugs.json",
+        r#"{"titles":["the Settings box loses its focus on a save"],"sha":"1111111"}"#,
+    );
+    let out = case.run(&["--json", "--peek"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let d: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(
+        d["tools"]["queue"],
+        serde_json::json!({"count": 1, "excluded": 2})
+    );
+    assert_eq!(
+        d["bugs"]["queue"],
+        serde_json::json!({"count": 2, "excluded": 1})
+    );
 }

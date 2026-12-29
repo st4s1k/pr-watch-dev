@@ -124,6 +124,7 @@ fn a_queue_is_unread_only_when_its_read_has_a_bad_line() {
         AutoScale::unread(&Listed {
             rows: rows.iter().map(ToString::to_string).collect::<Vec<_>>(),
             bad: bad.iter().map(ToString::to_string).collect(),
+            excluded: 0,
         })
     };
     assert!(read(&[], &["bugs: cannot list: Permission denied"]));

@@ -38,6 +38,7 @@ pub fn read(kept: &mut Kept, tools: &Path) -> Vec<(&'static str, Listed<LaterRow
                 Listed {
                     rows: rows.into_iter().map(row).collect(),
                     bad: made.bad,
+                    excluded: 0,
                 },
             )
         })

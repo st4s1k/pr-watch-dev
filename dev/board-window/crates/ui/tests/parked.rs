@@ -16,6 +16,7 @@ fn lane<T: Clone>(all: &[(&'static str, Listed<T>)], key: &str) -> Listed<T> {
         .map(|(_, l)| Listed {
             rows: l.rows.clone(),
             bad: l.bad.clone(),
+            excluded: l.excluded,
         })
         .unwrap()
 }

@@ -1235,12 +1235,18 @@ fn a_test_that_passes_alone_is_a_flake_and_the_step_passes() {
     );
     let filter = "package(=prw) & (test(=jobs::a_job_fails) | test(=a_job_fails))";
     assert_eq!(Cargo::nextest_filter("prw::jobs::a_job_fails"), filter);
+    let dev_test = format!(
+        "nextest run --no-fail-fast -p prw-app -p prw-window --features dev -E {}",
+        prw_dev::ship::packages::DEV_FILTER
+    );
     let words = [
         "fmt --check",
         "clippy --all-targets --message-format=json",
+        "clippy -p prw-app -p prw-window --all-targets --features dev --message-format=json",
         GUARD,
         APP_TEST,
         &format!("nextest run --no-fail-fast --test-threads 4 -E {filter}"),
+        dev_test.as_str(),
     ];
     assert_eq!(
         fs::read_to_string(&calls)
@@ -1262,7 +1268,7 @@ fn a_test_that_passes_alone_is_a_flake_and_the_step_passes() {
             .iter()
             .filter(|l| l.starts_with("took ") && l.ends_with('s'))
             .count(),
-        4,
+        6,
         "{said}"
     );
     assert!(
@@ -1390,12 +1396,18 @@ fn a_run_stopped_by_a_signal_runs_again_whole_and_names_no_flake() {
         &mut |tests| flakes.extend_from_slice(tests),
     );
     assert_eq!((bad, flakes), (Vec::<String>::new(), Vec::<String>::new()));
+    let dev_test = format!(
+        "nextest run --no-fail-fast -p prw-app -p prw-window --features dev -E {}",
+        prw_dev::ship::packages::DEV_FILTER
+    );
     let words = [
         "fmt --check",
         "clippy --all-targets --message-format=json",
+        "clippy -p prw-app -p prw-window --all-targets --features dev --message-format=json",
         GUARD,
         APP_TEST,
         APP_TEST,
+        dev_test.as_str(),
     ];
     assert_eq!(
         fs::read_to_string(&calls)

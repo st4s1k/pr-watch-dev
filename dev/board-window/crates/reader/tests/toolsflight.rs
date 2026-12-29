@@ -964,4 +964,5 @@ fn tools_extra_workers_and_claims_are_excluded_from_queue_waiting_rows() {
         .collect();
     assert_eq!(building, vec!["Tool one"]);
     assert_eq!(waiting, vec!["Tool six"]);
+    assert_eq!(q.excluded, 4);
 }

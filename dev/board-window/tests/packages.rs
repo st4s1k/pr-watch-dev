@@ -817,3 +817,13 @@ fn board_packages_select_cli_ui_or_workspace_by_touched_paths() {
         "{reader_calls:?}"
     );
 }
+
+#[test]
+fn packages_read_ignores_ancestor_manifest_when_folder_has_none() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("packages-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(Packages::read(&dir), Packages::default());
+    let _ = std::fs::remove_dir_all(&dir);
+}

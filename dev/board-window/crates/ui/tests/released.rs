@@ -570,6 +570,7 @@ fn next_release_waiting_on_frozen_bugs_and_red_suite_tests() {
                     next_row("bug-b", "Table column drag drops focus", false),
                 ],
                 bad: vec![],
+                excluded: 0,
             },
         ),
         (
@@ -577,6 +578,7 @@ fn next_release_waiting_on_frozen_bugs_and_red_suite_tests() {
             Listed {
                 rows: vec![next_row("suite-a", "Fix red suite timeout", false)],
                 bad: vec![],
+                excluded: 0,
             },
         ),
     ];
@@ -585,6 +587,7 @@ fn next_release_waiting_on_frozen_bugs_and_red_suite_tests() {
         Listed {
             rows: vec![next_parked("bug-c", "Needs decision on lock")],
             bad: vec![],
+            excluded: 0,
         },
     )];
     let got = releases::read_next(
@@ -656,6 +659,7 @@ fn listed_bug_read(tag: &str, listed: &str, gate_holds: bool) -> NextRelease {
         Listed {
             rows: vec![next_row("bug-a", "Retry backoff skips stale lock", false)],
             bad: vec![],
+            excluded: 0,
         },
     )];
     releases::read_next(
@@ -959,6 +963,7 @@ fn next_release_drops_old_scan_stop_and_failure_when_newer_cut_starts_or_resumes
         Listed {
             rows: vec![next_row("suite-a", "Fix red suite test", false)],
             bad: vec![],
+            excluded: 0,
         },
     )];
     let stops = [

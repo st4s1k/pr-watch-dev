@@ -181,6 +181,8 @@ pub struct Listed<T> {
     pub rows: Vec<T>,
     #[serde(default)]
     pub bad: Vec<String>,
+    #[serde(default)]
+    pub excluded: usize,
 }
 
 impl<T> Default for Listed<T> {
@@ -188,6 +190,7 @@ impl<T> Default for Listed<T> {
         Listed {
             rows: vec![],
             bad: vec![],
+            excluded: 0,
         }
     }
 }

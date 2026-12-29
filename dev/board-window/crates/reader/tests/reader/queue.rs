@@ -341,4 +341,12 @@ fn non_tools_lanes_exclude_workers_shipping_and_claims_from_queue_rows() {
             "Refactor item 6",
         ]
     );
+    let counts = |key: &str| {
+        let l = &all.iter().find(|(k, _)| *k == key).unwrap().1;
+        (l.rows.len(), l.excluded)
+    };
+    assert_eq!(counts("queue"), (3, 3));
+    assert_eq!(counts("bugs"), (2, 4));
+    assert_eq!(counts("testfix"), (4, 2));
+    assert_eq!(counts("refactor"), (5, 1));
 }

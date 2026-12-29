@@ -299,6 +299,8 @@ fn early(name: &str, args: &[String]) -> Option<i32> {
             crate::nowindow::NoWindow::stay_out_of_the_dock();
             Some(artifact::Artifact::main(&args[1..]))
         }
+        "changelog-merge" => Some(MergeDriver::main(name, &args[1..])),
+        "lints" => Some(Lints::main(&args[1..])),
         _ => None,
     }
 }
@@ -383,7 +385,6 @@ pub fn main(args: &[String]) -> i32 {
         "live" => return livestream::main(&tools, &args[1..]),
         "say" => return Say::main(&tools, &args[1..]),
         "plan" => return crate::loops::handplan::main(&tools, &args[1..]),
-        "changelog-merge" => return MergeDriver::main(name, &args[1..]),
         "egui-version" => return EguiVersion::main(&tools, &args[1..]),
         "queuedir" => return queuedir::main(&tools, &args[1..]),
         "queue-add" => return queueadd::main(&tools, &args[1..]),
@@ -427,7 +428,6 @@ pub fn main(args: &[String]) -> i32 {
         "groom" => return groom::main(&tools, &args[1..]),
         "docsweep" => return docsweep::main(&tools, &args[1..]),
         "check" => return Check::main(&tools, &args[1..]),
-        "lints" => return Lints::main(&args[1..]),
         "strings" => return Strings::main(&tools, &args[1..]),
         _ => {}
     }

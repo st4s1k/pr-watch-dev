@@ -175,6 +175,7 @@ fn listed<T: DeserializeOwned>(r: &Value, what: &str, key: &str) -> Listed<T> {
         v => Listed::deserialize(v).unwrap_or_else(|e| Listed {
             rows: vec![],
             bad: vec![format!("{what}: {e}")],
+            excluded: 0,
         }),
     }
 }
