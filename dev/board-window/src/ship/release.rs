@@ -49,6 +49,7 @@ pub trait ShipRelease: LandingTurn + CutLock + ScanStop + SymbolsKeep + DevParts
         checks: &Checks,
         steps: Steps,
         wait: SlotWait,
+        cancel: &dyn Fn() -> bool,
     ) -> Option<(CargoEnd, String)>;
     fn flight(&self, folder: &str) -> Option<Flight>;
     fn set_flight(&self, folder: &str, record: Option<&Flight>);

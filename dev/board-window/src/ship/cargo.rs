@@ -81,6 +81,7 @@ static FAIL_HEAD: LazyLock<&'static Regex> = LazyLock::new(|| {
 });
 
 pub type Run<'a> = dyn FnMut() -> Vec<String> + 'a;
+pub type RunUntil<'a> = dyn FnMut() -> CargoEnd + 'a;
 pub type Around<'a> = dyn FnMut(&mut Run) -> Vec<String> + 'a;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -629,6 +630,26 @@ impl Cargo<'_> {
         around: &mut dyn FnMut(&mut Run) -> Option<Vec<String>>,
         on_flakes: &mut dyn FnMut(&[String]),
     ) -> CargoEnd {
+        self.run_until(
+            steps,
+            checks,
+            &mut |run| {
+                let mut inner = || run().into_bad();
+                around(&mut inner).map_or(CargoEnd::Skipped, CargoEnd::Ran)
+            },
+            on_flakes,
+            &|| false,
+        )
+    }
+
+    pub fn run_until(
+        &self,
+        steps: Steps,
+        checks: &Checks,
+        around: &mut dyn FnMut(&mut RunUntil) -> CargoEnd,
+        on_flakes: &mut dyn FnMut(&[String]),
+        cancel: &dyn Fn() -> bool,
+    ) -> CargoEnd {
         let doctests = Self::has_doctests(self.root);
         let layout = RepoLayout::of(self.root);
         let all = phases_with(checks, &Packages::read(self.root), doctests, layout);
@@ -640,7 +661,7 @@ impl Cargo<'_> {
             result = tracing::field::Empty,
             failed = tracing::field::Empty,
         );
-        let end = span.in_scope(|| self.phases(&phases, around, on_flakes));
+        let end = span.in_scope(|| self.phases(&phases, around, on_flakes, cancel));
         let (result, failed) = end.span_fields();
         span.record("result", result);
         span.record("failed", failed);
@@ -650,8 +671,9 @@ impl Cargo<'_> {
     fn phases(
         &self,
         [fmt, quick, slow]: &[Vec<Step>; 3],
-        around: &mut dyn FnMut(&mut Run) -> Option<Vec<String>>,
+        around: &mut dyn FnMut(&mut RunUntil) -> CargoEnd,
         on_flakes: &mut dyn FnMut(&[String]),
+        cancel: &dyn Fn() -> bool,
     ) -> CargoEnd {
         let _ = self.log.parent().map(fs::create_dir_all);
         if let Err(why) = fs::write(self.log, "") {
@@ -664,22 +686,24 @@ impl Cargo<'_> {
             );
             return CargoEnd::Ran(vec![CARGO_MISSING.to_string()]);
         }
-        let unformatted = self.all_failing(fmt, on_flakes);
-        if !unformatted.is_empty() {
-            return CargoEnd::Ran(unformatted);
+        if cancel() {
+            return CargoEnd::Cancelled;
+        }
+        match self.all_failing(fmt, on_flakes, cancel) {
+            CargoEnd::Cancelled => return CargoEnd::Cancelled,
+            CargoEnd::Skipped => return CargoEnd::Skipped,
+            CargoEnd::Ran(unformatted) if !unformatted.is_empty() => {
+                return CargoEnd::Ran(unformatted);
+            }
+            CargoEnd::Ran(_) => {}
         }
         if quick.is_empty() && slow.is_empty() {
             return CargoEnd::Ran(vec![]);
         }
-        around(&mut || {
-            let bad = self.all_failing(quick, on_flakes);
-            if bad.is_empty() {
-                self.all_failing(slow, on_flakes)
-            } else {
-                bad
-            }
+        around(&mut || match self.all_failing(quick, on_flakes, cancel) {
+            CargoEnd::Ran(bad) if bad.is_empty() => self.all_failing(slow, on_flakes, cancel),
+            other => other,
         })
-        .map_or(CargoEnd::Skipped, CargoEnd::Ran)
     }
 
     fn spawn<S: AsRef<OsStr>>(&self, args: &[S], into: &Path, afresh: bool) -> (i32, String) {
@@ -788,26 +812,40 @@ impl Cargo<'_> {
             .collect()
     }
 
-    fn all_failing(&self, steps: &[Step], on_flakes: &mut dyn FnMut(&[String])) -> Vec<String> {
+    fn all_failing(
+        &self,
+        steps: &[Step],
+        on_flakes: &mut dyn FnMut(&[String]),
+        cancel: &dyn Fn() -> bool,
+    ) -> CargoEnd {
         for (name, args) in steps {
+            if cancel() {
+                return CargoEnd::Cancelled;
+            }
             let mut bad = self.step(name, args);
             if bad.get(1).is_some_and(|t| t == STOPPED) {
+                if cancel() {
+                    return CargoEnd::Cancelled;
+                }
                 bad = self.step(name, args);
                 if bad.get(1).is_some_and(|t| t == STOPPED) {
                     bad.truncate(1);
                 }
             }
             if let Some(extra) = rerun_extra(&bad, args) {
+                if cancel() {
+                    return CargoEnd::Cancelled;
+                }
                 bad = self.without_flakes(&bad, extra, on_flakes);
             }
             if Self::no_room(&bad) {
-                return vec![DISK_FULL.to_string()];
+                return CargoEnd::Ran(vec![DISK_FULL.to_string()]);
             }
             if let Some(named) = Self::named(&bad) {
-                return vec![named];
+                return CargoEnd::Ran(vec![named]);
             }
         }
-        vec![]
+        CargoEnd::Ran(vec![])
     }
 
     fn without_flakes(

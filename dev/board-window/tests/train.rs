@@ -217,14 +217,17 @@ impl TrainWorld for FakeTrain {
             Some(format!("{base}+{}", car.sha))
         }
     }
-    fn check_tip(&self, stacked: &[StackedCar]) -> Result<TrainCheck, RunCancelled> {
+    fn check_tip(
+        &self,
+        stacked: &[StackedCar],
+        stop: &dyn Fn() -> bool,
+    ) -> Result<TrainCheck, RunCancelled> {
         let ids = self.record_check(stacked);
         self.own_result_comes();
         if self.watch == Watch::Off {
             return Ok(self.verdict(&ids));
         }
-        let red_alone = self.a_car_is_red_alone(stacked);
-        if red_alone && self.watch == Watch::CancelsOnRed {
+        if stop() && self.watch == Watch::CancelsOnRed {
             self.cancelled.set(self.cancelled.get() + 1);
             return Err(RunCancelled);
         }
@@ -1153,7 +1156,7 @@ fn real_train_tools_checks_uses_live_prw_dev_without_cargo_build() {
     let mut car = real_car("tools", "tools", &sha, "Update the board", "tools", &base);
     car.branch = "tools/doc-edit".to_string();
     let tip = train.stack_car(&base, &car).unwrap();
-    let check = train.check_tip(&[StackedCar { car, tip }]);
+    let check = train.check_tip(&[StackedCar { car, tip }], &|| false);
     assert_eq!(check, Ok(TrainCheck::Green));
     let ran = fs::read_to_string(&ran_log).unwrap_or_default();
     assert_eq!(ran, "run check --no-update strings\n");
@@ -1180,10 +1183,13 @@ fn real_train_names_a_part_that_failed_then_passed_alone_in_flaky_log() {
     let train = TrainReal::of(&ship);
     let car = real_car("", "app", &sha, "The mod", "", &base);
 
-    let check = train.check_tip(&[StackedCar {
-        car,
-        tip: sha.clone(),
-    }]);
+    let check = train.check_tip(
+        &[StackedCar {
+            car,
+            tip: sha.clone(),
+        }],
+        &|| false,
+    );
 
     assert_eq!(check, Ok(TrainCheck::Green));
     assert_eq!(
@@ -1224,7 +1230,7 @@ fn real_train_with_a_private_word_in_an_app_car_is_red_and_never_says_the_word()
     let train = TrainReal::of(&ship);
     let car = real_car("", "app", &sha, "A note", "", &base);
 
-    let check = train.check_tip(&[StackedCar { car, tip: sha }]);
+    let check = train.check_tip(&[StackedCar { car, tip: sha }], &|| false);
 
     let Ok(TrainCheck::Red { bad, log, .. }) = check else {
         panic!("a private word must stop the train: {check:?}");
@@ -1250,7 +1256,7 @@ fn real_train_with_a_small_crate_s_car_asks_the_cloud_and_runs_no_cargo_here() {
     ] {
         let sha = commit_file(&w.clone, file, "pub fn a() {}\n", "Small crate");
         let car = real_car("", "app", &sha, "Small crate", "", &base);
-        let check = train.check_tip(&[StackedCar { car, tip: sha }]);
+        let check = train.check_tip(&[StackedCar { car, tip: sha }], &|| false);
         assert_eq!(check, Ok(TrainCheck::NoCi), "{file}");
         assert!(!ship.work.join("train").exists(), "{file}");
     }
@@ -1696,7 +1702,7 @@ fn real_train_check_tip_keeps_ci_checked_after_clean_replay() {
         car: car1.clone(),
         tip: c1.clone(),
     };
-    assert_eq!(train.check_tip(&[lone]), Ok(TrainCheck::Green));
+    assert_eq!(train.check_tip(&[lone], &|| false), Ok(TrainCheck::Green));
     let mut foreign = car1.clone();
     foreign.pid = 1;
     train.own_end(&foreign);
@@ -1716,10 +1722,13 @@ fn real_train_check_tip_keeps_ci_checked_after_clean_replay() {
         .stack_car(&moved_main, &car1)
         .expect("replays onto moved main");
     assert_ne!(tip1, c1);
-    let check = train.check_tip(&[StackedCar {
-        car: car1,
-        tip: tip1,
-    }]);
+    let check = train.check_tip(
+        &[StackedCar {
+            car: car1,
+            tip: tip1,
+        }],
+        &|| false,
+    );
     assert_eq!(check, Ok(TrainCheck::Green));
 }
 
@@ -1829,10 +1838,13 @@ fn real_train_check_tip_asks_for_the_full_check_again_when_main_moved_by_code() 
         .expect("replays onto moved main");
     assert_ne!(tip1, c1);
 
-    let check = train.check_tip(&[StackedCar {
-        car: car1,
-        tip: tip1,
-    }]);
+    let check = train.check_tip(
+        &[StackedCar {
+            car: car1,
+            tip: tip1,
+        }],
+        &|| false,
+    );
     assert_eq!(check, Ok(TrainCheck::NoCi));
     assert!(!ship.work.join("fix").exists(), "a short check ran here");
 }
@@ -1847,10 +1859,13 @@ fn real_train_check_tip_asks_for_the_full_check_when_git_cannot_list_the_trains_
     let train = TrainReal::of(&ship);
     let gone = "0123456789abcdef0123456789abcdef01234567";
     let car = real_car("", "app", gone, "Gone", "", &base);
-    let check = train.check_tip(&[StackedCar {
-        car,
-        tip: gone.to_string(),
-    }]);
+    let check = train.check_tip(
+        &[StackedCar {
+            car,
+            tip: gone.to_string(),
+        }],
+        &|| false,
+    );
     assert_eq!(check, Ok(TrainCheck::NoCi));
     assert_eq!(
         ship.said.borrow().as_slice(),
@@ -1894,7 +1909,7 @@ fn real_train_check_tip_ignores_commits_landed_on_main_after_branch_off() {
     let train = TrainReal::of(&ship);
     train.fetch_main();
     let car = real_car("", "tools", &c1, "Docs only", "", &base);
-    let check = train.check_tip(&[StackedCar { car, tip: c1 }]);
+    let check = train.check_tip(&[StackedCar { car, tip: c1 }], &|| false);
     assert_eq!(check, Ok(TrainCheck::Green));
 }
 
@@ -3186,4 +3201,351 @@ fn own_start_skips_and_cleans_worktree_on_cherry_pick_conflict() {
     train.own_start(&car);
     assert_eq!(train.own_of(&car), None);
     assert!(!ship.work.join(format!("own-{}", car.id)).exists());
+}
+
+#[test]
+fn train_check_ci_cancels_before_cargo_when_stop_is_set() {
+    let mut w = shipkit::kit();
+    w.cargos = vec![vec!["clippy".into()]];
+    w.ci_checks = vec![CiOutcome::Green {
+        tree: "tree1".into(),
+    }];
+    let mac_checks = Checks {
+        app: true,
+        platform: prw_dev::ship::cargo::Platform::MacOs,
+        ..Default::default()
+    };
+    let cancelled = shipkit::with_kit(&mut w, |c| {
+        TrainReal::check_ci(c, c, c, "tip1", mac_checks, &|| true)
+    });
+    assert_eq!(cancelled, Err(RunCancelled));
+    assert!(w.steps_of("cargo").is_empty(), "{:?}", w.steps_of("cargo"));
+    assert!(w.ci_calls.is_empty(), "{:?}", w.ci_calls);
+
+    let mut linux = shipkit::kit();
+    linux.cargos = vec![vec!["fmt".into()]];
+    let linux_checks = Checks {
+        app: true,
+        ..Default::default()
+    };
+    let linux_cancelled = shipkit::with_kit(&mut linux, |c| {
+        TrainReal::check_ci(c, c, c, "tip2", linux_checks, &|| true)
+    });
+    assert_eq!(linux_cancelled, Err(RunCancelled));
+    assert!(
+        linux.steps_of("cargo").is_empty(),
+        "{:?}",
+        linux.steps_of("cargo")
+    );
+    assert!(linux.ci_calls.is_empty(), "{:?}", linux.ci_calls);
+}
+
+struct UnreachableCi;
+
+impl prw_dev::ship::cicheck::CiWorld for UnreachableCi {
+    fn tree_of(&self, _sha: &str) -> Option<String> {
+        None
+    }
+    fn push_ref(&self, _sha: &str, _branch: &str) -> Result<(), prw_dev::Error> {
+        Ok(())
+    }
+    fn list_runs(&self, _sha: &str, _branch: &str) -> Option<Vec<String>> {
+        None
+    }
+    fn run_status(&self, _run_id: &str) -> prw_dev::ship::cicheck::CiRunStatus {
+        prw_dev::ship::cicheck::CiRunStatus::Running
+    }
+    fn cancel(&self, _run_id: &str) {}
+    fn rerun(&self, _run_id: &str) -> bool {
+        false
+    }
+    fn record_checked(&self, _sha: &str, _tree: &str) -> bool {
+        false
+    }
+    fn sleep(&self, _seconds: u64) {}
+    fn now(&self) -> u64 {
+        0
+    }
+    fn stopped(&self) -> bool {
+        false
+    }
+    fn say(&self, _line: &str) {}
+}
+
+#[test]
+fn own_start_saves_running_during_quick_for_own_and_clears_on_abort() {
+    let w = queueworld::ready("train-own-running-quick");
+    let m0 = seed_tiny_workspace(&w.clone);
+    queueworld::git(&w.clone, &["push", "-q", "origin", "HEAD:main"]);
+
+    let wt = w.tmp.join("wt-quick");
+    queueworld::git(
+        &w.clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt.to_str().unwrap(),
+            &m0,
+        ],
+    );
+    let car_sha = commit_file(
+        &wt,
+        "crates/core/src/quick.rs",
+        "pub fn quick() {}\n",
+        "Quick change",
+    );
+    github_like_origin(&w);
+
+    let car = TrainCar {
+        pid: std::process::id(),
+        ..real_car("", "app", &car_sha, "Quick change", "", &m0)
+    };
+    let own_file = w.clone.join(format!("dev/state/train-own/{}.json", car.id));
+    let seen_during = w.tmp.join("seen-during-quick.txt");
+    let cargo_home = w.tmp.join("fake-cargo");
+    let cargo_bin = cargo_home.join("bin");
+    fs::create_dir_all(&cargo_bin).unwrap();
+    let fail_flag = w.tmp.join("fail-fmt");
+    fs::write(&fail_flag, "").unwrap();
+    fs::write(
+        cargo_bin.join("cargo"),
+        format!(
+            "#!/bin/sh\nif [ -f '{}' ]; then cat '{}' > '{}'; else echo MISSING > '{}'; fi\nif [ -f '{}' ]; then exit 1; fi\nexit 0\n",
+            own_file.display(),
+            own_file.display(),
+            seen_during.display(),
+            seen_during.display(),
+            fail_flag.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(cargo_bin.join("cargo"), fs::Permissions::from_mode(0o755)).unwrap();
+    std::env::set_var("CARGO_HOME", &cargo_home);
+
+    let mut ship = Ship::on(queueworld::queue_of(&w.clone), Lane::of("", "", "", ""));
+    ship.work = w.tmp.join("work");
+    ship.cargo = cargo_home.clone();
+    ship.loud = false;
+
+    let train = TrainReal::of(&ship);
+    train.own_start(&car);
+    assert_eq!(
+        fs::read_to_string(&seen_during).unwrap().trim(),
+        "\"Running\"",
+        "Own::Running must be saved before quick_for_own runs"
+    );
+    assert!(matches!(train.own_of(&car), Some(Own::Red(_))));
+
+    fs::remove_file(&fail_flag).unwrap();
+    fs::remove_file(&seen_during).unwrap();
+    let own2 = OwnReal::of(&ship);
+    own2.start_with_ci(&car, &UnreachableCi);
+    assert_eq!(
+        fs::read_to_string(&seen_during).unwrap().trim(),
+        "\"Running\"",
+        "Own::Running must be saved before quick_for_own on second run"
+    );
+    assert_eq!(
+        train.own_of(&car),
+        None,
+        "Own::Running must be cleared when CiCheck::own_start returns None"
+    );
+}
+
+#[test]
+fn bisect_cancels_when_any_stacked_car_turns_red_mid_bisect() {
+    let mut w = FakeTrain::new(1_000);
+    w.watch = Watch::RunEndsFirst;
+    w.failing_cars = BTreeSet::from(["c3".to_string(), "c4".to_string()]);
+    w.own_results
+        .borrow_mut()
+        .extend([None, Some(("c4".to_string(), red_alone("c4")))]);
+    MergeTrain::process_batch(&w, four_cars());
+    assert_eq!(w.read_result("c4"), Some(failed_alone("c4", "s4")));
+    assert_eq!(
+        w.checked_tips.borrow().as_slice(),
+        [
+            vec!["c1", "c2", "c3", "c4"],
+            vec!["c1", "c2"],
+            vec!["c1", "c2", "c3"],
+            vec!["c1", "c2"],
+        ]
+    );
+    assert_eq!(w.pushed.borrow().as_slice(), [vec!["c1", "c2"]]);
+
+    let mut cancelling = FakeTrain::new(1_000);
+    cancelling.watch = Watch::CancelsOnRed;
+    cancelling.failing_cars = BTreeSet::from(["c4".to_string()]);
+    cancelling
+        .own_results
+        .borrow_mut()
+        .extend([None, Some(("c4".to_string(), red_alone("c4")))]);
+    MergeTrain::process_batch(&cancelling, four_cars());
+    assert_eq!(cancelling.cancelled.get(), 1);
+    assert_eq!(cancelling.read_result("c4"), Some(failed_alone("c4", "s4")));
+    assert_eq!(
+        cancelling.checked_tips.borrow().as_slice(),
+        [
+            vec!["c1", "c2", "c3", "c4"],
+            vec!["c1", "c2"],
+            vec!["c1", "c2", "c3"],
+        ]
+    );
+    assert_eq!(
+        cancelling.pushed.borrow().as_slice(),
+        [vec!["c1", "c2", "c3"]]
+    );
+}
+
+#[test]
+fn post_bisect_tail_evicts_own_red_cars_before_restack() {
+    let mut w = FakeTrain::new(1_000);
+    w.watch = Watch::RunEndsFirst;
+    w.failing_cars = BTreeSet::from(["c2".to_string(), "c4".to_string()]);
+    w.own_results
+        .borrow_mut()
+        .extend([None, None, Some(("c4".to_string(), red_alone("c4")))]);
+    MergeTrain::process_batch(&w, four_cars());
+    assert_eq!(w.read_result("c4"), Some(failed_alone("c4", "s4")));
+    assert!(matches!(
+        w.read_result("c2"),
+        Some(TrainResult::Failed { ref sha, .. }) if sha == "s2"
+    ));
+    assert_eq!(
+        w.checked_tips.borrow().as_slice(),
+        [
+            vec!["c1", "c2", "c3", "c4"],
+            vec!["c1", "c2"],
+            vec!["c1"],
+            vec!["c3"],
+        ]
+    );
+    assert_eq!(w.pushed.borrow().as_slice(), [vec!["c1"], vec!["c3"]]);
+
+    let mut lone_tail = FakeTrain::new(1_000);
+    lone_tail.watch = Watch::RunEndsFirst;
+    lone_tail.failing_cars = BTreeSet::from(["c2".to_string(), "c3".to_string()]);
+    lone_tail.own_results.borrow_mut().extend([
+        None,
+        None,
+        Some(("c3".to_string(), red_alone("c3"))),
+    ]);
+    MergeTrain::process_batch(&lone_tail, four_cars()[..3].to_vec());
+    assert_eq!(lone_tail.read_result("c3"), Some(failed_alone("c3", "s3")));
+    assert_eq!(
+        lone_tail.checked_tips.borrow().as_slice(),
+        [vec!["c1", "c2", "c3"], vec!["c1", "c2"], vec!["c1"]]
+    );
+    assert_eq!(lone_tail.pushed.borrow().as_slice(), [vec!["c1"]]);
+}
+
+#[test]
+fn hold_any_until_cancels_cargo_lock_wait_within_one_poll_and_leaves_line() {
+    use prw_dev::ship::hold::{line_of, LockWorld, Step, LOOK};
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("train-hold-cancel-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let slot1 = dir.join("prw-test.lock");
+    let slot2 = dir.join("prw-test.lock.2");
+    for (slot, pid) in [(&slot1, "41"), (&slot2, "42")] {
+        fs::create_dir_all(slot).unwrap();
+        fs::write(slot.join("pid"), format!("{pid}\n")).unwrap();
+        fs::write(slot.join("for"), "other: cargo\n").unwrap();
+    }
+    let sleeps = RefCell::new(vec![]);
+    let cancel_now = Cell::new(false);
+    let w = LockWorld {
+        stopped: &String::new,
+        alive: &|pid| matches!(pid, "41" | "42"),
+        sleep: &|seconds| {
+            sleeps.borrow_mut().push(seconds);
+            cancel_now.set(true);
+        },
+        say: &|_| {},
+        ahead: false,
+    };
+    let taken = w.hold_any_until(
+        &[slot1.clone(), slot2.clone()],
+        "77",
+        &Step {
+            who: "the bug runner",
+            what: "cargo of tip",
+            next: "runs cargo",
+        },
+        &|| cancel_now.get(),
+    );
+    assert!(taken.is_none(), "must cancel once stop fires");
+    assert_eq!(sleeps.borrow().as_slice(), [LOOK]);
+    let line_entries: Vec<_> = fs::read_dir(line_of(&slot1))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect();
+    assert!(
+        line_entries.is_empty(),
+        "cancelled waiter must leave the line: {line_entries:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cargo_run_until_cancels_before_next_step_when_stop_fires() {
+    use prw_dev::ship::cargo::{Cargo, CargoEnd};
+    use prw_dev::ship::steps::Steps;
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("train-cargo-cancel-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let (cargo, calls) = (dir.join("cargo"), dir.join("calls"));
+    let meta = json!({
+        "workspace_root": dir.display().to_string(),
+        "packages": [
+            {"name": "prw-core", "manifest_path": dir.join("crates/core/Cargo.toml").display().to_string(), "features": {}},
+            {"name": "codeguard", "manifest_path": dir.join("crates/codeguard/Cargo.toml").display().to_string(), "features": {}}
+        ]
+    });
+    fs::write(dir.join("meta.json"), meta.to_string()).unwrap();
+    fs::write(
+        &cargo,
+        "#!/bin/sh\nif [ \"$1\" = metadata ]; then cat \"${0%/*}/meta.json\"; exit 0; fi\necho \"$*\" >> \"${0%/*}/calls\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let checks = Checks::of(&["crates/core/src/lib.rs".to_string()]);
+    let cancelled_after_first = || {
+        fs::read_to_string(&calls)
+            .unwrap_or_default()
+            .lines()
+            .count()
+            >= 1
+    };
+    let end = Cargo {
+        root: &dir,
+        log: &dir.join("cargo.log"),
+        program: &cargo,
+    }
+    .run_until(
+        Steps::Quick,
+        &checks,
+        &mut |run| run(),
+        &mut |_| {},
+        &cancelled_after_first,
+    );
+    assert_eq!(end, CargoEnd::Cancelled);
+    let ran: Vec<String> = fs::read_to_string(&calls)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        ran,
+        ["fmt --check"],
+        "must stop before clippy once cancel fires after fmt: {ran:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
 }

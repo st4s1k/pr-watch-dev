@@ -147,9 +147,10 @@ impl<'a> TrainReal<'a> {
         stop: &dyn Fn() -> bool,
     ) -> Result<TrainCheck, RunCancelled> {
         let pre = if checks.needs_macos() && !linux_only && !git.quick_checked(tip) {
-            Push::quick_checked(clock, git, release, tip, &checks, SlotWait::Block).map(|_| ())
+            Push::quick_checked_until(clock, git, release, tip, &checks, SlotWait::Block, stop)?
+                .map(|_| ())
         } else {
-            Push::fmt_checked(clock, release, tip, &checks)
+            Push::fmt_checked_until(clock, release, tip, &checks, stop)?
         };
         match pre {
             Ok(()) => {}
@@ -161,6 +162,9 @@ impl<'a> TrainReal<'a> {
                 });
             }
             Err(None) => return Ok(TrainCheck::Stopping),
+        }
+        if stop() {
+            return Err(RunCancelled);
         }
         match git.ci_check(tip, stop)? {
             CiOutcome::Green { .. } => Ok(TrainCheck::Green),
@@ -207,6 +211,9 @@ impl<'a> TrainReal<'a> {
         if self.stopped() {
             return Ok(TrainCheck::Stopping);
         }
+        if stop() {
+            return Err(RunCancelled);
+        }
         let tip = &last.tip;
         let files = self.real.changed_in(&format!("{MAIN}...{tip}"));
         let mut checks = Checks::of_at(files.as_deref(), |path| Git::file_at(self.real, tip, path));
@@ -238,6 +245,9 @@ impl<'a> TrainReal<'a> {
                 TrainCheck::Green => {}
                 other => return Ok(other),
             }
+        }
+        if stop() {
+            return Err(RunCancelled);
         }
         Ok(match self.dev_checked(tip, files.as_deref()) {
             DevEnd::Passed => TrainCheck::Green,
@@ -597,8 +607,12 @@ impl TrainWorld for TrainReal<'_> {
         (!head.is_empty()).then_some(head)
     }
 
-    fn check_tip(&self, stacked: &[StackedCar]) -> Result<TrainCheck, RunCancelled> {
-        self.checked(stacked, None, &|| self.a_car_is_red_alone(stacked))
+    fn check_tip(
+        &self,
+        stacked: &[StackedCar],
+        stop: &dyn Fn() -> bool,
+    ) -> Result<TrainCheck, RunCancelled> {
+        self.checked(stacked, None, stop)
     }
 
     fn push_tip(&self, stacked: &[StackedCar]) -> Landed {

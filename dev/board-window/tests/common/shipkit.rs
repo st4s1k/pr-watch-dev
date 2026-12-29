@@ -380,7 +380,11 @@ impl TrainWorld for FakeShipTrain {
     fn stack_car(&self, _base: &str, _car: &TrainCar) -> Option<String> {
         None
     }
-    fn check_tip(&self, _stacked: &[StackedCar]) -> Result<TrainCheck, RunCancelled> {
+    fn check_tip(
+        &self,
+        _stacked: &[StackedCar],
+        _stop: &dyn Fn() -> bool,
+    ) -> Result<TrainCheck, RunCancelled> {
         Ok(TrainCheck::Green)
     }
     fn push_tip(&self, _stacked: &[StackedCar]) -> Landed {
@@ -1017,7 +1021,11 @@ impl ShipRelease for Roles {
         checks: &Checks,
         steps: Steps,
         wait: SlotWait,
+        cancel: &dyn Fn() -> bool,
     ) -> Option<(CargoEnd, String)> {
+        if cancel() {
+            return Some((CargoEnd::Cancelled, "/t/sessions/cargo.log".into()));
+        }
         let which = match steps {
             Steps::All => "full",
             Steps::Quick => "quick",

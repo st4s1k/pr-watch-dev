@@ -1254,7 +1254,7 @@ fn the_quick_check_keeps_a_log_of_its_own_beside_the_rests() {
     let checks = Checks::of(&["dev/board-window/src/a.rs".to_string()]);
 
     let (end, quick) = real
-        .cargo_steps(&sha, &checks, Steps::Quick, SlotWait::Block)
+        .cargo_steps(&sha, &checks, Steps::Quick, SlotWait::Block, &|| false)
         .unwrap();
     assert_eq!(end, CargoEnd::Ran(vec![]));
     let build = &sha[..7];
@@ -1267,7 +1267,7 @@ fn the_quick_check_keeps_a_log_of_its_own_beside_the_rests() {
     );
     assert!(!log.contains("runs cargo tests"), "{log}");
     let (end, rest) = real
-        .cargo_steps(&sha, &checks, Steps::Rest, SlotWait::Block)
+        .cargo_steps(&sha, &checks, Steps::Rest, SlotWait::Block, &|| false)
         .unwrap();
     assert_eq!(end, CargoEnd::Ran(vec![]));
 
@@ -2626,7 +2626,7 @@ fn a_hand_push_with_busy_cargo_slot_skips_clippy_and_guard_while_fmt_still_runs(
 
     let (end, _) =
         tracing::subscriber::with_default(prw_core::trace::subscriber(&trace_path), || {
-            real.cargo_steps(&sha, &checks, Steps::Quick, SlotWait::SkipIfBusy)
+            real.cargo_steps(&sha, &checks, Steps::Quick, SlotWait::SkipIfBusy, &|| false)
                 .unwrap()
         });
     assert_eq!(end, CargoEnd::Skipped);
@@ -2658,7 +2658,7 @@ fn a_hand_push_with_busy_cargo_slot_skips_clippy_and_guard_while_fmt_still_runs(
 
     fs::write(&fail_fmt, "").unwrap();
     let (end, _) = real
-        .cargo_steps(&sha, &checks, Steps::Quick, SlotWait::SkipIfBusy)
+        .cargo_steps(&sha, &checks, Steps::Quick, SlotWait::SkipIfBusy, &|| false)
         .unwrap();
     assert_eq!(end, CargoEnd::Ran(vec!["fmt".to_string()]));
     let _ = fs::remove_dir_all(&slot);

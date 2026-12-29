@@ -188,9 +188,11 @@ impl<'a> OwnReal<'a> {
             .into_iter()
             .find(|branch| TryLock::take(&self.slot(branch)))
         else {
+            let _ = fs::remove_file(self.file(car));
             self.turn.replace(Turn::Ready(Box::new(prepared)));
             return;
         };
+        self.save(car, &Own::Running);
         match Self::quick_for_own(
             self.real,
             self.real,
@@ -207,7 +209,7 @@ impl<'a> OwnReal<'a> {
             }
             Err(None) => {
                 TryLock::free(&self.slot(branch));
-                self.remove_tree(&car.id);
+                self.forget(car);
                 return;
             }
         }
@@ -215,10 +217,9 @@ impl<'a> OwnReal<'a> {
         let ci: &dyn CiWorld = custom_ci.unwrap_or(&real_ci);
         let Some(run) = CiCheck::own_start(ci, &prepared.tip, branch) else {
             TryLock::free(&self.slot(branch));
-            self.remove_tree(&car.id);
+            self.forget(car);
             return;
         };
-        self.save(car, &Own::Running);
         self.turn.replace(Turn::Going(Box::new(Going {
             id: car.id.clone(),
             branch,

@@ -2612,6 +2612,7 @@ impl prw_dev::ship::train::TrainWorld for RecordingShipTrain<'_> {
     fn check_tip(
         &self,
         _stacked: &[prw_dev::ship::train::StackedCar],
+        _stop: &dyn Fn() -> bool,
     ) -> Result<prw_dev::ship::train::TrainCheck, prw_dev::ship::cicheck::RunCancelled> {
         Ok(prw_dev::ship::train::TrainCheck::Green)
     }

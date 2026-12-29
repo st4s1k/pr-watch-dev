@@ -412,19 +412,21 @@ pub enum SlotWait {
 pub enum CargoEnd {
     Ran(Vec<String>),
     Skipped,
+    Cancelled,
 }
 
 impl CargoEnd {
     pub fn into_bad(self) -> Vec<String> {
         match self {
             CargoEnd::Ran(bad) => bad,
-            CargoEnd::Skipped => vec![],
+            CargoEnd::Skipped | CargoEnd::Cancelled => vec![],
         }
     }
 
     pub(super) fn span_fields(&self) -> (&'static str, usize) {
         match self {
             CargoEnd::Skipped => ("skipped", 0),
+            CargoEnd::Cancelled => ("cancelled", 0),
             CargoEnd::Ran(bad) => {
                 let result = match bad.first() {
                     None => "pass",

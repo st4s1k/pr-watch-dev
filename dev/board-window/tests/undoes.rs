@@ -174,7 +174,11 @@ impl TrainWorld for SpyTrain {
     fn stack_car(&self, _base: &str, _car: &TrainCar) -> Option<String> {
         None
     }
-    fn check_tip(&self, _stacked: &[StackedCar]) -> Result<TrainCheck, RunCancelled> {
+    fn check_tip(
+        &self,
+        _stacked: &[StackedCar],
+        _stop: &dyn Fn() -> bool,
+    ) -> Result<TrainCheck, RunCancelled> {
         self.checks.set(self.checks.get() + 1);
         Ok(TrainCheck::Green)
     }

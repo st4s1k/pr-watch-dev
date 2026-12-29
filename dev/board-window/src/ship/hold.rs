@@ -183,9 +183,27 @@ impl LockWorld<'_> {
     }
 
     pub fn hold_any(&self, locks: &[PathBuf], pid: &str, step: &Step) -> PathBuf {
+        self.hold_any_until(locks, pid, step, &|| false)
+            .unwrap_or_else(|| locks[0].clone())
+    }
+
+    pub fn hold_any_until(
+        &self,
+        locks: &[PathBuf],
+        pid: &str,
+        step: &Step,
+        cancel: &dyn Fn() -> bool,
+    ) -> Option<PathBuf> {
         let mut told = String::new();
         let line = Line::join(&locks[0], pid, self.ahead);
         loop {
+            if cancel() {
+                line.leave();
+                if !told.is_empty() {
+                    crate::standing::update_current(crate::standing::Standing::clear_wait);
+                }
+                return None;
+            }
             if StopAll::stops_now(&(self.stopped)()) {
                 line.leave();
             } else if line.my_turn(self.alive) {
@@ -193,7 +211,7 @@ impl LockWorld<'_> {
                     if fs::create_dir(lock).is_ok() {
                         Self::put(lock, "for", &Self::note_of(step.who, step.what));
                         Self::put(lock, "pid", pid);
-                        if !StopAll::stops_now(&(self.stopped)()) {
+                        if !StopAll::stops_now(&(self.stopped)()) && !cancel() {
                             if !told.is_empty() {
                                 crate::standing::update_current(
                                     crate::standing::Standing::clear_wait,
@@ -205,9 +223,18 @@ impl LockWorld<'_> {
                                 ));
                             }
                             line.leave();
-                            return lock.clone();
+                            return Some(lock.clone());
                         }
                         let _ = fs::remove_dir_all(lock);
+                        if cancel() {
+                            line.leave();
+                            if !told.is_empty() {
+                                crate::standing::update_current(
+                                    crate::standing::Standing::clear_wait,
+                                );
+                            }
+                            return None;
+                        }
                     }
                 }
             }

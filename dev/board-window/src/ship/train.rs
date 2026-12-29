@@ -85,7 +85,11 @@ pub trait TrainWorld: TrainLog + OwnChecks {
     fn read_result(&self, id: &str) -> Option<TrainResult>;
     fn fetch_main(&self) -> String;
     fn stack_car(&self, base: &str, car: &TrainCar) -> Option<String>;
-    fn check_tip(&self, stacked: &[StackedCar]) -> Result<TrainCheck, RunCancelled>;
+    fn check_tip(
+        &self,
+        stacked: &[StackedCar],
+        stop: &dyn Fn() -> bool,
+    ) -> Result<TrainCheck, RunCancelled>;
     fn push_tip(&self, stacked: &[StackedCar]) -> Landed;
     fn mark_shipped(&self, stacked: &[StackedCar], sha: &str);
     fn sleep(&self, seconds: u64);
@@ -287,7 +291,10 @@ impl MergeTrain {
             if let [only] = stacked.as_slice() {
                 w.own_end(&only.car);
             }
-            let Ok(checked) = again.take().unwrap_or_else(|| w.check_tip(&stacked)) else {
+            let Ok(checked) = again
+                .take()
+                .unwrap_or_else(|| w.check_tip(&stacked, &|| w.a_car_is_red_alone(&stacked)))
+            else {
                 Self::take_out_known_red(w, &mut stacked);
                 continue;
             };
@@ -327,13 +334,15 @@ impl MergeTrain {
                     };
                     let car = stacked.remove(hit.index).car;
                     w.write_result(&car.id, &Self::failed(&car, hit.fail));
-                    let tail = stacked.split_off(hit.index);
+                    let mut tail = stacked.split_off(hit.index);
                     let proven = stacked.len();
                     if !stacked.is_empty() && Self::land_green(w, &mut stacked).is_some() {
+                        Self::drop_known_red(w, &mut tail);
                         stacked.extend(tail);
                         Self::restack(w, &mut stacked, proven);
                         continue;
                     }
+                    Self::drop_known_red(w, &mut tail);
                     stacked = tail;
                     Self::restack(w, &mut stacked, 0);
                 }
@@ -346,7 +355,7 @@ impl MergeTrain {
         let Some(proven) = w.proven_on(&main, stacked) else {
             return false;
         };
-        if w.check_tip(std::slice::from_ref(&proven)) != Ok(TrainCheck::Green) {
+        if w.check_tip(std::slice::from_ref(&proven), &|| false) != Ok(TrainCheck::Green) {
             return false;
         }
         if let Some(pos) = stacked.iter().position(|item| item.car.id == proven.car.id) {
@@ -378,7 +387,7 @@ impl MergeTrain {
         Self::take_out_known_red(w, stacked)
     }
 
-    fn take_out_known_red(w: &dyn TrainWorld, stacked: &mut Vec<StackedCar>) -> bool {
+    fn drop_known_red(w: &dyn TrainWorld, stacked: &mut Vec<StackedCar>) -> Option<usize> {
         let mut gap = None;
         for (at, item) in std::mem::take(stacked).into_iter().enumerate() {
             if let Some(Own::Red(fail)) = w.own_of(&item.car) {
@@ -388,6 +397,11 @@ impl MergeTrain {
                 stacked.push(item);
             }
         }
+        gap
+    }
+
+    fn take_out_known_red(w: &dyn TrainWorld, stacked: &mut Vec<StackedCar>) -> bool {
+        let gap = Self::drop_known_red(w, stacked);
         if let Some(from) = gap {
             Self::restack(w, stacked, from);
         }
@@ -440,8 +454,12 @@ impl MergeTrain {
         let mut hi = stacked.len() - 1;
         let mut last_red = initial;
         while lo < hi {
+            if w.a_car_is_red_alone(stacked) {
+                return Err(BisectEnd::Cancelled);
+            }
             let mid = lo + (hi - lo) / 2;
-            let Ok(checked) = w.check_tip(&stacked[..=mid]) else {
+            let Ok(checked) = w.check_tip(&stacked[..=mid], &|| w.a_car_is_red_alone(stacked))
+            else {
                 return Err(BisectEnd::Cancelled);
             };
             match checked {

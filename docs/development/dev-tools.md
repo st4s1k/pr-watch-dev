@@ -362,12 +362,11 @@ parks and the queue goes on. An unparked item (the tools runner too) resumes fro
   and `tools` join `state/train/`. One leader waits up to 2 minutes or 6 commits, stacks them in `work/train`, and runs
   one check on the tip. On green, it pushes once to `main` and marks all items done. On red, it bisects the stack to
   isolate the failing commit, sends it to its fix session, and pushes the rest. A ship that waits for the train is
-  checked alone meanwhile (`ship/ownchecks.rs`), and the result is in `state/train-own/`. A car the leader takes alone
+  checked alone on `origin/main`'s tip in `work/own-<id>` (`ship/ownchecks.rs`). Its result lives in `state/train-own/`. A car the leader takes alone
   has its own check ended at once, because the train checks the same change. One that is red alone leaves
   the line and goes back to its builder. The leader boards the green ones first. When the tip is red, the leader waits
   for the own checks of its batch that still run. Every car that is red alone then leaves at once, and the rest gets one
-  new check. A check of two or more cars that is still running is cancelled the moment a car's own check is red: that car
-  leaves at once, without waiting for the others, and the rest is checked again (a cancel that fails changes nothing). Before it bisects, the leader checks for a stacked or waiting car whose own check is green on `main`'s tip. If one exists, that car lands first, alone, and the leader restacks the rest on the new `main`. It bisects only when none is red alone and none is green on `main`'s tip. The part before the failing commit, proven green by the bisect,
+  new check. A check of two or more cars stops the moment any car in the batch is red alone. That cancels its cargo-lock wait, next cargo step, CI run, or bisect probe. The red car leaves at once and the rest get one new check (a cancel that fails changes nothing). Red cars in the post-bisect tail also leave before restacking. Before it bisects, the leader checks for a stacked or waiting car whose own check is green on `main`'s tip. If one exists, that car lands first, alone, and the leader restacks the rest on the new `main`. It bisects only when none is red alone and none is green on `main`'s tip. The part before the failing commit, proven green by the bisect,
   lands at once, before the rest is checked. A commit with nothing to check, such as
   a docs edit, pushes at once without the train. When the push of a one-commit train fails, the ship goes on from the
   checked commit, so it does not run all the tests again.

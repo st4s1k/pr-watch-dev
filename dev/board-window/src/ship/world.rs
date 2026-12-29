@@ -1,4 +1,4 @@
-use super::cargo::{Cargo, CargoEnd, Checks, Run, SlotWait};
+use super::cargo::{Cargo, CargoEnd, Checks, RunUntil, SlotWait};
 use super::cicheck::CiCheck;
 use super::ciworld::RealCi;
 use super::clash::Clash;
@@ -272,15 +272,34 @@ impl Real {
     }
 
     pub fn take_slot(&self, first: &Path, what: &str, next: &str, log: Option<&Path>) -> Slot {
-        self.wait_for_processes(what);
-        Slot(self.take_any(
+        self.take_slot_until(first, what, next, log, &|| false)
+            .unwrap_or_else(|| Slot(first.to_path_buf()))
+    }
+
+    pub fn take_slot_until(
+        &self,
+        first: &Path,
+        what: &str,
+        next: &str,
+        log: Option<&Path>,
+        cancel: &dyn Fn() -> bool,
+    ) -> Option<Slot> {
+        if !self.wait_for_processes_until(what, cancel) {
+            return None;
+        }
+        self.take_any_until(
             &Cargo::slots_beside(first),
             "cargo-lock",
-            what,
-            next,
+            &Step {
+                who: &self.lane.who,
+                what,
+                next,
+            },
             log,
             OnStop::EndWait,
-        ))
+            cancel,
+        )
+        .map(Slot)
     }
 
     pub fn try_take_slot(&self, first: &Path, what: &str, next: &str) -> Option<Slot> {
@@ -318,6 +337,7 @@ impl Real {
         checks: &Checks,
         steps: Steps,
         wait: SlotWait,
+        cancel: &dyn Fn() -> bool,
     ) -> CargoEnd {
         let (fix, tools, build) = (self.fix(), self.q.tools.clone(), short(sha));
         let lock = Cargo::slots_in(&self.cargo)[0].clone();
@@ -326,12 +346,21 @@ impl Real {
             self.say(&format!("  target-sweep: {why}"));
         }
         let mut flakes: Vec<String> = vec![];
-        let mut around = |run: &mut Run| {
+        let mut around = |run: &mut RunUntil| {
             let what = format!("cargo of {build}");
             let _slot = match wait {
                 SlotWait::Block => {
                     self.say(&format!("  {build} waits for the cargo lock"));
-                    self.take_slot(&lock, &what, &format!("runs {what}"), Some(Path::new(log)))
+                    let Some(slot) = self.take_slot_until(
+                        &lock,
+                        &what,
+                        &format!("runs {what}"),
+                        Some(Path::new(log)),
+                        cancel,
+                    ) else {
+                        return CargoEnd::Cancelled;
+                    };
+                    slot
                 }
                 SlotWait::SkipIfBusy => {
                     let Some(slot) = self.try_take_slot(&lock, &what, &format!("runs {what}"))
@@ -339,19 +368,22 @@ impl Real {
                         self.say(&format!(
                             "  {build} skips quick checks (cargo slots busy, cloud check runs)"
                         ));
-                        return None;
+                        return CargoEnd::Skipped;
                     };
                     slot
                 }
             };
+            if cancel() {
+                return CargoEnd::Cancelled;
+            }
             self.say(&format!("  {build} runs {}", steps.name()));
-            let bad = run();
+            let end = run();
             let ended = Leftovers::end(&fix, "cargo check", &tools);
             if !ended.is_empty() {
                 self.say(&ended);
             }
             let _ = TestSweep::run(&tools, &[fix.display().to_string()]);
-            Some(bad)
+            end
         };
         let (root, program) = (Cargo::rust_root(&fix), Program::cargo());
         let cargo = Cargo {
@@ -360,7 +392,7 @@ impl Real {
             program: &program,
         };
         let mut on_flakes = |tests: &[String]| flakes.extend_from_slice(tests);
-        let end = cargo.run_or_skip(steps, checks, &mut around, &mut on_flakes);
+        let end = cargo.run_until(steps, checks, &mut around, &mut on_flakes, cancel);
         if !flakes.is_empty() {
             self.flaky(sha, &flakes);
         }
@@ -370,18 +402,19 @@ impl Real {
         end
     }
 
-    fn wait_for_processes(&self, what: &str) {
+    fn wait_for_processes_until(&self, what: &str, cancel: &dyn Fn() -> bool) -> bool {
         let state = DevHome::of(&self.q.tools).join("state");
         let stopped = self.state(crate::control::start::STOPPED);
         pressure::wait_for_room(
             &|| pressure::held_in(&state),
-            &|| stopped.is_file(),
+            &|| stopped.is_file() || cancel(),
             &|line| {
                 let line = format!("  {what} waits: {line}");
                 Self::line_out(&self.q.tools, &self.lane.tag, &line, self.loud);
             },
             &|seconds| std::thread::sleep(Duration::from_secs(seconds)),
         );
+        !cancel()
     }
 
     fn take_any(
@@ -393,7 +426,31 @@ impl Real {
         log: Option<&Path>,
         on_stop: OnStop,
     ) -> PathBuf {
-        let _wait = tracing::info_span!("wait", "for" = kind, what).entered();
+        self.take_any_until(
+            locks,
+            kind,
+            &Step {
+                who: &self.lane.who,
+                what,
+                next,
+            },
+            log,
+            on_stop,
+            &|| false,
+        )
+        .unwrap_or_else(|| locks[0].clone())
+    }
+
+    fn take_any_until(
+        &self,
+        locks: &[PathBuf],
+        kind: &str,
+        step: &Step,
+        log: Option<&Path>,
+        on_stop: OnStop,
+        cancel: &dyn Fn() -> bool,
+    ) -> Option<PathBuf> {
+        let _wait = tracing::info_span!("wait", "for" = kind, what = step.what).entered();
         let _ = locks[0].parent().map(fs::create_dir_all);
         let stopped = self.state(crate::control::start::STOPPED);
         let (tools, tag, loud) = (&self.q.tools, &self.lane.tag, self.loud);
@@ -421,15 +478,7 @@ impl Real {
             },
             ahead: on_stop == OnStop::EndWait && (holds(LOCK) || holds(LANDING)),
         };
-        w.hold_any(
-            locks,
-            &pid,
-            &Step {
-                who: &self.lane.who,
-                what,
-                next,
-            },
-        )
+        w.hold_any_until(locks, &pid, step, cancel)
     }
 
     pub(crate) fn words(&self, folder: &str, name: &str) -> Option<String> {
@@ -1590,10 +1639,14 @@ impl ShipRelease for Real {
         checks: &Checks,
         steps: Steps,
         wait: SlotWait,
+        cancel: &dyn Fn() -> bool,
     ) -> Option<(CargoEnd, String)> {
         let log = self.log_of(steps.log(), sha);
+        if cancel() {
+            return Some((CargoEnd::Cancelled, log));
+        }
         self.fix_tree(sha)
-            .then(|| (self.run_cargo(sha, &log, checks, steps, wait), log))
+            .then(|| (self.run_cargo(sha, &log, checks, steps, wait, cancel), log))
     }
 
     fn flight(&self, folder: &str) -> Option<Flight> {
@@ -1719,9 +1772,9 @@ impl ShipWorld for Real {
     }
 
     fn cargo(&self, sha: &str, log: &str, checks: &Checks, steps: Steps) -> Vec<String> {
-        match self.run_cargo(sha, log, checks, steps, SlotWait::Block) {
+        match self.run_cargo(sha, log, checks, steps, SlotWait::Block, &|| false) {
             CargoEnd::Ran(bad) => bad,
-            CargoEnd::Skipped => vec![],
+            CargoEnd::Skipped | CargoEnd::Cancelled => vec![],
         }
     }
 

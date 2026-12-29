@@ -1,5 +1,5 @@
 use super::cargo::{Cargo, CargoEnd, Checks, Skills, SlotWait, BOARD_CRATE, CARGO_MISSING};
-use super::cicheck::{CiCheck, CiOutcome};
+use super::cicheck::{CiCheck, CiOutcome, RunCancelled};
 use super::clock::Clock;
 use super::devchecks::{CheckParts, DevEnd};
 use super::flight::Flight;
@@ -210,18 +210,48 @@ impl Push {
         checks: &Checks,
         wait: SlotWait,
     ) -> Result<QuickEnd, Option<Broke>> {
-        if cloud.quick_checked(sha) || !Steps::Quick.any(checks) {
-            return Ok(QuickEnd::Passed);
+        Self::quick_checked_until(clock, cloud, release, sha, checks, wait, &|| false)
+            .unwrap_or(Ok(QuickEnd::Skipped))
+    }
+
+    pub(super) fn quick_checked_until(
+        clock: &dyn Clock,
+        cloud: &dyn CloudChecks,
+        release: &dyn ShipRelease,
+        sha: &str,
+        checks: &Checks,
+        wait: SlotWait,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Result<QuickEnd, Option<Broke>>, RunCancelled> {
+        if cancel() {
+            return Err(RunCancelled);
         }
-        let (end, log) = Self::cargo_here(clock, release, sha, checks, Steps::Quick, wait)?;
+        if cloud.quick_checked(sha) || !Steps::Quick.any(checks) {
+            return Ok(Ok(QuickEnd::Passed));
+        }
+        let (end, log) = match Self::cargo_here_until(
+            clock,
+            release,
+            sha,
+            checks,
+            Steps::Quick,
+            wait,
+            cancel,
+        )? {
+            Ok(ran) => ran,
+            Err(broke) => return Ok(Err(broke)),
+        };
         match end {
-            CargoEnd::Skipped => Ok(QuickEnd::Skipped),
+            CargoEnd::Cancelled => Err(RunCancelled),
+            CargoEnd::Skipped => Ok(Ok(QuickEnd::Skipped)),
             CargoEnd::Ran(bad) => {
-                Self::verdict(release, sha, checks.clone(), bad, log)?;
+                if let Err(broke) = Self::verdict(release, sha, checks.clone(), bad, log) {
+                    return Ok(Err(broke));
+                }
                 if checks.skip_quick.is_empty() {
                     cloud.note_quick_checked(sha);
                 }
-                Ok(QuickEnd::Passed)
+                Ok(Ok(QuickEnd::Passed))
             }
         }
     }
@@ -232,14 +262,38 @@ impl Push {
         sha: &str,
         checks: &Checks,
     ) -> Result<(), Option<Broke>> {
-        if !Steps::Fmt.any(checks) {
-            return Ok(());
+        Self::fmt_checked_until(clock, release, sha, checks, &|| false).unwrap_or(Ok(()))
+    }
+
+    pub(super) fn fmt_checked_until(
+        clock: &dyn Clock,
+        release: &dyn ShipRelease,
+        sha: &str,
+        checks: &Checks,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Result<(), Option<Broke>>, RunCancelled> {
+        if cancel() {
+            return Err(RunCancelled);
         }
-        let (end, log) =
-            Self::cargo_here(clock, release, sha, checks, Steps::Fmt, SlotWait::Block)?;
+        if !Steps::Fmt.any(checks) {
+            return Ok(Ok(()));
+        }
+        let (end, log) = match Self::cargo_here_until(
+            clock,
+            release,
+            sha,
+            checks,
+            Steps::Fmt,
+            SlotWait::Block,
+            cancel,
+        )? {
+            Ok(ran) => ran,
+            Err(broke) => return Ok(Err(broke)),
+        };
         match end {
-            CargoEnd::Skipped => Ok(()),
-            CargoEnd::Ran(bad) => Self::verdict(release, sha, checks.clone(), bad, log),
+            CargoEnd::Cancelled => Err(RunCancelled),
+            CargoEnd::Skipped => Ok(Ok(())),
+            CargoEnd::Ran(bad) => Ok(Self::verdict(release, sha, checks.clone(), bad, log)),
         }
     }
 
@@ -293,7 +347,7 @@ impl Push {
                 }
                 match Self::cargo_here(clock, release, sha, &checks, here, SlotWait::Block)? {
                     (CargoEnd::Ran(bad), log) => (bad, log),
-                    (CargoEnd::Skipped, _) => return Ok(()),
+                    (CargoEnd::Skipped | CargoEnd::Cancelled, _) => return Ok(()),
                 }
             }
         };
@@ -336,31 +390,50 @@ impl Push {
         steps: Steps,
         wait: SlotWait,
     ) -> Result<(CargoEnd, String), Option<Broke>> {
+        Self::cargo_here_until(clock, release, sha, checks, steps, wait, &|| false)
+            .unwrap_or_else(|_| Ok((CargoEnd::Cancelled, String::new())))
+    }
+
+    fn cargo_here_until(
+        clock: &dyn Clock,
+        release: &dyn ShipRelease,
+        sha: &str,
+        checks: &Checks,
+        steps: Steps,
+        wait: SlotWait,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Result<(CargoEnd, String), Option<Broke>>, RunCancelled> {
         crate::standing::update_current(|s, now| {
             s.set_check(crate::standing::CheckKind::Cargo, now);
         });
         loop {
-            let Some((end, log)) = release.cargo_steps(sha, checks, steps, wait) else {
+            if cancel() {
+                return Err(RunCancelled);
+            }
+            let Some((end, log)) = release.cargo_steps(sha, checks, steps, wait, cancel) else {
                 release.say(&format!(
                     "  the fix folder could not be put at {} for cargo: stopping",
                     short(sha)
                 ));
-                return Err(None);
+                return Ok(Err(None));
             };
-            let CargoEnd::Ran(bad) = end else {
-                return Ok((CargoEnd::Skipped, log));
-            };
-            if bad.first().is_some_and(|step| step == CARGO_MISSING) {
-                release.say(&format!(
-                    "  cargo is not installed for {}: stopping",
-                    short(sha)
-                ));
-                return Err(None);
+            match end {
+                CargoEnd::Cancelled => return Err(RunCancelled),
+                CargoEnd::Skipped => return Ok(Ok((CargoEnd::Skipped, log))),
+                CargoEnd::Ran(bad) => {
+                    if bad.first().is_some_and(|step| step == CARGO_MISSING) {
+                        release.say(&format!(
+                            "  cargo is not installed for {}: stopping",
+                            short(sha)
+                        ));
+                        return Ok(Err(None));
+                    }
+                    if !Cargo::no_room(&bad) {
+                        return Ok(Ok((CargoEnd::Ran(bad), log)));
+                    }
+                    wait_for_room(clock, release, sha);
+                }
             }
-            if !Cargo::no_room(&bad) {
-                return Ok((CargoEnd::Ran(bad), log));
-            }
-            wait_for_room(clock, release, sha);
         }
     }
 
