@@ -1,9 +1,9 @@
-use crate::away::{Away, MODES};
+use crate::away::{Away, DevMode, MODES};
 use crate::cmds::devhome::DevHome;
 use crate::error::Error;
 use std::path::Path;
 
-pub const USAGE: &str = "usage: mode [normal|away]";
+pub const USAGE: &str = "usage: mode [normal|auto|away]";
 
 pub struct Mode<'a> {
     tools: &'a Path,
@@ -27,11 +27,14 @@ impl<'a> Mode<'a> {
     }
 
     fn show(&self, away: &Away) -> String {
-        if !away.is_away() {
-            return "mode: normal".into();
+        match away.dev_mode() {
+            DevMode::Normal => "mode: normal".into(),
+            DevMode::Auto => "mode: auto".into(),
+            DevMode::Away => {
+                let notes = DevHome::of(self.tools).join("topics/away.md");
+                let lines = std::fs::read_to_string(&notes).map_or(0, |text| text.lines().count());
+                format!("mode: away\naway notes: {} ({lines} lines); read the newest section back when the mode goes back to normal", notes.display())
+            }
         }
-        let notes = DevHome::of(self.tools).join("topics/away.md");
-        let lines = std::fs::read_to_string(&notes).map_or(0, |text| text.lines().count());
-        format!("mode: away\naway notes: {} ({lines} lines); read the newest section back when the mode goes back to normal", notes.display())
     }
 }

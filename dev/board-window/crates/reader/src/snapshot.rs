@@ -1,3 +1,4 @@
+use crate::away::DevMode;
 use crate::control::worker::LaneWorker;
 use crate::loops::digs::Dig;
 use crate::reader::done::LaneDone;
@@ -154,7 +155,7 @@ pub struct Snapshot {
     pub digs: Arc<Option<Vec<Dig>>>,
     pub settle_flag: Option<SystemTime>,
     pub load_limit: Option<f32>,
-    pub away: bool,
+    pub dev_mode: DevMode,
     pub board_update: Arc<BoardUpdate>,
 }
 
@@ -400,7 +401,7 @@ impl Snapshot {
             digs: Arc::new(None),
             settle_flag: None,
             load_limit: None,
-            away: false,
+            dev_mode: DevMode::Normal,
             board_update: Arc::new(BoardUpdate::default()),
         }
     }
@@ -511,7 +512,11 @@ impl Snapshot {
             digs: Arc::new(digs),
             settle_flag,
             load_limit: None,
-            away: r["away"].as_bool().unwrap_or(false),
+            dev_mode: match r["dev_mode"].as_str() {
+                Some(raw) => DevMode::parse(raw),
+                None if r["away"].as_bool().unwrap_or(false) => DevMode::Away,
+                None => DevMode::Normal,
+            },
             board_update: Arc::new(typed(r, "board_update")),
         }
     }
@@ -568,7 +573,7 @@ impl Snapshot {
             && self.has_pace == other.has_pace
             && self.settle_flag == other.settle_flag
             && self.load_limit.map(f32::to_bits) == other.load_limit.map(f32::to_bits)
-            && self.away == other.away
+            && self.dev_mode == other.dev_mode
             && same_arc(&self.board_update, &other.board_update)
             && same_arc(&self.holds, &other.holds)
             && same_arc(&self.settings, &other.settings)

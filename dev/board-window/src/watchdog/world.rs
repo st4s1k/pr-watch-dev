@@ -296,7 +296,7 @@ impl Sessions for Real {
     }
 
     fn away_mode(&self) -> bool {
-        crate::away::Away::here().mode().is_some()
+        crate::away::Away::here().is_away()
     }
 
     fn claude_has_room(&self) -> bool {

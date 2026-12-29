@@ -269,8 +269,11 @@ pub fn state_word(state: &str) -> &str {
 }
 
 pub fn mode_line(mode: &str, topics: &Path) -> String {
+    if mode == "auto" {
+        return "Dev mode: auto. Decide every reversible choice alone (state pick, reason, downside, then act); ask no quiz and no open question. Stop only on destructive actions or settled DECISIONS reversals. Do not write away.md.".to_string();
+    }
     let topics = topics.display();
-    format!("Dev mode: {mode}. notes → {topics}/away.md. blocker → new topic in {topics}/, raised when mode back to normal; no quiz, no push.")
+    format!("Dev mode: {mode}. Decide every reversible choice alone (state pick, reason, downside, then act); ask no quiz and no open prose question. notes → {topics}/away.md. blocker → new topic in {topics}/, raised when mode back to normal; no push.")
 }
 
 const RECAP_LINE: &str =
@@ -279,7 +282,7 @@ const RECAP_LINE: &str =
 pub fn mode_note(now: Option<&str>, told: Option<&str>, topics: &Path) -> Option<String> {
     match (now, told) {
         (Some(mode), _) => Some(mode_line(mode, topics)),
-        (None, Some(_)) => Some(RECAP_LINE.to_string()),
-        (None, None) => None,
+        (None, Some(was)) if was != "auto" => Some(RECAP_LINE.to_string()),
+        (None, _) => None,
     }
 }

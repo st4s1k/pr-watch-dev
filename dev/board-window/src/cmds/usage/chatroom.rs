@@ -84,17 +84,18 @@ impl ChatRoom {
         let home = DevHome::of(tools);
         let told_file = home.join("state/chat-mode-told");
         let told = std::fs::read_to_string(&told_file).ok();
-        let now = crate::away::Away::here().mode();
+        let away = crate::away::Away::here();
+        let now = away.mode();
         let note = crate::topics::mode_note(
             now.as_deref(),
             told.as_deref().map(str::trim).filter(|t| !t.is_empty()),
             &home.join("topics"),
         );
-        match &now {
-            Some(_) => {
+        match away.dev_mode() {
+            crate::away::DevMode::Away => {
                 let _ = std::fs::write(&told_file, "away");
             }
-            None => {
+            crate::away::DevMode::Auto | crate::away::DevMode::Normal => {
                 let _ = std::fs::remove_file(&told_file);
             }
         }

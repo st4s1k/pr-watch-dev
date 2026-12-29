@@ -361,7 +361,7 @@ impl DigWorld for Real {
     }
 
     fn is_away(&mut self) -> bool {
-        Away::here().is_away()
+        Away::here().decides_alone()
     }
 
     fn run(&mut self, d: &Dig) -> End {
@@ -430,7 +430,14 @@ impl DigWorld for Real {
                         "auto-settle reported {id} but no queued item was found"
                     ));
                 }
-                apply_settled_topic(&self.tools, &d.topic, &id, tracks, away, &summary);
+                apply_settled_topic(
+                    &self.tools,
+                    &d.topic,
+                    &id,
+                    tracks,
+                    away && Away::here().is_away(),
+                    &summary,
+                );
                 SettleOutcome::Settled { id }
             }
         }

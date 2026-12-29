@@ -197,3 +197,72 @@ fn no_room_says_no_item_agent_fits() {
         "{said}"
     );
 }
+
+#[test]
+fn auto_mode_carries_auto_line_and_triggers_no_away_recap() {
+    let h = hook::Home::new("auto-mode");
+    h.mode("auto");
+    let said = h.prompt("pr-watch-dev");
+    assert!(said.contains("Dev mode: auto."), "{said}");
+    assert!(said.contains("ask no quiz and no open question"), "{said}");
+    assert!(said.contains("Do not write away.md"), "{said}");
+    h.mode("normal");
+    assert_eq!(h.prompt("pr-watch-dev"), "");
+}
+
+#[test]
+fn topics_mode_note_skips_recap_after_auto_and_keeps_recap_after_away() {
+    let topics = std::path::Path::new("/tmp/topics");
+    let auto = prw_dev::topics::mode_note(Some("auto"), None, topics).unwrap();
+    assert!(auto.contains("Dev mode: auto."));
+    assert!(auto.contains("Do not write away.md"));
+    assert_eq!(prw_dev::topics::mode_note(None, Some("auto"), topics), None);
+
+    let away = prw_dev::topics::mode_note(Some("away"), None, topics).unwrap();
+    assert!(away.contains("Dev mode: away."));
+    assert!(away.contains("no open prose question"));
+    let recap = prw_dev::topics::mode_note(None, Some("away"), topics).unwrap();
+    assert!(recap.contains(RECAP_WORDS));
+}
+
+#[test]
+fn mode_command_handles_normal_auto_away_and_invalid() {
+    let h = hook::Home::new("mode-cmd");
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_prw-dev"))
+            .arg("run")
+            .arg("mode")
+            .args(args)
+            .env("HOME", h.0.as_path())
+            .env("PR_WATCH_TOOLS", h.0.join("dev"))
+            .env_remove("PR_WATCH_DEV_HOME")
+            .output()
+            .unwrap()
+    };
+    let out = run(&["auto"]);
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "mode: auto");
+
+    let show_auto = run(&[]);
+    assert!(show_auto.status.success());
+    let text = String::from_utf8_lossy(&show_auto.stdout);
+    assert_eq!(text.trim(), "mode: auto");
+    assert!(!text.contains("away notes:"));
+
+    let out = run(&["away"]);
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "mode: away");
+
+    let show_away = run(&[]);
+    assert!(show_away.status.success());
+    let text = String::from_utf8_lossy(&show_away.stdout);
+    assert!(text.contains("mode: away"));
+    assert!(text.contains("away notes:"));
+
+    let out = run(&["normal"]);
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "mode: normal");
+
+    let bad = run(&["bogus"]);
+    assert!(!bad.status.success());
+}

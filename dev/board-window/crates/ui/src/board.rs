@@ -295,18 +295,18 @@ impl Board {
         &self.snap
     }
 
-    pub fn toggle_away(&mut self, ctx: &egui::Context) {
-        let next = !self.snap.away;
+    pub fn cycle_mode(&mut self, ctx: &egui::Context) {
+        self.set_dev_mode(ctx, self.snap.dev_mode.next());
+    }
+
+    pub fn set_dev_mode(&mut self, ctx: &egui::Context, next: crate::away::DevMode) {
         let away = match &self.away_file {
             Some(file) => crate::away::Away { file: file.clone() },
             None => crate::away::Away::here(),
         };
-        if away
-            .set_mode(crate::modebutton::ModeButton::label(next))
-            .is_ok()
-        {
-            Arc::make_mut(&mut self.base).away = next;
-            Arc::make_mut(&mut self.snap).away = next;
+        if away.set_mode(next.word()).is_ok() {
+            Arc::make_mut(&mut self.base).dev_mode = next;
+            Arc::make_mut(&mut self.snap).dev_mode = next;
             ctx.request_repaint();
         }
     }

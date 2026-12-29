@@ -121,6 +121,7 @@ fn the_header_has_no_update_item_and_keeps_the_other_items_in_order() {
         let mut row = vec![status];
         if let Some(mode) = h
             .query_by_label("normal")
+            .or_else(|| h.query_by_label("auto"))
             .or_else(|| h.query_by_label("away"))
         {
             row.push(mode.rect());

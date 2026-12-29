@@ -5,7 +5,9 @@ section: how-we-build
 state: in force
 ---
 
-# One away mode for the dev chat, and no quiz while away (2026-11-14).
+# Three dev chat modes: normal, auto, and away (2026-12-29).
+
+Was: One away mode for the dev chat, and no quiz while away (2026-11-14).
 
 The modes are Normal and Away. Away covers any
 absence, day or night. While away the dev chat fixes what can be undone. A blocker becomes a topic, raised when the
@@ -18,3 +20,4 @@ the hotspot by itself, and a dropped hotspot is a pause for the runners. Why: th
 Then (2026-11-14 04:08): the band writes the two modes in lowercase, normal and away, as the commands do. Why: the
 maintainer asked for lowercase mode names.
 Then (2026-12-01): nothing goes to the dev chat any more, and `watch.sh` goes for good. Each fact shows on its own devboard card. See DECISIONS "The devboard needs no chat".
+Then (2026-12-29): add auto beside normal and away. In auto, the dev chat decides reversible choices alone, with no quiz and no open question. Auto writes no away notes and keeps phone notifications on. Both auto and away forbid open prose questions and quizzes. Why: the maintainer wanted an autonomous mode while present without using away mode.

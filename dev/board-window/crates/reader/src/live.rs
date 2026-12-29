@@ -227,7 +227,7 @@ fn read_from_built(
         let settle_flag = crate::settle::flag_modified(tools);
         let mut snap = Snapshot::from_read(&read, topics, digs, settle_flag);
         snap.load_limit = load_limit();
-        snap.away = crate::away::Away::here().is_away();
+        snap.dev_mode = crate::away::Away::here().dev_mode();
         if built.is_some() {
             let procs = moment.table.as_deref().unwrap_or(&[]);
             snap.board_update = Arc::new(crate::whatsnew::status(tools, built, procs, binary));

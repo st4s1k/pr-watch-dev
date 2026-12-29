@@ -486,7 +486,7 @@ It also fails when a line's section, its **(Retired …)** mark and its file's `
 - **[The developer edition: the app built with a `dev` feature docks the devboard's cards as panes, and runs from the last good release (2026-11-21).](decisions/the-developer-edition-the-app-built-with-a-dev.md)** — 2026-11-21
 - **[Status in the devboard's header (2026-10-31).](decisions/status-in-the-devboards-header.md)** — 2026-10-31
 - **[The dev tools' loops leave tmux with their move to Rust; PR Watch's sessions keep it for now (2026-10-31).](decisions/the-dev-tools-loops-leave-tmux-with-their-move-to.md)** — 2026-10-31
-- **[One away mode for the dev chat, and no quiz while away (2026-11-14).](decisions/one-away-mode-for-the-dev-chat-and-no-quiz-while.md)** — 2026-11-14
+- **[Three dev chat modes: normal, auto, and away (2026-12-29).](decisions/one-away-mode-for-the-dev-chat-and-no-quiz-while.md)** — 2026-11-14
 - **[The devboard needs no chat: every fact shows on its own card, nothing is sent to a chat, digs are jobs, and any chat in this checkout may ask a quiz (2026-12-01).](decisions/the-devboard-needs-no-chat-every-fact-shows-on-its.md)** — 2026-12-01
 - **[The week chart's hover line (2026-10-31, 2026-11-02).](decisions/the-week-charts-hover-line-2026-10-31-2026-11-02.md)** — 2026-10-31
 - **[A runner's session row says where it runs and on which model (2026-10-31).](decisions/a-runners-session-row-says-where-it-runs-and-on.md)** — 2026-10-31
