@@ -8,6 +8,8 @@ pub const SSH_USER: &str = "prw";
 pub const SSH_BIN: &str = "/usr/bin/ssh";
 pub const SSH_KEYGEN_BIN: &str = "/usr/bin/ssh-keygen";
 pub const SSH_DIR_NAME: &str = "gcp-ssh";
+pub const SSH_READY_TRIES: u32 = 20;
+pub const SSH_READY_POLL_SECS: u64 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshPaths {
@@ -149,6 +151,48 @@ impl SystemSsh {
                 String::from_utf8_lossy(&out.stderr).trim().to_string(),
             ))
         }
+    }
+
+    pub fn wait_ready(
+        ssh: &dyn SshTransport,
+        paths: &SshPaths,
+        ip: &str,
+        sleep: &dyn Fn(u64),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<(), GcpError> {
+        let mut last_err = String::new();
+        for attempt in 0..SSH_READY_TRIES {
+            if stop() {
+                return Err(GcpError::Preempted(
+                    "check cancelled while waiting for SSH".to_string(),
+                ));
+            }
+            match ssh.exec(paths, ip, "true") {
+                Ok(out) if out.status == 0 => return Ok(()),
+                Ok(out) => {
+                    let detail = out.stderr.trim();
+                    last_err = if detail.is_empty() {
+                        format!("exit {}", out.status)
+                    } else {
+                        detail.to_string()
+                    };
+                }
+                Err(err) => {
+                    last_err = err.to_string();
+                }
+            }
+            if attempt + 1 < SSH_READY_TRIES {
+                if stop() {
+                    return Err(GcpError::Preempted(
+                        "check cancelled while waiting for SSH".to_string(),
+                    ));
+                }
+                sleep(SSH_READY_POLL_SECS);
+            }
+        }
+        Err(GcpError::Ssh(format!(
+            "GCP VM SSH on {ip} did not become ready in time ({last_err})"
+        )))
     }
 }
 

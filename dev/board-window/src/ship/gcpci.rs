@@ -160,7 +160,7 @@ impl GcpCi {
         let mut steps: Vec<String> = vec![
             format!("touch {REMOTE_HEARTBEAT}"),
             format!("trap 'touch {REMOTE_HEARTBEAT}; rm -rf {run_dir}' EXIT"),
-            format!("export PATH=\"$HOME/.cargo/bin:{REMOTE_STUBS_DIR}:$PATH\""),
+            format!("export PATH=\"$HOME/.cargo/bin:$PATH:{REMOTE_STUBS_DIR}\""),
             format!(
                 "if ! cargo fmt --version >/dev/null 2>&1 || ! cargo clippy --version >/dev/null 2>&1 || ! cargo nextest --version >/dev/null 2>&1; then echo 'GCP VM toolchain still provisioning' >&2; exit {PROVISIONING_EXIT}; fi"
             ),
@@ -175,7 +175,7 @@ impl GcpCi {
             "export TMPDIR=/dev/shm".to_string(),
             "export CC_x86_64_pc_windows_msvc=/usr/bin/true".to_string(),
             "export CXX_x86_64_pc_windows_msvc=/usr/bin/true".to_string(),
-            format!("export AR_x86_64_pc_windows_msvc={REMOTE_STUBS_DIR}/ar"),
+            format!("export AR_x86_64_pc_windows_msvc={REMOTE_STUBS_DIR}/win-ar"),
         ]);
         match kind {
             RepoKind::App => {
@@ -286,6 +286,9 @@ impl GcpCi {
             if info.status == VmStatus::Running {
                 if let Some(ip) = info.external_ip.clone() {
                     pin_host_key(env, client, &cfg, &paths, &ip, &mut state)?;
+                    SystemSsh::wait_ready(ssh, &paths, &ip, &|secs| env.sleep(secs), &|| {
+                        stop() || env.stopped()
+                    })?;
                     state.status = VmStatus::Running;
                     state.external_ip = Some(ip.clone());
                     if state.started_at_ts.is_none() {

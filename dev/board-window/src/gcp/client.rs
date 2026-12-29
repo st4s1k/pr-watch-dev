@@ -22,7 +22,9 @@ pub const REMOTE_REPO_DEV: &str = "/var/lib/prw-check/pr-watch-dev.git";
 pub fn stubs_setup_snippet() -> String {
     format!(
         "mkdir -p {REMOTE_STUBS_DIR}\n\
-         if [ ! -x {REMOTE_STUBS_DIR}/ar ]; then printf '#!/bin/sh\\nfor a in \"$@\"; do case \"$a\" in -out:*) : > \"${{a#-out:}}\" ;; esac; done\\nexit 0\\n' > {REMOTE_STUBS_DIR}/ar && chmod +x {REMOTE_STUBS_DIR}/ar; fi\n\
+         rm -f {REMOTE_STUBS_DIR}/ar\n\
+         for d in {REMOTE_TARGET_DIR}/debug/build/libsqlite3-sys-*; do if [ -d \"$d\" ] && [ ! -s \"$d/out/libsqlite3.a\" ]; then rm -rf \"$d\"; fi; done\n\
+         if [ ! -x {REMOTE_STUBS_DIR}/win-ar ]; then printf '#!/bin/sh\\nfor a in \"$@\"; do case \"$a\" in -out:*) : > \"${{a#-out:}}\" ;; esac; done\\nexit 0\\n' > {REMOTE_STUBS_DIR}/win-ar && chmod +x {REMOTE_STUBS_DIR}/win-ar; fi\n\
          if [ ! -x {REMOTE_STUBS_DIR}/claude ]; then printf '#!/bin/sh\\nexit 0\\n' > {REMOTE_STUBS_DIR}/claude && chmod +x {REMOTE_STUBS_DIR}/claude; fi\n\
          if [ ! -x {REMOTE_STUBS_DIR}/agy ]; then printf '#!/bin/sh\\necho \"stub\"\\nexit 0\\n' > {REMOTE_STUBS_DIR}/agy && chmod +x {REMOTE_STUBS_DIR}/agy; fi"
     )
@@ -209,7 +211,8 @@ git config --global user.email prw-check@example.invalid
 '
 
 mkdir -p {REMOTE_STUBS_DIR}
-cat >{REMOTE_STUBS_DIR}/ar <<'EOF'
+rm -f {REMOTE_STUBS_DIR}/ar
+cat >{REMOTE_STUBS_DIR}/win-ar <<'EOF'
 #!/bin/sh
 for a in "$@"; do case "$a" in -out:*) : > "${{a#-out:}}" ;; esac; done
 exit 0
@@ -223,7 +226,7 @@ cat >{REMOTE_STUBS_DIR}/agy <<'EOF'
 echo "stub"
 exit 0
 EOF
-chmod +x {REMOTE_STUBS_DIR}/ar {REMOTE_STUBS_DIR}/claude {REMOTE_STUBS_DIR}/agy
+chmod +x {REMOTE_STUBS_DIR}/win-ar {REMOTE_STUBS_DIR}/claude {REMOTE_STUBS_DIR}/agy
 chown -R {SSH_USER}:{SSH_USER} {REMOTE_STUBS_DIR}
 
 cat >/usr/local/bin/prw-idle-poweroff.sh <<'EOF'

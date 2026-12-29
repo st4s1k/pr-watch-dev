@@ -7,9 +7,10 @@ use prw_dev::gcp::GcpError;
 use prw_dev::ship::cicheck::CiOutcome;
 use prw_dev::ship::gcpci::{GcpCi, GcpCiEnv, RepoKind};
 use prw_dev::watchdog::gcpidle::{GcpIdle, GcpIdleWorld};
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -94,6 +95,7 @@ impl GcpClient for FakeGcpClient {
 
 struct FakeSsh {
     result: Mutex<Result<SshOutput, String>>,
+    probe_results: Mutex<VecDeque<Result<SshOutput, String>>>,
     commands: Mutex<Vec<String>>,
     stdin_seen: Mutex<Vec<Vec<u8>>>,
 }
@@ -106,6 +108,7 @@ impl FakeSsh {
                 stdout: stdout.to_string(),
                 stderr: stderr.to_string(),
             })),
+            probe_results: Mutex::new(VecDeque::new()),
             commands: Mutex::new(Vec::new()),
             stdin_seen: Mutex::new(Vec::new()),
         }
@@ -114,9 +117,15 @@ impl FakeSsh {
     fn err(why: &str) -> Self {
         Self {
             result: Mutex::new(Err(why.to_string())),
+            probe_results: Mutex::new(VecDeque::new()),
             commands: Mutex::new(Vec::new()),
             stdin_seen: Mutex::new(Vec::new()),
         }
+    }
+
+    fn with_probes(self, probes: Vec<Result<SshOutput, String>>) -> Self {
+        *self.probe_results.lock().unwrap() = probes.into();
+        self
     }
 }
 
@@ -135,6 +144,20 @@ impl SshTransport for FakeSsh {
         remote_cmd: &str,
     ) -> Result<SshOutput, GcpError> {
         self.commands.lock().unwrap().push(remote_cmd.to_string());
+        if remote_cmd == "true" {
+            if let Some(next) = self.probe_results.lock().unwrap().pop_front() {
+                return next.map_err(GcpError::Ssh);
+            }
+            return match &*self.result.lock().unwrap() {
+                Ok(out) if out.status == 255 => Ok(out.clone()),
+                Ok(_) => Ok(SshOutput {
+                    status: 0,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }),
+                Err(why) => Err(GcpError::Ssh(why.clone())),
+            };
+        }
         match &*self.result.lock().unwrap() {
             Ok(out) => Ok(out.clone()),
             Err(why) => Err(GcpError::Ssh(why.clone())),
@@ -159,6 +182,7 @@ struct FakeCiEnv {
     sibling_sha: String,
     files: Vec<String>,
     now: AtomicI64,
+    sleeps: AtomicUsize,
     pushes: Mutex<Vec<(String, String, String)>>,
     recorded: Mutex<Vec<(String, String)>>,
     said: Mutex<Vec<String>>,
@@ -172,6 +196,7 @@ impl FakeCiEnv {
             sibling_sha: "cafebabe98765432".to_string(),
             files,
             now: AtomicI64::new(now),
+            sleeps: AtomicUsize::new(0),
             pushes: Mutex::new(Vec::new()),
             recorded: Mutex::new(Vec::new()),
             said: Mutex::new(Vec::new()),
@@ -247,7 +272,9 @@ impl GcpCiEnv for FakeCiEnv {
         self.said.lock().unwrap().push(line.to_string());
     }
 
-    fn sleep(&self, _secs: u64) {}
+    fn sleep(&self, _secs: u64) {
+        self.sleeps.fetch_add(1, Ordering::SeqCst);
+    }
 
     fn now(&self) -> i64 {
         self.now.load(Ordering::SeqCst)
@@ -296,7 +323,7 @@ fn gcp_ci_runs_linux_checks_records_checked_ref_on_green_and_reports_failures_on
         env.recorded.lock().unwrap().clone(),
         vec![("abcdef1234567890".to_string(), "tree1234567890".to_string())]
     );
-    let ran_cmd = ssh_ok.commands.lock().unwrap()[0].clone();
+    let ran_cmd = ssh_ok.commands.lock().unwrap().last().unwrap().clone();
     assert!(ran_cmd.contains("cargo fmt --check"));
     assert!(ran_cmd.contains("cargo clippy --target x86_64-pc-windows-msvc"));
     assert!(ran_cmd.contains("cargo nextest run --profile ci --no-fail-fast -p codeguard"));
@@ -633,12 +660,18 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
     assert!(script.contains(
         "trap 'touch /var/lib/prw-check/heartbeat; rm -rf /var/lib/prw-check/work/1234567' EXIT"
     ));
-    assert!(script.contains("/var/lib/prw-check/stubs/ar"));
+    assert!(script.contains("rm -f /var/lib/prw-check/stubs/ar"));
+    assert!(script.contains("/var/lib/prw-check/target/debug/build/libsqlite3-sys-*"));
+    assert!(script.contains("[ ! -s \"$d/out/libsqlite3.a\" ]"));
+    assert!(script.contains("/var/lib/prw-check/stubs/win-ar"));
     assert!(script.contains("/var/lib/prw-check/stubs/claude"));
     assert!(script.contains("/var/lib/prw-check/stubs/agy"));
+    assert!(script.contains("export PATH=\"$HOME/.cargo/bin:$PATH:/var/lib/prw-check/stubs\""));
+    assert!(!script.contains(":/var/lib/prw-check/stubs:$PATH"));
     assert!(script.contains("CC_x86_64_pc_windows_msvc=/usr/bin/true"));
     assert!(script.contains("CXX_x86_64_pc_windows_msvc=/usr/bin/true"));
-    assert!(script.contains("AR_x86_64_pc_windows_msvc=/var/lib/prw-check/stubs/ar"));
+    assert!(script.contains("AR_x86_64_pc_windows_msvc=/var/lib/prw-check/stubs/win-ar"));
+    assert!(!script.contains("AR_x86_64_pc_windows_msvc=/var/lib/prw-check/stubs/ar\n"));
     assert!(script.contains("cargo clippy --lib --bins -- -D warnings"));
     assert!(
         script.contains("cargo clippy --target x86_64-pc-windows-msvc --lib --bins -- -D warnings")
@@ -661,7 +694,15 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
     assert!(remote_script.contains(
         "trap 'touch /var/lib/prw-check/heartbeat; rm -rf /var/lib/prw-check/work/rc-1234567' EXIT"
     ));
+    assert!(remote_script.contains("rm -f /var/lib/prw-check/stubs/ar"));
+    assert!(remote_script.contains("/var/lib/prw-check/target/debug/build/libsqlite3-sys-*"));
+    assert!(remote_script.contains("/var/lib/prw-check/stubs/win-ar"));
+    assert!(
+        remote_script.contains("export PATH=\"$HOME/.cargo/bin:$PATH:/var/lib/prw-check/stubs\"")
+    );
+    assert!(!remote_script.contains(":/var/lib/prw-check/stubs:$PATH"));
     assert!(remote_script.contains("CC_x86_64_pc_windows_msvc=/usr/bin/true"));
+    assert!(remote_script.contains("AR_x86_64_pc_windows_msvc=/var/lib/prw-check/stubs/win-ar"));
     assert!(remote_script.contains("/var/lib/prw-check/stubs"));
     assert!(!remote_script.contains("archive"));
     assert!(remote_script.contains(
@@ -815,7 +856,7 @@ fn gcp_ci_and_remote_cargo_for_dev_push_sibling_pr_watch_and_build_session_host(
             ),
         ]
     );
-    let remote_script = remote_ssh.commands.lock().unwrap()[0].clone();
+    let remote_script = remote_ssh.commands.lock().unwrap().last().unwrap().clone();
     assert!(!remote_script.contains("archive"));
     assert!(remote_script.contains(
         "trap 'touch /var/lib/prw-check/heartbeat; rm -rf /var/lib/prw-check/work/rc-1234567' EXIT"
@@ -865,4 +906,86 @@ fn resolve_app_sha_prefers_origin_main_and_falls_back_to_head() {
     run_git(&["update-ref", "refs/remotes/origin/main", &first]);
     assert_ne!(first, second);
     assert_eq!(GcpCi::resolve_app_sha(&dir).unwrap(), first);
+}
+
+#[test]
+fn gcp_ci_and_remote_cargo_wait_for_ssh_readiness_and_respect_stop() {
+    let dir = temp_dir("ssh-ready");
+    let cfg = GcpVmConfig {
+        enabled: true,
+        project: "prw-test".to_string(),
+        monthly_cap_usd: 80.0,
+        ..GcpVmConfig::default()
+    };
+    cfg.save(&dir).unwrap();
+
+    let env = FakeCiEnv::new(
+        dir.clone(),
+        vec!["crates/core/src/lib.rs".to_string()],
+        1_798_243_200,
+    );
+    let client = FakeGcpClient::running("34.120.2.9");
+    let refused = || {
+        Ok(SshOutput {
+            status: 255,
+            stdout: String::new(),
+            stderr: "ssh: connect to host 34.120.2.9 port 22: Connection refused\n".to_string(),
+        })
+    };
+    let ready = || {
+        Ok(SshOutput {
+            status: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        })
+    };
+    let ssh = FakeSsh::ok(0, "ok\n", "").with_probes(vec![refused(), refused(), ready()]);
+    let (_, ip) = GcpCi::ensure_ready(&env, &client, &ssh, &|| false).unwrap();
+    assert_eq!(ip, "34.120.2.9");
+    assert_eq!(*ssh.commands.lock().unwrap(), vec!["true", "true", "true"]);
+    assert_eq!(env.sleeps.load(Ordering::SeqCst), 2);
+
+    let stop_env = FakeCiEnv::new(
+        dir.clone(),
+        vec!["crates/core/src/lib.rs".to_string()],
+        1_798_243_200,
+    );
+    let stop_ssh = FakeSsh::ok(255, "", "port 22: Connection refused\n");
+    let stop_checks = AtomicUsize::new(0);
+    let cancelled = GcpCi::ensure_ready(&stop_env, &client, &stop_ssh, &|| {
+        stop_checks.fetch_add(1, Ordering::SeqCst) >= 1
+    });
+    assert!(matches!(cancelled, Err(GcpError::Preempted(_))));
+    assert_eq!(stop_ssh.commands.lock().unwrap().len(), 1);
+
+    let exhaust_env = FakeCiEnv::new(
+        dir.clone(),
+        vec!["crates/core/src/lib.rs".to_string()],
+        1_798_243_200,
+    );
+    let exhaust_ssh = FakeSsh::ok(255, "", "port 22: Connection refused\n");
+    let timed_out = GcpCi::ensure_ready(&exhaust_env, &client, &exhaust_ssh, &|| false);
+    assert!(
+        matches!(timed_out, Err(GcpError::Ssh(ref msg)) if msg.contains("Connection refused")),
+        "expected SSH readiness timeout, got {timed_out:?}"
+    );
+    assert!(exhaust_ssh.commands.lock().unwrap().len() > 1);
+
+    let remote_world = FakeRemoteWorld {
+        dir,
+        kind: RepoKind::App,
+        sibling_sha: "cafebabe98765432".to_string(),
+        now: 1_798_243_200,
+        pushes: Mutex::new(Vec::new()),
+        local_calls: Mutex::new(Vec::new()),
+    };
+    let remote_ssh =
+        FakeSsh::ok(0, "remote ok\n", "").with_probes(vec![refused(), refused(), ready()]);
+    let out = RemoteCargo::run(&remote_world, &client, &remote_ssh, &["check".to_string()]);
+    assert!(out.used_remote);
+    assert_eq!(out.code, 0);
+    let cmds = remote_ssh.commands.lock().unwrap().clone();
+    assert_eq!(cmds.len(), 4);
+    assert_eq!(&cmds[..3], &["true", "true", "true"]);
+    assert!(cmds[3].contains("cargo 'check'"));
 }

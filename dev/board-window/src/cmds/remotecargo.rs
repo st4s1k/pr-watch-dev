@@ -72,14 +72,14 @@ impl RemoteCargo {
              {stubs}\n\
              {checkout}\n\
              {apply_patch}\n\
-             export PATH=\"$HOME/.cargo/bin:{REMOTE_STUBS_DIR}:$PATH\"\n\
+             export PATH=\"$HOME/.cargo/bin:$PATH:{REMOTE_STUBS_DIR}\"\n\
              export CARGO_TARGET_DIR={REMOTE_TARGET_DIR}\n\
              export CARGO_INCREMENTAL=0\n\
              export RUSTFLAGS=\"-C link-arg=-fuse-ld=lld\"\n\
              export TMPDIR=/dev/shm\n\
              export CC_x86_64_pc_windows_msvc=/usr/bin/true\n\
              export CXX_x86_64_pc_windows_msvc=/usr/bin/true\n\
-             export AR_x86_64_pc_windows_msvc={REMOTE_STUBS_DIR}/ar\n\
+             export AR_x86_64_pc_windows_msvc={REMOTE_STUBS_DIR}/win-ar\n\
              cargo {quoted_args}"
         )
     }
@@ -122,7 +122,7 @@ impl RemoteCargo {
         let paths = SshPaths::in_state(world.state_dir());
         let _ = ssh.ensure_keypair(&paths)?;
 
-        let ip = ensure_running_ip(world, client, &cfg, &paths, &mut state)?;
+        let ip = ensure_running_ip(world, client, ssh, &cfg, &paths, &mut state)?;
         let sha = world.head_sha()?;
         let patch = world.dirty_patch()?;
         let ssh_cmd = SystemSsh::git_ssh_command(&paths);
@@ -183,6 +183,7 @@ impl RemoteCargo {
 fn ensure_running_ip(
     world: &dyn RemoteCargoWorld,
     client: &dyn GcpClient,
+    ssh: &dyn SshTransport,
     cfg: &GcpVmConfig,
     paths: &SshPaths,
     state: &mut GcpVmState,
@@ -216,6 +217,7 @@ fn ensure_running_ip(
                         SystemSsh::write_known_hosts(&paths.known_hosts, &ip, key)?;
                     }
                 }
+                SystemSsh::wait_ready(ssh, paths, &ip, &|secs| world.sleep(secs), &|| false)?;
                 state.status = VmStatus::Running;
                 state.external_ip = Some(ip.clone());
                 let _ = state.save(world.state_dir());
