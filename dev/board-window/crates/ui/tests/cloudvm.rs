@@ -62,7 +62,7 @@ fn cloud_vm_tab_renders_defaults_status_and_billing_note() {
     common::settle(&mut h);
     assert_eq!(h.state().settings_tab, SettingsTab::CloudVm);
 
-    assert_eq!(h.state().cloud_vm.machine_type, "c3-standard-16");
+    assert_eq!(h.state().cloud_vm.machine_type, "c2d-standard-16");
     assert_eq!(h.state().cloud_vm.zone, "us-central1-a");
     assert_eq!(h.state().cloud_vm.disk_gb, "100");
     assert_eq!(h.state().cloud_vm.idle_minutes, "10");

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 pub const CONFIG_FILE: &str = "gcp-vm-config.json";
 pub const DEFAULT_ZONE: &str = "us-central1-a";
 pub const DEFAULT_INSTANCE_NAME: &str = "prw-linux-check";
-pub const DEFAULT_MACHINE_TYPE: &str = "c3-standard-16";
+pub const DEFAULT_MACHINE_TYPE: &str = "c2d-standard-16";
 pub const DEFAULT_DISK_GB: u32 = 100;
 pub const DEFAULT_IDLE_MINUTES: u32 = 10;
 pub const DEFAULT_MONTHLY_CAP_USD: f64 = 80.0;

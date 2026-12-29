@@ -379,12 +379,13 @@ fn keychain_store_saves_reads_clears_and_writes_no_secret_to_disk() {
 
 #[test]
 fn gce_create_payload_and_firewall_enforce_security_spot_and_startup_timer() {
+    assert_eq!(GcpVmConfig::default().machine_type, "c2d-standard-16");
     let cfg = GcpVmConfig {
         enabled: true,
         project: "my-prw-project".to_string(),
         zone: "us-central1-a".to_string(),
         instance_name: "prw-linux-check".to_string(),
-        machine_type: "c3-standard-16".to_string(),
+        machine_type: "c2d-standard-16".to_string(),
         spot: true,
         disk_gb: 100,
         idle_minutes: 10,
