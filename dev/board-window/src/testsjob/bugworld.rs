@@ -13,7 +13,7 @@ use jiff::Zoned;
 use std::fs;
 use std::io::Write;
 
-const QUEUES: [&str; 3] = ["app", "bugs", "tests"];
+const QUEUES: [&str; 4] = ["app", "bugs", "tests", "tools"];
 
 pub struct Bugs<'a>(pub &'a Ship);
 

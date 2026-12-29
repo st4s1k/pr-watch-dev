@@ -416,6 +416,13 @@ impl Cargo<'_> {
         format!("package(={package}) & (test(={}){bin})", rest.join("::"))
     }
 
+    pub fn is_dev_test(name: &str) -> bool {
+        let package = name.split("::").next();
+        PACKAGE_MANIFESTS
+            .iter()
+            .any(|(known, _)| Some(*known) == package)
+    }
+
     pub fn alone_of(name: &str) -> String {
         let package = name.split("::").next();
         let manifest = PACKAGE_MANIFESTS

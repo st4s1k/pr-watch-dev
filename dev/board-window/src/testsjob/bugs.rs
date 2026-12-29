@@ -13,6 +13,7 @@ pub const MOST_BUGS: usize = 8;
 pub const RERAN_RED: &str = "fails in the rerun too";
 pub const ONE_RUN: &str = "failed in one GitHub Actions run, with no rerun";
 const LANE: &str = "tests";
+const TOOLS_LANE: &str = "tools";
 const FIRST_TESTS: usize = 5;
 const KIND_CHARS: usize = 80;
 
@@ -158,9 +159,26 @@ impl Failed {
         }
     }
 
+    pub fn lane_of(test: &str) -> &'static str {
+        if Cargo::is_dev_test(test) {
+            TOOLS_LANE
+        } else {
+            LANE
+        }
+    }
+
     pub fn family_item(sha: &str, at: &str, all: &[Failed]) -> Item {
+        Self::family_item_for(sha, at, all, false)
+    }
+
+    fn family_item_for(sha: &str, at: &str, all: &[Failed], dev_label: bool) -> Item {
         let (n, run) = (all.len(), short(sha));
-        let title = format!("{n} flaky tests in the run of {run} pass every time.");
+        let (kind_word, prefix) = if dev_label {
+            ("flaky dev", "flaky-dev-run")
+        } else {
+            ("flaky", "flaky-run")
+        };
+        let title = format!("{n} {kind_word} tests in the run of {run} pass every time.");
         let mut kinds: Vec<(String, usize)> = vec![];
         for kind in all.iter().map(|f| error_kind(&f.error)) {
             match kinds.iter_mut().find(|known| known.0 == kind) {
@@ -186,7 +204,7 @@ impl Failed {
             first.join("; ")
         );
         Item {
-            name: Item::name_of("flaky-run", &run),
+            name: Item::name_of(prefix, &run),
             title,
             text,
         }
@@ -277,7 +295,7 @@ impl Failed {
             } else {
                 (f.bug_item(tag, &at, found), f.test.clone())
             };
-            let (ok, said) = w.add(&item, LANE);
+            let (ok, said) = w.add(&item, Self::lane_of(&f.test));
             w.say(&format!("  tests {tag}: {what}: {said}"));
             done.push((file, ok));
             if !ok {
@@ -310,14 +328,14 @@ impl Failed {
             flakes.push(f);
         }
         let family = flakes.len() > MOST_BUGS;
-        let mut family_fixed: Vec<Option<String>> = Vec::new();
+        let mut family_entries: Vec<(&Failed, Option<String>)> = Vec::new();
         for f in &flakes {
             let at = Self::now(w);
             let before = Self::flaky_days(&w.flaky_log(), &f.test);
             w.flaky(&format!("{at} {} {}\n", short(sha), f.test));
             let fix = w.fixed_after(&f.test, sha);
             if family {
-                family_fixed.push(fix);
+                family_entries.push((f, fix));
             } else if let Some(fix) = fix {
                 w.say(&format!(
                     "  flaky {}: fixed after this run by {fix}",
@@ -329,23 +347,41 @@ impl Failed {
                 let same_test =
                     !f.test.contains("::") || Self::in_queue(&queue, &Self::alone(&f.test));
                 let queued = same_test && Self::in_queue(&queue, &format!("**{}**", item.title));
-                Self::add_flake(w, JobWords::short_test(&f.test), &item, queued);
+                Self::add_flake(
+                    w,
+                    JobWords::short_test(&f.test),
+                    &item,
+                    Self::lane_of(&f.test),
+                    queued,
+                );
             }
         }
         if family {
-            if family_fixed.iter().all(Option::is_some) {
-                let all: Vec<String> = family_fixed.into_iter().flatten().collect();
-                w.say(&format!(
-                    "  flaky {}: fixed after this run by {}",
-                    short(sha),
-                    Self::unique_fixes(&all).join(", ")
-                ));
-                return;
+            let (dev_entries, app_entries): (Vec<_>, Vec<_>) = family_entries
+                .into_iter()
+                .partition(|(f, _)| Cargo::is_dev_test(&f.test));
+            let mixed = !dev_entries.is_empty() && !app_entries.is_empty();
+            for (entries, lane, dev_label) in
+                [(app_entries, LANE, false), (dev_entries, TOOLS_LANE, mixed)]
+            {
+                if entries.is_empty() {
+                    continue;
+                }
+                if entries.iter().all(|(_, fix)| fix.is_some()) {
+                    let all: Vec<String> = entries.into_iter().filter_map(|(_, f)| f).collect();
+                    w.say(&format!(
+                        "  flaky {}: fixed after this run by {}",
+                        short(sha),
+                        Self::unique_fixes(&all).join(", ")
+                    ));
+                    continue;
+                }
+                let group: Vec<Failed> = entries.into_iter().map(|(f, _)| f.clone()).collect();
+                let at = Self::now(w);
+                let item = Self::family_item_for(sha, &at, &group, dev_label);
+                let queued = Self::in_queue(&w.queue(), &format!("**{}**", item.title));
+                Self::add_flake(w, &short(sha), &item, lane, queued);
             }
-            let at = Self::now(w);
-            let item = Self::family_item(sha, &at, &flakes);
-            let queued = Self::in_queue(&w.queue(), &format!("**{}**", item.title));
-            Self::add_flake(w, &short(sha), &item, queued);
         }
     }
 
@@ -381,11 +417,11 @@ impl Failed {
         out
     }
 
-    fn add_flake(w: &mut dyn BugWorld, name: &str, item: &Item, queued: bool) {
+    fn add_flake(w: &mut dyn BugWorld, name: &str, item: &Item, lane: &str, queued: bool) {
         let said = if queued {
             "already queued".to_string()
         } else {
-            w.add(item, LANE).1
+            w.add(item, lane).1
         };
         w.say(&format!("  flaky {name}: {said}"));
     }

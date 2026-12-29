@@ -842,6 +842,7 @@ fn a_flake_absent_from_origin_main_is_not_queued() {
     );
     assert_eq!(w.added.len(), 1);
     assert_eq!(w.added[0].0, "flaky-existing-test");
+    assert_eq!(w.added[0].1, "tools");
     assert_eq!(
         w.said,
         [
@@ -895,4 +896,122 @@ fn on_main_skips_tests_introduced_only_by_an_unmerged_commit() {
     assert!(!bugs.on_main("prw-dev::all::devsetup::branch_only_test", &branch_sha));
     assert!(bugs.on_main("prw-dev::all::devsetup::branch_only_test", &main_sha));
     assert!(bugs.on_main("prw-dev::all::devsetup::branch_only_test", ""));
+}
+
+#[test]
+fn dev_crate_failures_and_flakes_route_to_tools_and_dedup_against_tools_queue() {
+    use prw_dev::ship::cargo::Cargo;
+
+    for name in [
+        "prw-dev::all::holds::holds_written_by_a_rename_end_a_long_wait",
+        "prw-dev-reader::agy::cached_reads",
+        "prw-dev-ui::board::renders",
+        "ticketboard::all::sync::runs",
+        "prw-cargo-slot::slot::takes",
+    ] {
+        assert!(Cargo::is_dev_test(name), "{name}");
+    }
+    for name in [
+        "prw::testsuite::status::the_x",
+        "prw-window::all::docs::docs_pictures",
+        "ticket-workflow::all::sessions::runs",
+    ] {
+        assert!(!Cargo::is_dev_test(name), "{name}");
+    }
+
+    let mut w = Made::default();
+    Failed::queue_bugs(
+        &mut w,
+        "main abc1234",
+        "abc1234",
+        "/t/suite.log",
+        &[
+            fail("prw-dev::all::holds::first"),
+            fail("ticketboard::all::sync::second"),
+            fail("prw-cargo-slot::slot::third"),
+            fail("prw::testsuite::status::the_x"),
+        ],
+        Found::RerunRed,
+    );
+    let lanes: Vec<(&str, &str)> = w
+        .added
+        .iter()
+        .map(|(name, lane, _)| (name.as_str(), lane.as_str()))
+        .collect();
+    assert_eq!(
+        lanes,
+        [
+            ("bug-prw-dev-all-holds-first", "tools"),
+            ("bug-ticketboard-all-sync-second", "tools"),
+            ("bug-prw-cargo-slot-slot-third", "tools"),
+            ("bug-prw-testsuite-status-the-x", "tests"),
+        ]
+    );
+
+    let mut flakes = Made::default();
+    Failed::queue_flakes(
+        &mut flakes,
+        "abc1234def",
+        &[
+            fail("prw-dev::all::holds::flaky_a"),
+            fail("ticketboard::all::sync::flaky_b"),
+            fail("prw-cargo-slot::slot::flaky_c"),
+            fail("prw::testsuite::status::flaky_app"),
+        ],
+    );
+    assert_eq!(
+        flakes
+            .added
+            .iter()
+            .map(|(_, lane, _)| lane.as_str())
+            .collect::<Vec<_>>(),
+        ["tools", "tools", "tools", "tests"]
+    );
+
+    let mut dev_family = Made::default();
+    let nine_dev: Vec<String> = (0..=MOST_BUGS)
+        .map(|n| fail(&format!("prw-dev::all::m{n}::t_{n}")))
+        .collect();
+    Failed::queue_flakes(&mut dev_family, "abc1234def", &nine_dev);
+    assert_eq!(dev_family.added.len(), 1);
+    assert_eq!(dev_family.added[0].1, "tools");
+
+    let mut mixed_family = Made::default();
+    let mut mixed: Vec<String> = (0..5)
+        .map(|n| fail(&format!("prw::all::app{n}::t_{n}")))
+        .collect();
+    mixed.extend((0..5).map(|n| fail(&format!("prw-dev::all::dev{n}::t_{n}"))));
+    Failed::queue_flakes(&mut mixed_family, "abc1234def", &mixed);
+    assert_eq!(mixed_family.added.len(), 2);
+    assert_eq!(mixed_family.added[0].1, "tests");
+    assert_eq!(mixed_family.added[1].1, "tools");
+    assert!(
+        mixed_family.added[0].2.contains("prw::all::app0::t_0")
+            && !mixed_family.added[0].2.contains("prw-dev::")
+    );
+    assert!(
+        mixed_family.added[1].2.contains("prw-dev::all::dev0::t_0")
+            && !mixed_family.added[1].2.contains("prw::all::")
+    );
+
+    let queueworld::World {
+        tmp: _tmp,
+        origin: _origin,
+        clone: _clone,
+        q,
+    } = queueworld::ready("dedup-tools");
+    let existing = Failed::of(&fail("prw-dev::all::holds::already_here")).bug_item(
+        "main 1111111",
+        AT,
+        Found::RerunRed,
+    );
+    let (ok, said) = prw_dev::cmds::queueadd::add_job(&q, &existing.text, "tools", false);
+    assert!(ok, "{said}");
+    let ship = Ship::on(q, Lane::of("tools", "", "", ""));
+    let mut bugs = Bugs(&ship);
+    let queue_text = bugs.queue();
+    assert!(
+        Failed::matches_text("prw-dev::all::holds::already_here", &queue_text),
+        "BugWorld::queue must include tools items for dedup: {queue_text}"
+    );
 }
