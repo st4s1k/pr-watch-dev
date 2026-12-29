@@ -635,6 +635,29 @@ fn a_long_sleep_poll_is_refused() {
 }
 
 #[test]
+fn agy_sleep_poll_refusal_directs_to_reactive_wakeup_and_prompt_overrides_background_rule() {
+    let denied = Guard::refusal(&agy(
+        "run_command",
+        &json!({"CommandLine": "sleep 100; tail -5 ~/.gemini/antigravity-cli/brain/x/.system_generated/tasks/task-22.log"}),
+    ))
+    .unwrap();
+    assert!(denied.starts_with("sleep-poll:"), "{denied}");
+    assert!(
+        denied.contains("agy wakes you")
+            && !denied.contains("run_in_background")
+            && !denied.contains("/tmp/claude-*"),
+        "{denied}"
+    );
+    let prompt = include_str!("../../runner/prompt-agy.md");
+    assert!(
+        prompt.contains("run_command")
+            && prompt.contains("wakes you")
+            && prompt.contains(".system_generated/tasks/*.log"),
+        "{prompt}"
+    );
+}
+
+#[test]
 fn command_wrappers_paths_and_backslash_prefixes_do_not_bypass_guard() {
     for cmd in [
         r"\git stash pop",

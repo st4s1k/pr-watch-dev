@@ -87,7 +87,10 @@ impl Guard {
             return Some(said);
         }
         match tool.as_str() {
-            "Bash" | "run_command" => bash(text("command").or_else(|| text("CommandLine"))?),
+            "Bash" | "run_command" => bash(
+                text("command").or_else(|| text("CommandLine"))?,
+                tool == "run_command",
+            ),
             "Glob" | "find_by_name" => glob(
                 text("path").or_else(|| text("SearchDirectory"))?,
                 text("pattern").or_else(|| text("Pattern")).unwrap_or(""),
@@ -103,7 +106,7 @@ impl Guard {
     }
 }
 
-fn bash(cmd: &str) -> Option<String> {
+fn bash(cmd: &str, agy: bool) -> Option<String> {
     if cmd.contains("-getairportnetwork") {
         return Some("airport: it says Wi-Fi is off on working Wi-Fi. Use `curl -sS -m 8 -o /dev/null -w \"%{http_code}\" https://<GitHub host>/api/v3/`.".into());
     }
@@ -123,7 +126,11 @@ fn bash(cmd: &str) -> Option<String> {
         return Some("wait-loop: an until or while loop with sleep and no time limit runs until the session ends. Bound it with `timeout 170 zsh -c 'until <check>; do sleep 10; done'`.".into());
     }
     if sleep_poll(cmd) {
-        return Some("sleep-poll: do not poll with sleep >= 30s. Run the slow command with run_in_background: true and end the turn instead of sleeping and tailing /tmp/claude-*.".into());
+        return Some(if agy {
+            "sleep-poll: do not poll with sleep >= 30s. Stop calling tools and end the turn without READY/PARKED; agy wakes you when the background run_command task finishes instead of sleeping and tailing .system_generated/tasks/*.log.".into()
+        } else {
+            "sleep-poll: do not poll with sleep >= 30s. Run the slow command with run_in_background: true and end the turn instead of sleeping and tailing /tmp/claude-*.".into()
+        });
     }
     if GuardShell::queue_edit_bash(&strip_heredocs(cmd)) {
         return Some(queue_edit_message());
