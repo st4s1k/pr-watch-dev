@@ -127,12 +127,16 @@ impl Side {
     }
 
     pub fn log_fold(ui: &mut Ui, b: &mut Board) {
+        Self::log_fold_at(ui, b, "LOG");
+    }
+
+    pub fn log_fold_at(ui: &mut Ui, b: &mut Board, key: &str) {
         let t = theme::tokens(ui.ctx());
         section(
             ui,
             b,
             false,
-            &Head::new("LOG", "Log"),
+            &Head::new(key, "Log"),
             |_, _| {},
             |ui, b| match b.snap.log.as_ref() {
                 Ok(lines) => {

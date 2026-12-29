@@ -98,7 +98,7 @@ impl Jobs {
         };
         if Controls::session(ui, b, key, why.as_deref(), false) {
             match (key, live) {
-                ("tests", _) => b.read_suite(&tag),
+                ("tests", _) => b.read_suite_at("jobs", &tag),
                 (_, Some(live)) => b.open_session("jobs", Target::of_runner(&live)),
                 _ => {}
             }
@@ -140,6 +140,7 @@ impl Jobs {
                 });
         });
         View::under(ui, b, "jobs");
+        crate::lanecmd::LaneCmd::suite_log_at(ui, b, "jobs");
     }
 }
 

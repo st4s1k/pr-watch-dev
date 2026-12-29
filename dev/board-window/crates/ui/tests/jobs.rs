@@ -662,3 +662,44 @@ fn finder_and_optimizer_next_run_reflect_demand_cooldowns_and_deep_read_hover() 
         row(&daily, "optimizer").next
     );
 }
+
+#[test]
+fn clicking_tests_session_in_jobs_pane_opens_and_closes_suite_log_in_jobs() {
+    use prw_dev_ui::panes::{ActivityTab, DevCard};
+    use prw_dev_ui::reader::suitelog::SuiteLog;
+
+    let t = Tools::new("jobs-suite-log");
+    let rows = jobs_of(&t, "2026-11-06T14:00:00", vec![]);
+    let mut r = board_with_jobs(&rows);
+    r["tests_job"] = json!({"Ok": {"state": "Idle", "tag": "v1.2.3", "result": "Passed", "failed": [], "sonar": ""}});
+    let mut b = Board::new(r);
+    b.activity_tab = ActivityTab::Jobs;
+    let mut h = crate::paneswidth::draw_card(DevCard::BuildActivity, 760.0, b);
+
+    let full_suite = h.get_by_label("Full suite").rect();
+    let session_btn = h
+        .query_all(By::new().label("Session").role(Role::Button))
+        .find(|n| (n.rect().center().y - full_suite.center().y).abs() < 8.0)
+        .expect("no Session button on Full suite row");
+    session_btn.click();
+    common::settle(&mut h);
+
+    assert_eq!(h.state().suite_at.as_deref(), Some("jobs"));
+    h.state_mut().suite = Some(Ok(SuiteLog {
+        tag: "v1.2.3".into(),
+        failed: vec![],
+        log: vec!["suite output line 1".into()],
+    }));
+    common::settle(&mut h);
+
+    h.get_by_label("Suite log");
+    h.get_by_label("suite output line 1");
+
+    h.get(By::new().label("Close log").role(Role::Button))
+        .click();
+    common::settle(&mut h);
+
+    assert!(h.state().suite.is_none());
+    assert!(h.state().suite_at.is_none());
+    assert!(h.query_by_label("Suite log").is_none());
+}

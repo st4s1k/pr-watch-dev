@@ -97,6 +97,17 @@ impl LaneCmd {
     }
 
     pub fn suite_log(ui: &mut Ui, b: &mut Board) {
+        Self::suite_log_at(ui, b, "tests");
+    }
+
+    pub fn suite_log_at(ui: &mut Ui, b: &mut Board, at: &str) {
+        let shown_here = match b.suite_at.as_deref() {
+            Some(where_) => where_ == at,
+            None => at == "tests",
+        };
+        if !shown_here {
+            return;
+        }
         let Some(log) = b.suite.as_ref().map(|log| match log {
             Ok(log) => Ok(log.clone()),
             Err(why) => Err(why.to_string()),
@@ -109,14 +120,20 @@ impl LaneCmd {
             .as_ref()
             .as_ref()
             .is_ok_and(|j| j.state == JobState::Running);
+        let key = if at == "jobs" {
+            "JOBS SUITE LOG"
+        } else {
+            "TESTS SUITE LOG"
+        };
         part(
             ui,
             b,
             false,
-            &Head::new("TESTS SUITE LOG", "Suite log").actions_width(Controls::quiet_w()),
+            &Head::new(key, "Suite log").actions_width(Controls::quiet_w()),
             |ui, b| {
                 if Controls::quiet(ui, b, Icon::Cross, "Close log", "tests job", true, vec![]) {
                     b.suite = None;
+                    b.suite_at = None;
                 }
             },
             |ui, b| {

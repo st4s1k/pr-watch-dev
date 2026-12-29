@@ -72,3 +72,59 @@ fn an_error_of_last_week_keeps_its_day_and_month_in_a_narrow_pane() {
         assert_eq!((s.words.as_str(), s.cut), ("5 Dec", false));
     }
 }
+
+#[test]
+fn scrolled_lanes_sticky_pin_does_not_bleed_into_sibling_dev_pane() {
+    use eframe::egui::{self, vec2, Pos2};
+
+    let mut b = Board::new(common::saved());
+    b.folded.remove("TOOLS");
+    let mut h = prw_ui::kit_harness::builder(&prw_ui::theme::SPRING_NIGHT, |_| {})
+        .with_size(vec2(1000.0, 500.0))
+        .with_pixels_per_point(2.0)
+        .with_render_cursor(false)
+        .allow_missing_glyphs()
+        .build_ui_state(
+            |ui, b: &mut Board| {
+                prw_dev_ui::parts::start(ui.ctx());
+                egui::Panel::left("left_lanes")
+                    .exact_size(500.0)
+                    .show(ui, |ui| {
+                        DevCard::Lanes.draw(ui, b);
+                    });
+                egui::CentralPanel::default().show(ui, |ui| {
+                    DevCard::BuildActivity.draw(ui, b);
+                });
+            },
+            b,
+        );
+    common::settle(&mut h);
+
+    let lane_top = common::card(&h, "FEATURES").frame.min.y;
+    h.hover_at(Pos2::new(100.0, 200.0));
+    common::settle(&mut h);
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -(lane_top + 120.0)),
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    for _ in 0..8 {
+        common::settle(&mut h);
+    }
+    assert!(
+        common::card(&h, "FEATURES").frame.min.y < 0.0,
+        "lanes pane did not scroll"
+    );
+
+    let (rects, _) = common::painted(&h);
+    let bled = rects.iter().any(|(r, filled, _)| {
+        *filled
+            && r.min.x >= 499.0
+            && r.min.y <= 5.0
+            && (r.height() - 28.0).abs() < 4.0
+            && r.width() > 400.0
+    });
+    assert!(!bled, "sticky pin bar bled into sibling BuildActivity pane");
+}

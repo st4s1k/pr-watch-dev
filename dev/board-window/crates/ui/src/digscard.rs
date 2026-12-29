@@ -133,8 +133,8 @@ impl DigsCard {
             let shown = live.as_ref().filter(|_| all[at].state == Dig::RUNNING);
             Self::row(ui, b, &all[at], &words, shown);
         }
-        if b.log {
-            Side::log_fold(ui, b);
+        if b.digs_log.is_open() {
+            Side::log_fold_at(ui, b, "DIGS_LOG");
         }
         View::under(ui, b, "digs");
     }
@@ -179,11 +179,16 @@ impl DigsCard {
             ui.horizontal_wrapped(draw_text);
             return;
         };
+        let log_label = if b.digs_log.is_open() {
+            "Close log"
+        } else {
+            "Log"
+        };
         let actions_w = SplitRow::sum_w(
             ui,
             &[
                 Controls::action_w(ui, "Session"),
-                Controls::action_w(ui, "Log"),
+                Controls::action_w(ui, log_label),
             ],
         );
         SplitRow::wrap(actions_w, LEFT_MIN).show(
@@ -196,8 +201,8 @@ impl DigsCard {
                 if Controls::session(ui, b, &d.topic, None, true) {
                     b.open_session("digs", Target::of_runner(s));
                 }
-                if Controls::log(ui, b, &d.topic, false) {
-                    b.log = true;
+                if Controls::log(ui, b, &d.topic, b.digs_log.is_open()) {
+                    b.digs_log.toggle();
                 }
                 ui.min_rect()
             },

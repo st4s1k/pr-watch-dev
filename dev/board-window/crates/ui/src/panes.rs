@@ -124,7 +124,9 @@ impl DevCard {
                             DevCard::BuildSettings => build_settings_body(ui, board),
                         }
                     });
-                pin::pinned(ui, board);
+                if self == DevCard::Lanes {
+                    pin::pinned(ui, board);
+                }
             });
     }
 }

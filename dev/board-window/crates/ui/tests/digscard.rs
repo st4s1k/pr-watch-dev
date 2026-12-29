@@ -52,3 +52,44 @@ fn a_queued_dig_names_the_one_ahead() {
         ]
     );
 }
+
+#[test]
+fn digs_card_log_button_toggles_independently_of_sessions_log() {
+    use crate::common::{saved, settle};
+    use eframe::egui::accesskit::Role;
+    use egui_kittest::kittest::{By, Queryable};
+    use prw_dev_ui::panes::DevCard;
+    use prw_dev_ui::Board;
+    use serde_json::json;
+
+    let mut r = saved();
+    r["digs"] = json!([{"topic": "alpha-dig", "queued": "2026-11-01 10:00", "state": "running", "tries": 0, "brief": ""}]);
+    r["sessions"]["runner"] = json!([{
+        "lane": "",
+        "label": "dig",
+        "pid": "99",
+        "minutes": 5,
+        "cost": {"Err": "n"},
+        "runs_on": {"Err": "n"}
+    }]);
+    r["log"] = json!({"Ok": ["2026-11-01 10:01 dig line"]});
+    let mut b = Board::new(r);
+    b.log = false;
+    assert!(!b.digs_log.is_open());
+
+    let mut h = crate::paneswidth::draw_card(DevCard::Topics, 600.0, b);
+    h.get(By::new().label("Log").role(Role::Button)).click();
+    settle(&mut h);
+
+    assert!(h.state().digs_log.is_open());
+    assert!(!h.state().log);
+    h.get_by_label("2026-11-01 10:01 dig line");
+
+    h.get(By::new().label("Close log").role(Role::Button))
+        .click();
+    settle(&mut h);
+
+    assert!(!h.state().digs_log.is_open());
+    assert!(!h.state().log);
+    assert!(h.query_by_label("2026-11-01 10:01 dig line").is_none());
+}

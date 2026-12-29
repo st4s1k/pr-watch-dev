@@ -571,3 +571,40 @@ fn health_popup_with_many_problems_stays_within_viewport_and_caps_lines() {
         );
     }
 }
+
+#[test]
+fn all_sources_off_and_health_or_build_lock_errors_surface_in_status() {
+    use prw_dev_ui::reader::settings::Settings;
+    use prw_dev_ui::reader::sources::Step;
+    use prw_dev_ui::status::{checks, health_check, source_check};
+
+    let mut r = saved();
+    let mut s: Settings = serde_json::from_value(r["settings"].clone()).unwrap();
+    for step in Step::ALL {
+        s.on = s.on.with(step, false);
+    }
+    assert!(s.on.none());
+    let src = source_check(&s);
+    assert_eq!(src.tone, Tone::Amber);
+    assert_eq!(src.things, 1);
+
+    r["settings"] = serde_json::to_value(&s).unwrap();
+    assert_eq!(summary(&Board::new(r)), (1, Tone::Amber));
+
+    let now = jiff::Zoned::now();
+    let mut err_r = saved();
+    err_r["health"] = json!({"Err": "health read boom"});
+    err_r["build_lock"] = json!({"Err": "lock read boom"});
+    let b = Board::new(err_r);
+
+    let health = health_check(&b.snap, &now);
+    assert_eq!(health.tone, Tone::Red);
+    assert_eq!(health.things, 1);
+    assert_eq!(health.lines, vec!["health read boom"]);
+
+    let all = checks(&b);
+    let builds = all.iter().find(|c| c.name == "Builds").expect("Builds row");
+    assert_eq!(builds.tone, Tone::Red);
+    assert_eq!(builds.things, 1);
+    assert_eq!(builds.lines, vec!["lock read boom"]);
+}

@@ -209,7 +209,7 @@ pub fn source_check(s: &Settings) -> Check {
         more: String::new(),
         lines,
         extra_lines: 0,
-        things: 0,
+        things: usize::from(off),
         note: String::new(),
         help: SOURCE,
     }
@@ -264,7 +264,10 @@ pub fn health_check(snap: &Snapshot, now: &Zoned) -> Check {
         help: HEALTH,
     };
     match &*snap.health {
-        Err(_) => (check.tone, check.state) = (Tone::Red, "Not read".into()),
+        Err(why) => {
+            (check.tone, check.state, check.lines, check.things) =
+                (Tone::Red, "Not read".into(), vec![why.to_string()], 1);
+        }
         Ok(None) => check.state = "Not looked yet".into(),
         Ok(Some(found)) if found.is_empty() => {
             (check.tone, check.state) = (Tone::Green, "No problems".into());
@@ -303,7 +306,10 @@ fn builds(lock: &Result<BuildLock, Error>, now: &Zoned) -> Check {
         help: BUILDS,
     };
     match lock {
-        Err(_) => (check.tone, check.state) = (Tone::Red, "Not read".into()),
+        Err(why) => {
+            (check.tone, check.state, check.lines, check.things) =
+                (Tone::Red, "Not read".into(), vec![why.to_string()], 1);
+        }
         Ok(BuildLock::NoneHeld) => check.state = "No lock held".into(),
         Ok(BuildLock::Here { .. }) => (check.tone, check.state) = (Tone::Green, "Here".into()),
         Ok(BuildLock::Other { host, since: at }) => {

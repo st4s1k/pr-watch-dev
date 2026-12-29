@@ -105,7 +105,10 @@ pub fn pinned(ui: &mut Ui, b: &mut Board) {
     let snap = Arc::clone(&b.snap);
     let Some((l, lane)) = snap.lanes.iter().find_map(|l| {
         let d = frame_of(l.title)?;
-        (d.frame.min.y < view.top() && d.frame.max.y > view.top()).then_some((d.frame, l))
+        (d.frame.x_range().intersects(view.x_range())
+            && d.frame.min.y < view.top()
+            && d.frame.max.y > view.top())
+        .then_some((d.frame, l))
     }) else {
         return;
     };

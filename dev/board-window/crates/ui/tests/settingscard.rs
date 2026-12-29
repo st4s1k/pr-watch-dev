@@ -487,3 +487,39 @@ fn by_size_col_l_fits_orchestrator_neon() {
         );
     }
 }
+
+#[test]
+fn narrow_two_rows_does_not_clip_workflows_when_runs_on_is_also_shown() {
+    use prw_dev_ui::reader::sources::Step;
+
+    let mut r = saved();
+    let mut s: prw_dev_ui::reader::settings::Settings =
+        serde_json::from_value(r["settings"].clone()).unwrap();
+    s.on = Masters::two(false, false).with(Step::Subscription, true);
+    s.orders.build = vec![Step::Subscription];
+    s.orders.plan = vec![Step::Subscription];
+    r["settings"] = serde_json::to_value(&s).unwrap();
+
+    let h = opened(r, 624.0);
+    let runs_on = face(&h, "runs on runner");
+    let switch = h.get_by_label("workflows runner").rect();
+    let next_source = face(&h, "source bugs");
+
+    assert!(
+        switch.min.y >= runs_on.max.y - 1.0,
+        "workflows switch should sit below runs on: {switch:?} vs {runs_on:?}"
+    );
+    assert!(
+        switch.max.y <= next_source.min.y + 1.0,
+        "workflows switch clipped past row into next row: {switch:?} vs {next_source:?}"
+    );
+    let workflows_text = crate::tableslot::all_shown(&h)
+        .into_iter()
+        .find(|t| t.words == "Workflows" && (t.seen.center().y - switch.center().y).abs() < 4.0)
+        .expect("Workflows label missing beside runner switch");
+    assert!(
+        !workflows_text.cut,
+        "Workflows label was clipped: {:?}",
+        workflows_text.seen
+    );
+}

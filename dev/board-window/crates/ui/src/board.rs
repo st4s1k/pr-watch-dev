@@ -30,6 +30,26 @@ use std::sync::{Arc, OnceLock};
 
 pub const BUILT: Option<&str> = option_env!("BOARD_COMMIT");
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LogView {
+    #[default]
+    Closed,
+    Open,
+}
+
+impl LogView {
+    pub fn is_open(self) -> bool {
+        self == Self::Open
+    }
+
+    pub fn toggle(&mut self) {
+        *self = match self {
+            Self::Closed => Self::Open,
+            Self::Open => Self::Closed,
+        };
+    }
+}
+
 pub struct Board {
     pub base: Arc<Snapshot>,
     pub snap: Arc<Snapshot>,
@@ -41,6 +61,7 @@ pub struct Board {
     pub selected: Option<String>,
     pub opened: Option<(String, String)>,
     pub log: bool,
+    pub digs_log: LogView,
     pub picks: HashMap<String, String>,
     pub day: Option<i64>,
     pub switches: HashMap<String, bool>,
@@ -54,6 +75,7 @@ pub struct Board {
     pub away_file: Option<PathBuf>,
     pub web: String,
     pub suite: Option<Result<SuiteLog, Error>>,
+    pub suite_at: Option<String>,
     pub check: Option<checklog::Open>,
     pub session: Option<sessionview::View>,
     pub stage: Option<(String, StageName)>,
@@ -252,6 +274,7 @@ impl Board {
             selected: None,
             opened: None,
             log: false,
+            digs_log: LogView::Closed,
             picks: HashMap::new(),
             day: None,
             switches: HashMap::new(),
@@ -265,6 +288,7 @@ impl Board {
             away_file: None,
             web: String::new(),
             suite: None,
+            suite_at: None,
             check: None,
             session: None,
             stage: None,
@@ -726,6 +750,11 @@ impl Board {
     }
 
     pub fn read_suite(&mut self, tag: &str) {
+        self.read_suite_at("tests", tag);
+    }
+
+    pub fn read_suite_at(&mut self, at: &str, tag: &str) {
+        self.suite_at = Some(at.to_string());
         let Some(tools) = self.tools.clone() else {
             self.suite = Some(Err(Error::Unread("the tools folder is not known".into())));
             return;

@@ -984,7 +984,14 @@ fn two_rows(
             })
             .body(|mut body| {
                 for (key, lane) in RUNNERS {
-                    body.row(2.0 * CONTROL_HIGH + 8.0, |mut row| {
+                    let tail_rows =
+                        1 + usize::from(show_runs_on(s, key)) + usize::from(show_workflows(s, key));
+                    let row_high = if tail_rows >= 3 {
+                        3.0 * CONTROL_HIGH + 12.0
+                    } else {
+                        2.0 * CONTROL_HIGH + 8.0
+                    };
+                    body.row(row_high, |mut row| {
                         row.col(|ui| {
                             ui.label(row_name(ui, lane));
                         });
