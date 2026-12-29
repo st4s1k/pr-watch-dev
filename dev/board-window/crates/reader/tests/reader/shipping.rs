@@ -214,3 +214,31 @@ fn step_of_and_step_words_name_train_wait_and_linux_ci() {
     .expect("ship quick");
     assert_eq!(ship.step, "cargo");
 }
+
+#[test]
+fn build_minutes_keeps_began_across_non_terminal_build_session_lines() {
+    use prw_dev_reader::reader::ship::ShipTimes;
+
+    let lines: Vec<String> = [
+        "2026-12-28 01:00 start: Long build with waits.",
+        "2026-12-28 01:01   build session: Claude subscription is skipped, the usage gate has no room, it runs on Antigravity",
+        "2026-12-28 01:15   build session: Antigravity stopped partway: it goes on at once on Antigravity Gemini subscription",
+        "2026-12-28 01:45   build session: READY abc1234 Long build with waits.",
+        "2026-12-28 02:00 start: Failed build.",
+        "2026-12-28 02:05   build session: FAILED failed-item",
+        "2026-12-28 02:10   build session: READY def5678 Orphan ready after failed.",
+        "2026-12-28 02:20 start: Parked build.",
+        "2026-12-28 02:25   build session: PARKED needs choice",
+        "2026-12-28 02:30   build session: READY 1111111 Orphan ready after parked.",
+        "2026-12-28 02:40 start: Cut off build.",
+        "2026-12-28 02:50   build session: no result line (see /x/a)",
+        "2026-12-28 02:55   build session: READY 2222222 Orphan ready after no result.",
+        "2026-12-28 03:00 start: Waiting build.",
+        "2026-12-28 03:05   build session: WAITING room",
+        "2026-12-28 03:10   build session: READY 3333333 Orphan ready after waiting.",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    assert_eq!(ShipTimes(&lines).build_minutes(), Some(45.0));
+}

@@ -912,3 +912,55 @@ fn a_lane_paused_for_the_network_is_not_stuck_and_its_clock_restarts_when_it_end
     k.net_at = Some(mins_ago(1));
     assert_eq!(k.stuck_in(&lane), None);
 }
+
+#[test]
+fn agy_transcript_task_log_and_child_process_keep_a_build_alive() {
+    let log = [
+        ago(400, "start: A."),
+        ago(394, "  build session: READY abc1234 A."),
+        ago(20, "start: B."),
+    ];
+    let table = vec![
+        proc(
+            "101",
+            "100",
+            200,
+            "/t/board-window/target/release/prw-dev run loop",
+        ),
+        proc(
+            "102",
+            "101",
+            20,
+            "/t/board-window/target/release/prw-dev run live /t/s/2-build.txt build",
+        ),
+        proc("103", "101", 20, "agy -p # Who does what"),
+        proc("104", "103", 2, "cargo nextest run -p ticket-workflow"),
+    ];
+    let home = std::path::Path::new("/home/u");
+    let sid = "e2e90887-fd83-4c02-a9d2-6f53fcae8d02";
+    let transcript = "/home/u/.gemini/antigravity-cli/brain/e2e90887-fd83-4c02-a9d2-6f53fcae8d02/.system_generated/logs/transcript.jsonl";
+    let task_log = "/home/u/.gemini/antigravity-cli/brain/e2e90887-fd83-4c02-a9d2-6f53fcae8d02/.system_generated/tasks/*.log";
+    let mut s = seen(&log, table, "pr-watch-queue");
+    s.standings.insert(
+        "standing-queue.json".into(),
+        worker_s("queue", Stage::Build, 20, 101),
+    );
+    let check = |s: &Seen, hit: &str, mins: i64| {
+        let lane = Lane::of("runner").unwrap();
+        let k = Look::of_with(
+            &lane,
+            s,
+            &mut |_| String::new(),
+            &mut |p| (p == hit).then_some((NOW - mins * 60) * 1000),
+            &mut |_| Some(format!("{sid}\n")),
+            Some(home),
+        );
+        k.stuck_in(&lane).map(|found| found.stage)
+    };
+    assert_eq!(check(&s, "none", 1), Some("Build"));
+    assert_eq!(check(&s, transcript, 2), None);
+    assert_eq!(check(&s, transcript, 20), Some("Build"));
+    assert_eq!(check(&s, task_log, 1), None);
+    s.first_seen.insert("104".into(), NOW - 60);
+    assert_eq!(check(&s, "none", 1), None);
+}

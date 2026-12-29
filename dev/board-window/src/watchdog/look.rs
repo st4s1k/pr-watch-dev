@@ -15,6 +15,7 @@ use jiff::Timestamp;
 use num_traits::ToPrimitive;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 static OUTSIDE: LazyLock<&'static Regex> =
@@ -28,6 +29,7 @@ static TESTS_JOB: LazyLock<Option<Regex>> =
 static SHIP: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(&format!(r"/{PROGRAM} run ship ([0-9a-f]{{7,40}})\b")).ok());
 static STEP: LazyLock<&'static Regex> = LazyLock::new(|| lazy_regex::regex!(r"^\d\d:\d\d "));
+static AGY_CMD: LazyLock<&'static Regex> = LazyLock::new(|| lazy_regex::regex!(r"(?:^|/)agy -p "));
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StopHit {
@@ -91,13 +93,41 @@ impl<'a> Look<'a> {
         steps_of: &mut dyn FnMut(&str) -> String,
         mtime_of: &mut dyn FnMut(&str) -> Option<i64>,
     ) -> Look<'a> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        Self::of_with(
+            l,
+            s,
+            steps_of,
+            mtime_of,
+            &mut |answer| std::fs::read_to_string(format!("{answer}.sid")).ok(),
+            home.as_deref(),
+        )
+    }
+
+    pub fn of_with(
+        l: &Lane,
+        s: &'a Seen,
+        steps_of: &mut dyn FnMut(&str) -> String,
+        mtime_of: &mut dyn FnMut(&str) -> Option<i64>,
+        sid_of: &mut dyn FnMut(&str) -> Option<String>,
+        home: Option<&Path>,
+    ) -> Look<'a> {
         let tree = procs::trees_in(&s.table, &s.panes, &[l.tmux]).remove(0);
+        let agy_child = Look::agy_child_born(&s.table, &tree, &s.first_seen);
         let mut steps: HashMap<String, Option<Timestamp>> = HashMap::new();
         for (answer, label) in procs::sessions_in(&s.table, &tree) {
-            let step = hang::newest(
+            let mut step = hang::newest(
                 Look::last_step(&steps_of(&answer), s.now),
                 mtime_of(&format!("{answer}.live")).and_then(Look::at_ms),
             );
+            if let Some(home) = home {
+                if let Some(sid) = sid_of(&answer) {
+                    for path in Look::agy_life_files(home, &sid) {
+                        step = hang::newest(step, mtime_of(&path).and_then(Look::at_ms));
+                    }
+                }
+            }
+            step = hang::newest(step, agy_child);
             let newest = hang::newest(steps.get(&label).copied().flatten(), step);
             steps.insert(label, newest);
         }
@@ -136,6 +166,66 @@ impl<'a> Look<'a> {
             standing,
             ship_standing,
         }
+    }
+
+    pub fn agy_life_files(home: &Path, sid_raw: &str) -> Vec<String> {
+        let sid = sid_raw.lines().next().unwrap_or("").trim();
+        if sid.is_empty()
+            || sid.contains('/')
+            || sid.contains('\\')
+            || sid.contains("..")
+            || sid.chars().any(char::is_whitespace)
+        {
+            return Vec::new();
+        }
+        let brain = home.join(".gemini/antigravity-cli/brain").join(sid);
+        vec![
+            brain
+                .join(".system_generated/logs/transcript.jsonl")
+                .display()
+                .to_string(),
+            brain
+                .join(".system_generated/tasks/*.log")
+                .display()
+                .to_string(),
+            brain.join("tasks/*.log").display().to_string(),
+        ]
+    }
+
+    fn agy_child_born(
+        table: &[Proc],
+        tree: &HashSet<String>,
+        first_seen: &HashMap<String, i64>,
+    ) -> Option<Timestamp> {
+        let mut active: HashSet<&str> = table
+            .iter()
+            .filter(|p| tree.contains(&p.pid) && AGY_CMD.is_match(&p.command))
+            .map(|p| p.pid.as_str())
+            .collect();
+        if active.is_empty() {
+            return None;
+        }
+        let mut descendants: HashSet<&str> = HashSet::new();
+        loop {
+            let mut grew = false;
+            for p in table {
+                if tree.contains(&p.pid)
+                    && active.contains(p.ppid.as_str())
+                    && active.insert(p.pid.as_str())
+                {
+                    descendants.insert(p.pid.as_str());
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        descendants
+            .into_iter()
+            .filter_map(|pid| first_seen.get(pid))
+            .max()
+            .and_then(|at| Timestamp::from_second(*at).ok())
     }
 
     fn at_ms(ms: i64) -> Option<Timestamp> {

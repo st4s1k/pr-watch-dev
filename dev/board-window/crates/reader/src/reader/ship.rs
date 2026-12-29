@@ -27,6 +27,15 @@ impl ShipTimes<'_> {
         Self::median(&xs[xs.len().saturating_sub(10)..]).round_ties_even()
     }
 
+    fn is_terminal_build_session(line: &str) -> bool {
+        let Some((_, after)) = line.split_once("build session: ") else {
+            return false;
+        };
+        ["READY", "FAILED", "WAITING", "PARKED", "no result line"]
+            .iter()
+            .any(|mark| after.starts_with(mark))
+    }
+
     pub fn build_minutes(&self) -> Option<f64> {
         let mut took = Vec::new();
         let mut began = None;
@@ -34,7 +43,7 @@ impl ShipTimes<'_> {
             let at = Self::stamp(l);
             if is_start(l) && at.is_some() {
                 began = at;
-            } else if l.contains("build session: ") {
+            } else if Self::is_terminal_build_session(l) {
                 if let (Some(at), Some(started)) = (at, began) {
                     if l.contains("build session: READY") {
                         took.push((at - started).to_f64().unwrap_or_default() / 60.0);

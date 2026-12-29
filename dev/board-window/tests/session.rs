@@ -3882,16 +3882,15 @@ fn held_antigravity_waits_when_all_steps_rest_and_runs_once_one_is_ready() {
 }
 
 #[test]
-fn held_antigravity_stops_after_non_refusal_failure_instead_of_waiting() {
-    let mut w = Fake {
+fn held_antigravity_retries_sole_ready_step_once_before_waiting_on_second_miss() {
+    let mut recovered = Fake {
         pick: Some(Source::Antigravity),
         order: Some(sessionkit::neon_order()),
         agy: true,
-        item_parked: |_, _, sleeps| sleeps >= 1,
-        ..world(&[failed("", "")])
+        ..world(&[failed("", ""), answered(READY)])
     };
     let end = run_session(
-        &mut w,
+        &mut recovered,
         "Do it.",
         "build",
         Opts {
@@ -3899,20 +3898,47 @@ fn held_antigravity_stops_after_non_refusal_failure_instead_of_waiting() {
             ..Opts::default()
         },
     );
-    assert!(!end.stopped, "must not wait and get stopped: {end:?}");
-    assert!(w.slept.is_empty(), "must not sleep: {:?}", w.slept);
-    assert_eq!(bins(&w), ["agy"]);
+    assert_eq!(end.result, "READY abc1234 build");
     assert!(
-        w.said
-            .iter()
-            .any(|l| l.contains("Antigravity stopped partway: no step left to run")),
-        "expected stop-partway line, got {:?}",
-        w.said
+        recovered.slept.is_empty(),
+        "must not sleep: {:?}",
+        recovered.slept
     );
+    assert_eq!(bins(&recovered), ["agy", "agy"]);
     assert!(
-        !w.said.iter().any(|l| l.contains("waits")),
-        "must not log a wait, got {:?}",
-        w.said
+        recovered
+            .said
+            .iter()
+            .all(|l| !l.contains("no step left to run")),
+        "must not abort on first miss, got {:?}",
+        recovered.said
+    );
+
+    let mut both_miss = Fake {
+        pick: Some(Source::Antigravity),
+        order: Some(sessionkit::neon_order()),
+        agy: true,
+        item_parked: |_, _, sleeps| sleeps >= 1,
+        ..world(&[failed("", ""), failed("", "")])
+    };
+    let end = run_session(
+        &mut both_miss,
+        "Do it.",
+        "build",
+        Opts {
+            item: "item-1".into(),
+            ..Opts::default()
+        },
+    );
+    assert!(end.stopped, "second miss rests and waits: {end:?}");
+    assert_eq!(bins(&both_miss), ["agy", "agy"]);
+    assert!(
+        both_miss
+            .said
+            .iter()
+            .all(|l| !l.contains("no step left to run")),
+        "must wait after second miss instead of aborting, got {:?}",
+        both_miss.said
     );
 }
 

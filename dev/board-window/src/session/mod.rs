@@ -1115,6 +1115,7 @@ impl<'a> Session<'a> {
         run: &mut Run,
         turn: &StepTurn,
     ) -> Option<String> {
+        let mut can_retry_sole = false;
         if !turn.outcome.signed_in {
             let refused = Agy::exit_refused(turn.err, turn.outcome.exit_code);
             let misses = if refused {
@@ -1157,6 +1158,7 @@ impl<'a> Session<'a> {
                     chain.picked = Some(turn.at);
                     return None;
                 }
+                can_retry_sole = true;
             }
         }
         chain.tried[turn.at] = true;
@@ -1168,6 +1170,18 @@ impl<'a> Session<'a> {
             chain.masters,
             &mut chain.quota,
         ) else {
+            if can_retry_sole && self.sources.ready(&turn.step) {
+                chain.agy_retried = true;
+                chain.tried[turn.at] = false;
+                self.state.say(&format!(
+                    "  {} session: Antigravity stopped partway: no other source is ready, trying again {}",
+                    turn.label,
+                    Self::goes(turn.step)
+                ));
+                run.afresh(turn.prompt_tpl);
+                chain.picked = Some(turn.at);
+                return None;
+            }
             if self.no_source_yet(
                 &chain.steps,
                 chain.walk,
