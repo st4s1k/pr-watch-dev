@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const MAX_SOCK_PATH_BYTES: usize = 103;
+const CLEAR_INHERITED: [&str; 3] = ["LANE", "WORKER", "FIRST"];
 
 pub use prw_dev_reader::control::sessionhost::{note_refusal, take_refused};
 
@@ -143,12 +144,17 @@ impl HostSessions {
         pid > 0 && unsafe { libc::kill(pid, 0) == 0 }
     }
 
-    fn build_setup() -> Setup {
+    pub fn setup_for(spec: &ExecSpec) -> Setup {
         let mut unset: Vec<String> = session_env::MARKS
             .iter()
             .map(|k| (*k).to_string())
             .collect();
         unset.push(crate::standing::ENV_FILE.to_string());
+        for key in CLEAR_INHERITED {
+            if !spec.env.iter().any(|var| var.key == key) {
+                unset.push(key.to_string());
+            }
+        }
         let mut setup = Setup {
             dir: None,
             env: Vec::new(),
@@ -158,6 +164,9 @@ impl HostSessions {
             if !home.is_empty() {
                 setup.env.push(("PR_WATCH_DEV_HOME".to_string(), home));
             }
+        }
+        for var in &spec.env {
+            setup.env.push((var.key.clone(), var.value.clone()));
         }
         setup
     }
@@ -217,10 +226,7 @@ impl SessionHost for HostSessions {
                 return;
             }
         };
-        let mut setup = Self::build_setup();
-        for var in &spec.env {
-            setup.env.push((var.key.clone(), var.value.clone()));
-        }
+        let setup = Self::setup_for(spec);
         let job = Job {
             job: "dev",
             ticket: "",

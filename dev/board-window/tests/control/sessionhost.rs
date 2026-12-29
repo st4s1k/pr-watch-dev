@@ -188,3 +188,35 @@ fn kill_guard_rejects_non_positive_init_and_own_pgrp() {
     assert!(!prw_dev::cmds::files::kill_pgrp(1, libc::SIGKILL));
     assert!(!prw_dev::cmds::files::kill_pgrp(own, libc::SIGKILL));
 }
+
+#[test]
+fn setup_for_unsets_omitted_runner_env_vars_and_keeps_explicit_ones() {
+    let empty = HostSessions::setup_for(&prw_dev::control::ExecSpec {
+        env: Vec::new(),
+        argv: vec!["true".to_string()],
+    });
+    for key in ["LANE", "WORKER", "FIRST"] {
+        assert!(
+            empty.unset.iter().any(|k| k == key),
+            "expected {key} in unset: {:?}",
+            empty.unset
+        );
+    }
+
+    let explicit = HostSessions::setup_for(&prw_dev::control::ExecSpec {
+        env: vec![
+            prw_dev::control::EnvVar::new("LANE", "bugs"),
+            prw_dev::control::EnvVar::new("WORKER", "2"),
+        ],
+        argv: vec!["true".to_string()],
+    });
+    assert!(explicit
+        .env
+        .contains(&("LANE".to_string(), "bugs".to_string())));
+    assert!(explicit
+        .env
+        .contains(&("WORKER".to_string(), "2".to_string())));
+    assert!(!explicit.unset.iter().any(|k| k == "LANE"));
+    assert!(!explicit.unset.iter().any(|k| k == "WORKER"));
+    assert!(explicit.unset.iter().any(|k| k == "FIRST"));
+}
