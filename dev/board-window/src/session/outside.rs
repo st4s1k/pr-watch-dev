@@ -11,14 +11,16 @@ pub struct Outside {
 }
 
 impl Outside {
-    pub fn wait(session: &mut Child) -> Option<Outside> {
+    pub fn wait(session: &mut Child) -> Result<Option<i32>, Outside> {
         loop {
-            if !matches!(session.try_wait(), Ok(None)) {
-                return None;
+            match session.try_wait() {
+                Ok(Some(status)) => return Ok(status.code()),
+                Ok(None) => {}
+                Err(_) => return Ok(None),
             }
             let signal = Signals::seen();
             if signal != 0 {
-                return Some(Outside { signal });
+                return Err(Outside { signal });
             }
             std::thread::sleep(LOOK);
         }

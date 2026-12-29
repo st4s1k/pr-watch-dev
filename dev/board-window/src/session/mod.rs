@@ -461,6 +461,7 @@ impl<'a> Session<'a> {
                 on_agy: meta.on_agy,
                 task_given: outcome.task_given,
                 signed_in: outcome.signed_in,
+                exit_code: outcome.exit_code,
                 cuts: run.cuts,
                 sid_text: &outcome.sid_text,
                 text: output.text,
@@ -1080,7 +1081,7 @@ impl<'a> Session<'a> {
         turn: &StepTurn,
     ) -> Option<String> {
         if !turn.outcome.signed_in {
-            let refused = Agy::refused(turn.err);
+            let refused = Agy::exit_refused(turn.err, turn.outcome.exit_code);
             let misses = if refused {
                 0
             } else {
@@ -1089,7 +1090,13 @@ impl<'a> Session<'a> {
             if refused || misses >= 2 {
                 let line = Some(Agy::refusal_line(turn.err))
                     .filter(|line| !line.is_empty())
-                    .unwrap_or_else(|| "two sessions in a row ended with no result".to_string());
+                    .unwrap_or_else(|| {
+                        if refused && turn.outcome.exit_code == Some(Agy::EXIT_ERROR) {
+                            Agy::EXIT_REFUSAL_LINE.to_string()
+                        } else {
+                            "two sessions in a row ended with no result".to_string()
+                        }
+                    });
                 run.out_till = Agy::refusal_until(&line, self.clock.now());
                 if turn.step.is_agy_signin() {
                     chain.quota.last = self.sources.read_quota(true);

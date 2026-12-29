@@ -1,6 +1,7 @@
 use jiff::Timestamp;
 use prw_dev::control::holds::Bar;
 use prw_dev::reader::agy::AgyCatalog;
+use prw_dev::reader::quota::Quota;
 use prw_dev::reader::settings::Source;
 use prw_dev::reader::sources::{Pool, Step, Way};
 use prw_dev::session::chain::Chain;
@@ -8,7 +9,7 @@ use prw_dev::session::clock::Clock;
 use prw_dev::session::cloudstart::{CloudStart, StartEnd};
 use prw_dev::session::config::SessionConfig;
 use prw_dev::session::masters::Masters;
-use prw_dev::session::sessions::Sessions;
+use prw_dev::session::sessions::{ClaudeRun, Sessions};
 use prw_dev::session::sources::{Room, SessionSources, StageOrder};
 use prw_dev::session::state::SessionState;
 use prw_dev::session::waits::{Ready, Wait, Waits};
@@ -32,6 +33,7 @@ pub struct Run {
     pub tokens: u64,
     pub opens_api: bool,
     pub ram: u64,
+    pub exit_code: Option<i32>,
     pub deaf: bool,
 }
 
@@ -138,6 +140,9 @@ pub struct Fake {
     pub guard_dropped: Vec<String>,
     pub agy_tasks: Vec<String>,
     pub last_given: Option<bool>,
+    pub quota_replies: VecDeque<Option<Quota>>,
+    pub quota_reads: Vec<bool>,
+    pub exhausted: Vec<(Step, i64)>,
 }
 
 pub fn world(runs: &[Run]) -> Fake {
@@ -208,6 +213,9 @@ pub fn world(runs: &[Run]) -> Fake {
         guard_dropped: vec![],
         agy_tasks: vec![],
         last_given: None,
+        quota_replies: VecDeque::new(),
+        quota_reads: vec![],
+        exhausted: vec![],
     }
 }
 
@@ -517,6 +525,10 @@ impl SessionSources for Roles {
         w.refusals.push((words.to_string(), until));
         w.rested.push(*step);
     }
+    fn agy_exhausted(&self, step: &Step, until: i64) {
+        self.borrow_mut().exhausted.push((*step, until));
+        self.refused(step, "quota exhausted", until);
+    }
     fn opens_at(&self, steps: &[Step]) -> Option<i64> {
         let w = self.borrow();
         steps
@@ -567,10 +579,15 @@ impl SessionSources for Roles {
     fn answered(&self, step: &Step) {
         self.borrow_mut().answers.push(*step);
     }
+    fn read_quota(&self, force: bool) -> Option<Quota> {
+        let mut w = self.borrow_mut();
+        w.quota_reads.push(force);
+        w.quota_replies.pop_front().flatten()
+    }
 }
 
 impl Sessions for Roles {
-    fn claude(&self, answer: &str, label: &str, args: &[String], bin: &str) -> u64 {
+    fn claude(&self, answer: &str, label: &str, args: &[String], bin: &str) -> ClaudeRun {
         let mut w = self.borrow_mut();
         w.calls.push(Call {
             label: label.to_string(),
@@ -591,7 +608,10 @@ impl Sessions for Roles {
             w.files
                 .insert(format!("{answer}.tokens"), format!("{}\n", run.tokens));
         }
-        run.ram
+        ClaudeRun {
+            ram: run.ram,
+            exit_code: run.exit_code,
+        }
     }
     fn agy_signed_in(&self, _: &str, _: Step) -> bool {
         self.borrow_mut().signed_in.pop_front().unwrap_or(false)

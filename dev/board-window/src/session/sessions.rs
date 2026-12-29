@@ -2,8 +2,14 @@ use super::cloudstart::CloudStart;
 use crate::reader::agy::AgyCatalog;
 use crate::reader::sources::Step;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClaudeRun {
+    pub ram: u64,
+    pub exit_code: Option<i32>,
+}
+
 pub trait Sessions {
-    fn claude(&self, answer: &str, label: &str, args: &[String], bin: &str) -> u64;
+    fn claude(&self, answer: &str, label: &str, args: &[String], bin: &str) -> ClaudeRun;
     fn agy_signed_in(&self, _answer: &str, _step: Step) -> bool {
         false
     }

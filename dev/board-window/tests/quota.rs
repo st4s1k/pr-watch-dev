@@ -15,7 +15,7 @@ use prw_dev::session::clock::Clock;
 use prw_dev::session::config::SessionConfig;
 use prw_dev::session::masters::Masters;
 use prw_dev::session::pool::KeyRest;
-use prw_dev::session::sessions::Sessions;
+use prw_dev::session::sessions::{ClaudeRun, Sessions};
 use prw_dev::session::sources::SessionSources;
 use prw_dev::session::state::SessionState;
 use prw_dev::session::world::Real as SessionWorld;
@@ -266,7 +266,7 @@ impl SessionSources for QuotaWorld {
 }
 
 impl Sessions for QuotaWorld {
-    fn claude(&self, answer: &str, _label: &str, _args: &[String], bin: &str) -> u64 {
+    fn claude(&self, answer: &str, _label: &str, _args: &[String], bin: &str) -> ClaudeRun {
         self.bins.borrow_mut().push(bin.to_string());
         let mut turns = self.turns.borrow_mut();
         let (out, err, sid) = if turns.is_empty() {
@@ -277,7 +277,7 @@ impl Sessions for QuotaWorld {
         self.write(answer, &out);
         self.write(&format!("{answer}.err"), &err);
         self.write(&format!("{answer}.sid"), &sid);
-        0
+        ClaudeRun::default()
     }
     fn usage(&self, _sids: &[String]) -> String {
         "0.1 M units".into()

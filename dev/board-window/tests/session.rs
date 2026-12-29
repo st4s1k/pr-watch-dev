@@ -885,7 +885,7 @@ fn agy_args_pick_the_gemini_api_provider_for_the_call_alone() {
 }
 
 #[test]
-fn only_the_gemini_api_step_gets_settings_and_the_sign_in_steps_carry_none() {
+fn gemini_api_passes_provider_settings_sign_in_disables_g1_credits_and_claude_api_passes_none() {
     let s = Settings {
         model: "sonnet".into(),
         effort: "medium".into(),
@@ -902,6 +902,8 @@ fn only_the_gemini_api_step_gets_settings_and_the_sign_in_steps_carry_none() {
         "--disable-slash-commands",
         "--output-format",
         "stream-json",
+        "--settings",
+        r#"{"useG1Credits":false}"#,
         "--model",
         "gemini-4-neon",
         "--effort",
@@ -911,13 +913,25 @@ fn only_the_gemini_api_step_gets_settings_and_the_sign_in_steps_carry_none() {
         Agy::args("", "gemini-4-neon", &s, &listed, &GEMINI_SUB, ""),
         words(&first)
     );
-    for step in [
-        Step::Agy(Pool::Claude, Way::Subscription),
-        Step::Agy(Pool::Claude, Way::Api),
-    ] {
-        assert!(!Agy::args("", "claude-sonnet-5-5", &s, &listed, &step, "")
-            .contains(&"--settings".to_string()));
-    }
+    let claude_sub = Agy::args(
+        "",
+        "claude-sonnet-5-5",
+        &s,
+        &listed,
+        &Step::Agy(Pool::Claude, Way::Subscription),
+        "",
+    );
+    let idx = claude_sub.iter().position(|a| a == "--settings").unwrap();
+    assert_eq!(claude_sub[idx + 1], r#"{"useG1Credits":false}"#);
+    assert!(!Agy::args(
+        "",
+        "claude-sonnet-5-5",
+        &s,
+        &listed,
+        &Step::Agy(Pool::Claude, Way::Api),
+        ""
+    )
+    .contains(&"--settings".to_string()));
 }
 
 #[test]
@@ -936,7 +950,7 @@ fn an_orchestrator_cell_passes_its_model_planner_and_executor_and_no_effort() {
         neon[8..],
         words(&[
             "--settings",
-            r#"{"orchestrator":{"executor":"Gemini 4 Hydrogen (High)","planner":"Gemini 4 Neon (High)"}}"#,
+            r#"{"orchestrator":{"executor":"Gemini 4 Hydrogen (High)","planner":"Gemini 4 Neon (High)"},"useG1Credits":false}"#,
             "--model",
             "gemini-pro-orchestrator-neon",
         ]),
@@ -961,11 +975,12 @@ fn an_orchestrator_cell_passes_its_model_planner_and_executor_and_no_effort() {
     let settings = &carbon[carbon.iter().position(|a| a == "--settings").unwrap() + 1];
     assert_eq!(
         settings,
-        r#"{"orchestrator":{"executor":"Gemini 4 Hydrogen (High)","planner":"Gemini 4 Carbon (High)"}}"#,
+        r#"{"orchestrator":{"executor":"Gemini 4 Hydrogen (High)","planner":"Gemini 4 Carbon (High)"},"useG1Credits":false}"#,
         "Carbon has no XHigh: it takes High"
     );
     let plain = at("gemini-4-neon", "high", &GEMINI_SUB);
-    assert!(!plain.contains(&"--settings".to_string()));
+    let plain_settings = &plain[plain.iter().position(|a| a == "--settings").unwrap() + 1];
+    assert_eq!(plain_settings, r#"{"useG1Credits":false}"#);
     assert!(plain.contains(&"--effort".to_string()));
     assert_eq!(
         Agy::settings_of(&GEMINI_API, "gemini-pro-orchestrator-neon", "high").as_deref(),
@@ -973,6 +988,35 @@ fn an_orchestrator_cell_passes_its_model_planner_and_executor_and_no_effort() {
             r#"{"modelProvider":"gemini","orchestrator":{"executor":"Gemini 4 Hydrogen (High)","planner":"Gemini 4 Neon (High)"}}"#
         ),
         "one --settings holds both keys"
+    );
+}
+
+#[test]
+fn subscription_agy_steps_disable_g1_credits_and_api_steps_omit_it() {
+    let claude_sub = Step::Agy(Pool::Claude, Way::Subscription);
+    let claude_api = Step::Agy(Pool::Claude, Way::Api);
+
+    assert_eq!(
+        Agy::settings_of(&GEMINI_SUB, "gemini-4-neon", "medium").as_deref(),
+        Some(r#"{"useG1Credits":false}"#)
+    );
+    assert_eq!(
+        Agy::settings_of(&claude_sub, "claude-opus-5-5", "medium").as_deref(),
+        Some(r#"{"useG1Credits":false}"#)
+    );
+    assert_eq!(
+        Agy::settings_of(&GEMINI_SUB, "gemini-pro-orchestrator-neon", "high").as_deref(),
+        Some(
+            r#"{"orchestrator":{"executor":"Gemini 4 Hydrogen (High)","planner":"Gemini 4 Neon (High)"},"useG1Credits":false}"#
+        )
+    );
+    assert_eq!(
+        Agy::settings_of(&GEMINI_API, "gemini-4-neon", "medium").as_deref(),
+        Some(r#"{"modelProvider":"gemini"}"#)
+    );
+    assert_eq!(
+        Agy::settings_of(&claude_api, "claude-sonnet-5-5", "medium"),
+        None
     );
 }
 
@@ -2637,7 +2681,10 @@ fn a_claude_subscription_step_starts_agy_on_the_claude_model_of_the_row_with_no_
     );
     assert_eq!(after(&w.calls[0], "--model"), Some("claude-opus-5-5"));
     assert_eq!(after(&w.calls[0], "--effort"), Some("medium"));
-    assert_eq!(after(&w.calls[0], "--settings"), None);
+    assert_eq!(
+        after(&w.calls[0], "--settings"),
+        Some(r#"{"useG1Credits":false}"#)
+    );
     let (_, fable) = run_on("fable high off", None);
     assert_eq!(bins(&fable), ["claude"], "agy lists no Fable");
     let gemini_only = r#"{"at":1,"err":"","models":[{"value":"gemini-4-neon","name":"Gemini 4 Neon","efforts":[]}]}"#;
@@ -3245,7 +3292,10 @@ fn with_no_gemini_key_the_api_step_is_dropped_with_a_line_and_the_subscription_s
     let end = run(&mut w, "Do it.", "build");
     assert_eq!(bins(&w), ["agy"], "the sign-in step runs, with no key");
     assert_eq!(end.result, "READY x");
-    assert_eq!(after(&w.calls[0], "--settings"), None);
+    assert_eq!(
+        after(&w.calls[0], "--settings"),
+        Some(r#"{"useG1Credits":false}"#)
+    );
     let line =
         "  build session: Antigravity Gemini API has no key in the keychain, so it is skipped";
     assert_eq!(
@@ -3290,10 +3340,16 @@ fn a_gemini_api_session_runs_agy_with_the_key_settings_and_the_sign_in_one_witho
     };
     let key = on(vec![GEMINI_API, Step::Subscription]);
     assert_eq!(bins(&key), ["agy-key"]);
-    assert!(after(&key.calls[0], "--settings").is_some());
+    assert_eq!(
+        after(&key.calls[0], "--settings"),
+        Some(r#"{"modelProvider":"gemini"}"#)
+    );
     let sign_in = on(vec![GEMINI_SUB, Step::Subscription]);
     assert_eq!(bins(&sign_in), ["agy"]);
-    assert_eq!(after(&sign_in.calls[0], "--settings"), None);
+    assert_eq!(
+        after(&sign_in.calls[0], "--settings"),
+        Some(r#"{"useG1Credits":false}"#)
+    );
 }
 
 #[test]
@@ -5210,6 +5266,160 @@ fn not_handed_over_with_429_is_a_refusal_not_a_deaf_start() {
             .all(|l| !l.contains("its hooks were not loaded")),
         "{:?}",
         w.said
+    );
+}
+
+#[test]
+fn agy_exit_code_3_without_error_text_rests_pool_and_fails_over_at_once() {
+    let mut empty = Fake {
+        agy: true,
+        order: Some(vec![GEMINI_SUB, Step::Subscription]),
+        ..world(&[
+            Run {
+                exit_code: Some(3),
+                ..Run::default()
+            },
+            answered(READY),
+        ])
+    };
+    let end = run(&mut empty, "Do the task.", "build");
+    assert_eq!(end.result, "READY abc1234 build");
+    assert_eq!(bins(&empty), ["agy", "claude"]);
+    assert_eq!(empty.slept, Vec::<u64>::new());
+    assert_eq!(empty.quota_reads, vec![false, true]);
+    assert_eq!(
+        empty.refusals,
+        [("agy exited with code 3".to_string(), now_s() + 3600)]
+    );
+    assert_eq!(Agy::refusal_why(&empty.refusals[0].0), "rate limit");
+
+    let refill = "2026-10-07T15:00:00Z";
+    let refill_sec = at(refill).as_second();
+    let mut with_quota = Fake {
+        agy: true,
+        order: Some(vec![GEMINI_SUB, Step::Subscription]),
+        quota_replies: [
+            None,
+            Some(prw_dev::reader::quota::Quota {
+                at: now_s(),
+                limits: vec![prw_dev::reader::quota::Limit {
+                    family: "Gemini".into(),
+                    span: prw_dev::reader::quota::Span::FiveHours,
+                    left: Some(0.0),
+                    refill: refill.into(),
+                }],
+                error: None,
+            }),
+        ]
+        .into(),
+        ..world(&[
+            Run {
+                err: "some unrecognized stderr line\n",
+                exit_code: Some(3),
+                ..Run::default()
+            },
+            answered(READY),
+        ])
+    };
+    let end = run(&mut with_quota, "Do the task.", "build");
+    assert_eq!(end.result, "READY abc1234 build");
+    assert_eq!(bins(&with_quota), ["agy", "claude"]);
+    assert_eq!(with_quota.quota_reads, vec![false, true]);
+    assert_eq!(with_quota.exhausted, [(GEMINI_SUB, refill_sec)]);
+}
+
+#[test]
+fn agy_exit_code_3_before_hooks_fire_rests_and_fails_over_without_deaf_retry() {
+    let mut w = Fake {
+        agy: true,
+        order: Some(vec![GEMINI_SUB, Step::Subscription]),
+        ..world(&[
+            Run {
+                exit_code: Some(3),
+                deaf: true,
+                ..Run::default()
+            },
+            answered(READY),
+        ])
+    };
+    let end = run(&mut w, "Do the task.", "build");
+    assert_eq!(end.result, "READY abc1234 build");
+    assert_eq!(bins(&w), ["agy", "claude"]);
+    assert_eq!(w.refusals.len(), 1);
+    assert_eq!(w.refusals[0].0, "agy exited with code 3");
+    assert!(
+        w.said
+            .iter()
+            .all(|l| !l.contains("its hooks were not loaded")),
+        "{:?}",
+        w.said
+    );
+}
+
+#[test]
+fn agy_exit_code_3_with_server_error_still_retries_once_without_resting() {
+    let err_503 = include_str!("../fixtures/agy-error-503-stderr.txt");
+    let err_404 = include_str!("../fixtures/agy-error-404-stderr.txt");
+    for (err, code) in [(err_503, 503), (err_404, 404)] {
+        let mut w = Fake {
+            agy: true,
+            order: Some(vec![GEMINI_SUB, Step::Subscription]),
+            ..world(&[
+                Run {
+                    err,
+                    sid: "conv-1\n",
+                    exit_code: Some(3),
+                    ..Run::default()
+                },
+                answered(READY),
+            ])
+        };
+        let end = run(&mut w, "Do the task.", "build");
+        assert_eq!(
+            (end.result.as_str(), bins(&w), w.refusals.len()),
+            ("READY abc1234 build", vec!["agy", "agy"], 0),
+            "code {code}"
+        );
+        assert!(
+            w.said.iter().any(|line| line
+                == &format!(
+                    "  build session ended with an error of the server ({code}): it is tried again"
+                )),
+            "{:?}",
+            w.said
+        );
+    }
+
+    let mut twice = Fake {
+        agy: true,
+        order: Some(vec![GEMINI_SUB, Step::Subscription]),
+        ..world(&[
+            Run {
+                err: err_404,
+                sid: "conv-1\n",
+                exit_code: Some(3),
+                ..Run::default()
+            },
+            Run {
+                err: err_404,
+                sid: "conv-2\n",
+                exit_code: Some(3),
+                ..Run::default()
+            },
+            answered(READY),
+        ])
+    };
+    let end = run(&mut twice, "Do the task.", "build");
+    assert_eq!(
+        (end.result.as_str(), bins(&twice)),
+        ("READY abc1234 build", vec!["agy", "agy", "claude"])
+    );
+    assert_eq!(
+        twice.refusals,
+        [(
+            "two sessions in a row ended with no result".to_string(),
+            now_s() + 3600
+        )]
     );
 }
 

@@ -48,6 +48,9 @@ impl ServerError {
 pub struct Agy;
 
 impl Agy {
+    pub const EXIT_ERROR: i32 = 3;
+    pub const EXIT_REFUSAL_LINE: &'static str = "agy exited with code 3";
+
     pub fn is_gemini(model: &str) -> bool {
         model.starts_with("gemini-")
     }
@@ -85,6 +88,9 @@ impl Agy {
         let mut all = serde_json::Map::new();
         if Self::on_key(step) {
             all.insert("modelProvider".into(), json!("gemini"));
+        }
+        if step.is_agy_signin() {
+            all.insert("useG1Credits".into(), json!(false));
         }
         if let Some(orchestrator) = Self::orchestrator_settings(model, effort) {
             all.insert("orchestrator".into(), orchestrator);
@@ -184,6 +190,11 @@ impl Agy {
         !Self::refusal_line(err).is_empty()
     }
 
+    pub fn exit_refused(err: &str, exit_code: Option<i32>) -> bool {
+        Self::refused(err)
+            || (exit_code == Some(Self::EXIT_ERROR) && Self::server_error(err).is_none())
+    }
+
     pub fn has_error(err: &str) -> bool {
         Ends::split_lines(err)
             .into_iter()
@@ -206,7 +217,11 @@ impl Agy {
         let says = |words: &[&str]| words.iter().any(|word| line.contains(word));
         if says(&[r#""error_code":402"#, "prepay", "failed_precondition"]) {
             "billing"
-        } else if says(&[r#""error_code":429"#, "resource_exhausted"]) {
+        } else if says(&[
+            r#""error_code":429"#,
+            "resource_exhausted",
+            Self::EXIT_REFUSAL_LINE,
+        ]) {
             "rate limit"
         } else {
             ""

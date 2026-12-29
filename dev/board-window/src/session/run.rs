@@ -32,6 +32,7 @@ pub struct StartCtx<'a> {
 pub struct RunOutcome {
     pub in_cloud: bool,
     pub ram: u64,
+    pub exit_code: Option<i32>,
     pub signed_in: bool,
     pub task_given: bool,
     pub sid_text: String,
@@ -100,6 +101,7 @@ impl Run {
         crate::standing::update_current(crate::standing::Standing::clear_wait);
         let on_agy = matches!(ctx.step, Step::Agy(..));
         let mut ram = 0;
+        let mut exit_code = None;
         let in_cloud = if ctx.step == Step::Subscription && ctx.label == "build" {
             match Self::in_the_cloud(ctx, opts, &mut ram) {
                 Ok(ran) => ran,
@@ -107,6 +109,7 @@ impl Run {
                     return RunOutcome {
                         in_cloud: false,
                         ram,
+                        exit_code: None,
                         signed_in: false,
                         task_given: true,
                         sid_text: String::new(),
@@ -125,7 +128,7 @@ impl Run {
             if ctx.sources.agy_key(&ctx.step) {
                 let told = ctx.prompt_tpl.for_agy(&self.prompt, self.sid.is_empty());
                 guard_dir = ctx.sessions.agy_guard_dir(ctx.answer, &self.sid_dir, &told);
-                ram = ctx.sessions.claude(
+                let ran = ctx.sessions.claude(
                     ctx.answer,
                     ctx.label,
                     &Agy::args(
@@ -138,6 +141,8 @@ impl Run {
                     ),
                     Agy::bin(&ctx.step),
                 );
+                ram = ran.ram;
+                exit_code = ran.exit_code;
                 task_given = ctx.sessions.agy_task_given(&guard_dir);
                 ctx.sessions.agy_guard_drop(&guard_dir);
             } else {
@@ -149,7 +154,7 @@ impl Run {
         } else if !in_cloud {
             let (guard, mcp) = (ctx.config.guard(), ctx.config.mcp());
             let claude_prompt = ctx.prompt_tpl.for_claude(&self.prompt, self.sid.is_empty());
-            ram = ctx.sessions.claude(
+            let ran = ctx.sessions.claude(
                 ctx.answer,
                 ctx.label,
                 &Session::claude_args(
@@ -167,6 +172,8 @@ impl Run {
                     Cli::Claude.word()
                 },
             );
+            ram = ran.ram;
+            exit_code = ran.exit_code;
         }
         let signed_in = Agy::on_key(&ctx.step) && ctx.sessions.agy_signed_in(ctx.answer, ctx.step);
         let sid_text = ctx.state.read(&format!("{}.sid", ctx.answer));
@@ -184,6 +191,7 @@ impl Run {
         RunOutcome {
             in_cloud,
             ram,
+            exit_code,
             signed_in,
             task_given,
             sid_text,

@@ -136,6 +136,7 @@ pub struct ClassifyCtx<'a> {
     pub on_agy: bool,
     pub task_given: bool,
     pub signed_in: bool,
+    pub exit_code: Option<i32>,
     pub cuts: u32,
     pub sid_text: &'a str,
     pub text: &'a str,
@@ -172,7 +173,8 @@ impl Ended {
         if ctx.on_agy
             && !ctx.task_given
             && !ctx.signed_in
-            && !Agy::refused(ctx.err)
+            && !Agy::exit_refused(ctx.err, ctx.exit_code)
+            && ctx.exit_code != Some(Agy::EXIT_ERROR)
             && !Agy::has_error(ctx.err)
         {
             if let Some(on) =

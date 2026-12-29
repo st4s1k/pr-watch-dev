@@ -857,16 +857,17 @@ fn a_run_on_the_google_sign_in_leaves_antigravity_on_when_the_sign_in_is_the_way
 }
 
 #[test]
-fn on_the_sign_in_agy_starts_with_no_key_and_no_settings_and_a_refusal_rests_until_it_names() {
+fn on_the_sign_in_agy_starts_with_no_key_disables_g1_credits_and_a_refusal_rests_until_it_names() {
     let run = refused_on_antigravity("agy-signin", &ON_THE_SIGN_IN, &[]);
     let h = &run.home;
     assert_eq!(
         h.out("agy"),
-        "gemini-4-neon medium key=none api=none settings=none\n"
+        "gemini-4-neon medium key=none api=none settings={\"useG1Credits\":false}\n"
     );
     let asked = h.out("agy-args");
     assert!(
-        !asked.contains("--settings") && !asked.contains("gem-made-up"),
+        asked.contains("\n--settings\n{\"useG1Credits\":false}\n")
+            && !asked.contains("gem-made-up"),
         "{asked}"
     );
     assert!(
@@ -1295,6 +1296,53 @@ echo '{"event":"result","result":{"response":"READY - build","usage":{"total_tok
             .ends_with("  build session: its hooks were not loaded: it is started again (1 of 2)"),
         "{}",
         retry_lines[0]
+    );
+}
+
+#[test]
+fn agy_exit_code_3_with_empty_stderr_rests_and_fails_over_without_deaf_retry() {
+    let h = home("agy-exit3-real");
+    order_of(&h, &ON_THE_SIGN_IN);
+    let (repo, end) = (
+        h.repo.display().to_string(),
+        h.top.join("end.json").display().to_string(),
+    );
+    fs::write(h.tools.join("state/antigravity.on"), "x").unwrap();
+    fs::write(h.tools.join("state/gate.json"), r#"{"mode":"whole"}"#).unwrap();
+    let script = r#"#!/bin/sh
+[ "$2" = "/usage" ] && exit 3
+echo 1 >> "$OUT/agy-runs"
+exit 3
+"#;
+    program(&h.top.join("bin/agy"), script);
+    let ran = h.run(&["session", "build", &repo, &end, "Do the task."]);
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stderr),
+        h.log()
+    );
+    assert_eq!(h.out("agy-runs").lines().count(), 1);
+    let ended: Value = serde_json::from_str(&text(&end)).unwrap();
+    assert_eq!(ended["result"], "READY - build");
+    assert!(h
+        .tools
+        .join("state/antigravity-gemini-subscription-until")
+        .exists());
+    assert_eq!(
+        fs::read_to_string(h.tools.join("state/antigravity-gemini-subscription-why"))
+            .unwrap()
+            .trim(),
+        "rate limit"
+    );
+    let log = h.log();
+    assert!(
+        !log.contains("its hooks were not loaded"),
+        "exit 3 must not retry as deaf:\n{log}"
+    );
+    assert!(
+        log.contains("agy exited with code 3"),
+        "expected exit-3 refusal line in log:\n{log}"
     );
 }
 

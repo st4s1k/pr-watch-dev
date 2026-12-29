@@ -13,7 +13,7 @@ use super::pool::KeyRest;
 use super::probe::Probe;
 use super::rampeak::RamPeak;
 use super::redact::Redact;
-use super::sessions::Sessions;
+use super::sessions::{ClaudeRun, Sessions};
 use super::settingsline::SettingsLine;
 use super::sourcepick::DiskSourceState;
 use super::sources::{Room, SessionSources, StageOrder};
@@ -763,7 +763,7 @@ impl SessionSources for Real {
 }
 
 impl Sessions for Real {
-    fn claude(&self, answer: &str, label: &str, args: &[String], bin: &str) -> u64 {
+    fn claude(&self, answer: &str, label: &str, args: &[String], bin: &str) -> ClaudeRun {
         Self::end_with_parent();
         let (err, pid) = (format!("{answer}.err"), format!("{answer}.pid"));
         let credential = Some(bin)
@@ -786,7 +786,7 @@ impl Sessions for Real {
             Ok(live) => live,
             Err(why) => {
                 Self::append(&err, &format!("live: {why}\n"));
-                return 0;
+                return ClaudeRun::default();
             }
         };
         let on_agy = bin.starts_with("agy");
@@ -822,6 +822,7 @@ impl Sessions for Real {
         let started = run.spawn();
         drop(run);
         let mut ram = 0;
+        let mut exit_code = None;
         match started {
             Ok(mut claude) => {
                 let _ = fs::write(&pid, format!("{}\n", claude.id()));
@@ -830,14 +831,16 @@ impl Sessions for Real {
                     let (to, key) = (PathBuf::from(&err), gemini.clone());
                     std::thread::spawn(move || Redact::copy(stderr, &to, &key))
                 });
-                let outside = Outside::wait(&mut claude);
-                if let Some(outside) = outside {
-                    Outside::end(&mut claude);
-                    let _ = live.kill();
-                    let _ = live.wait();
-                    self.say(&outside.line(label, claude.id()));
-                    let _ = fs::remove_file(&pid);
-                    std::process::exit(outside.code());
+                match Outside::wait(&mut claude) {
+                    Ok(code) => exit_code = code,
+                    Err(outside) => {
+                        Outside::end(&mut claude);
+                        let _ = live.kill();
+                        let _ = live.wait();
+                        self.say(&outside.line(label, claude.id()));
+                        let _ = fs::remove_file(&pid);
+                        std::process::exit(outside.code());
+                    }
                 }
                 ram = peak.map_or(0, RamPeak::finish);
                 if let Some(kept) = kept {
@@ -859,7 +862,7 @@ impl Sessions for Real {
             self.say(&left);
         }
         let _ = TestSweep::run(self.tools(), &[self.dir.display().to_string()]);
-        ram
+        ClaudeRun { ram, exit_code }
     }
 
     fn agy_signed_in(&self, answer: &str, step: Step) -> bool {
