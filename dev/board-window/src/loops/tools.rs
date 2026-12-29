@@ -9,7 +9,7 @@ use super::prompts::On;
 use super::toolstree::Unfinished;
 use crate::cmds::devhome::DevHome;
 use crate::queue::text::{free_name, slug_of};
-use crate::reader::items::same_title;
+use crate::reader::items::{same_title, Priority};
 use crate::reader::parts::Parts;
 use crate::session::{End, Session};
 use crate::ship::short;
@@ -346,10 +346,10 @@ impl ToolsLoop {
             let added = w.new_items();
             w.groom(&added);
             let hail_mary = w.hail_mary();
-            let work = if lifted.is_some() {
-                vec![]
-            } else if hail_mary {
+            let work = if hail_mary && lifted.as_ref().is_none_or(|p| p.level < Priority::Urgent) {
                 w.queued_items()
+            } else if lifted.is_some() {
+                vec![]
             } else {
                 w.first_item().into_iter().collect()
             };
@@ -400,7 +400,7 @@ impl ToolsLoop {
                 built.again();
                 continue;
             }
-            let batch = if hail_mary && lifted.is_none() {
+            let batch = if hail_mary && pick.level < Priority::Urgent {
                 let pause_at = w.pause_mark();
                 let mut candidates = vec![pick.clone()];
                 for item in &work {

@@ -14,7 +14,7 @@ use super::pick::Pick;
 use super::plan::PlanBuild;
 use super::prompts::On;
 use crate::queue::text::title_of_text;
-use crate::reader::items::same_title;
+use crate::reader::items::{same_title, Priority};
 use crate::reader::parts::Parts;
 use crate::session::End;
 use crate::ship::taken::Taken;
@@ -746,7 +746,7 @@ impl<'a> Run<'a> {
             }
             from = self.git.main_head();
         }
-        let picked = if hail_mary && lifted.is_none() {
+        let picked = if hail_mary && pick.level < Priority::Urgent {
             let pause_at = self.pass.pause_mark();
             let mut candidates = vec![pick.clone()];
             candidates.extend(

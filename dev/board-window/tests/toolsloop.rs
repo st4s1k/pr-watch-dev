@@ -1741,3 +1741,60 @@ fn hail_mary_batch_checks_subjects_ships_first_built_and_retries_unbuilt() {
         1
     );
 }
+
+#[test]
+fn hail_mary_batches_lifted_high_item_and_keeps_urgent_solo() {
+    let high = Pick {
+        name: "a.json".into(),
+        level: prw_dev::reader::items::Priority::High,
+        ..sized(ITEM, "M")
+    };
+    let mut batched = kit();
+    batched.env.hail_mary = true;
+    batched.req = Some(high.clone());
+    batched.queued = vec![
+        high,
+        Pick {
+            name: "b.json".into(),
+            ..sized(SECOND, "S")
+        },
+    ];
+    batched.built_head = Some("batchhigh1".into());
+    batched.subjects = vec![ITEM.into(), SECOND.into()];
+    batched.sessions = vec![ended("READY batchhigh1 Second item.", "opus")];
+    batched.stop_after = 1;
+    assert_eq!(ToolsLoop::run(&mut batched), LoopEnd::Stopped);
+    assert!(
+        batched.tasks[0].contains("HAIL MARY BATCH (2 items)"),
+        "{}",
+        batched.tasks[0]
+    );
+    assert_eq!(batched.count(&format!("ship batchhigh1 {ITEM} true")), 1);
+
+    let urgent = Pick {
+        name: "u.json".into(),
+        level: prw_dev::reader::items::Priority::Urgent,
+        ..sized(ITEM, "S")
+    };
+    let mut solo = kit();
+    solo.env.hail_mary = true;
+    solo.req = Some(urgent.clone());
+    solo.queued = vec![
+        urgent,
+        Pick {
+            name: "b.json".into(),
+            ..sized(SECOND, "S")
+        },
+    ];
+    solo.built_head = Some("urgent1".into());
+    solo.subjects = vec![ITEM.into()];
+    solo.sessions = vec![ended("READY urgent1 First item.", "opus")];
+    solo.stop_after = 1;
+    assert_eq!(ToolsLoop::run(&mut solo), LoopEnd::Stopped);
+    assert!(
+        !solo.tasks[0].contains("HAIL MARY BATCH"),
+        "{}",
+        solo.tasks[0]
+    );
+    assert_eq!(solo.count(&format!("ship urgent1 {ITEM} true")), 1);
+}

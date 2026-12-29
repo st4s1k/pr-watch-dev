@@ -218,6 +218,7 @@ struct HmBuild {
     lane: String,
     hail_mary: bool,
     runs_on: settings::RunsWhere,
+    lifted: Option<Pick>,
     work: Vec<Pick>,
     pause_mark: String,
     unready_pictures: Vec<String>,
@@ -378,7 +379,7 @@ impl BuildQueue for HmRoles<'_> {
         true
     }
     fn first_lifted(&self) -> Option<Pick> {
-        None
+        self.0.borrow().lifted.clone()
     }
     fn picture_ready(&self, pick: &Pick) -> bool {
         !self
@@ -538,6 +539,7 @@ fn build_loop_hail_mary_retries_unbuilt_items_alone() {
 #[derive(Default)]
 struct HmTools {
     hail_mary: bool,
+    lifted: Option<Pick>,
     items: Vec<Pick>,
     sessions: Vec<End>,
     calls: Vec<(String, String)>,
@@ -666,7 +668,7 @@ impl ToolsWorld for HmTools {
         self.hail_mary
     }
     fn first_lifted(&mut self) -> Option<Pick> {
-        None
+        self.lifted.clone()
     }
     fn unread_line(&mut self) -> String {
         String::new()
@@ -845,6 +847,127 @@ fn shipping_a_hail_mary_batch_marks_every_shipped_item_done_on_any_lane() {
         w.steps.iter().any(|s| s == "done bugs Bug two. bbb2222"),
         "{:?}",
         w.steps
+    );
+}
+
+#[test]
+fn build_loop_hail_mary_batches_lifted_high_and_keeps_urgent_solo() {
+    let high = Pick {
+        level: Priority::High,
+        ..make_pick("one.json", "High bug.", "M", "Fix high bug.")
+    };
+    let state = RefCell::new(HmBuild {
+        lane: "bugs".into(),
+        hail_mary: true,
+        lifted: Some(high.clone()),
+        work: vec![
+            high,
+            make_pick("two.json", "Bug two.", "S", "Fix bug two."),
+            make_pick("three.json", "Bug three.", "S", "Fix bug three."),
+        ],
+        sessions: vec![ready_end("abc1234", "Bug three.")],
+        subjects: vec!["High bug.".into(), "Bug two.".into(), "Bug three.".into()],
+        ..HmBuild::default()
+    });
+    let mut pass = HmPass(&state);
+    let roles = HmRoles(&state);
+    BuildLoop::new(&mut pass, &roles, &roles, &roles, &roles, &roles).run("");
+
+    let w = state.borrow();
+    assert_eq!(w.calls.len(), 1);
+    assert!(w.tasks[0].contains("HAIL MARY BATCH (3 items)"));
+    assert!(w.tasks[0].contains("Fix bug two."));
+    assert!(w.tasks[0].contains("Fix bug three."));
+    assert!(w
+        .said
+        .iter()
+        .any(|line| line.contains("hail mary batch of 3 items")));
+    assert_eq!(w.shipped, vec![("abc1234".into(), "High bug.".into())]);
+
+    let urgent = Pick {
+        level: Priority::Urgent,
+        ..make_pick("u1.json", "Urgent bug.", "S", "Fix urgent bug.")
+    };
+    let urgent_state = RefCell::new(HmBuild {
+        lane: "bugs".into(),
+        hail_mary: true,
+        lifted: Some(urgent.clone()),
+        work: vec![
+            urgent,
+            make_pick("two.json", "Bug two.", "S", "Fix bug two."),
+        ],
+        sessions: vec![ready_end("urg1234", "Urgent bug.")],
+        subjects: vec!["Urgent bug.".into()],
+        ..HmBuild::default()
+    });
+    let mut urgent_pass = HmPass(&urgent_state);
+    let urgent_roles = HmRoles(&urgent_state);
+    BuildLoop::new(
+        &mut urgent_pass,
+        &urgent_roles,
+        &urgent_roles,
+        &urgent_roles,
+        &urgent_roles,
+        &urgent_roles,
+    )
+    .run("");
+
+    let uw = urgent_state.borrow();
+    assert_eq!(uw.calls.len(), 1);
+    assert!(!uw.tasks[0].contains("HAIL MARY BATCH"));
+    assert_eq!(uw.shipped, vec![("urg1234".into(), "Urgent bug.".into())]);
+}
+
+#[test]
+fn tools_loop_hail_mary_batches_lifted_high_and_keeps_urgent_solo() {
+    let high = Pick {
+        level: Priority::High,
+        ..make_pick("t1.json", "High tool.", "M", "Build high tool.")
+    };
+    let mut w = HmTools {
+        hail_mary: true,
+        lifted: Some(high.clone()),
+        items: vec![
+            high,
+            make_pick("t2.json", "Tool two.", "S", "Build tool two."),
+        ],
+        sessions: vec![ready_end("toolsha123", "Tool two.")],
+        subjects: vec!["High tool.".into(), "Tool two.".into()],
+        ..HmTools::default()
+    };
+    let end = ToolsLoop::run(&mut w);
+    assert_eq!(end, LoopEnd::Stopped);
+    assert_eq!(w.calls, vec![("build".into(), "M".into())]);
+    assert!(w.tasks[0].contains("HAIL MARY BATCH (2 items)"));
+    assert!(w.tasks[0].contains("Build tool two."));
+    assert!(w
+        .said
+        .iter()
+        .any(|line| line.contains("hail mary batch of 2 items")));
+    assert_eq!(w.landed, vec![("toolsha123".into(), "High tool.".into())]);
+
+    let urgent = Pick {
+        level: Priority::Urgent,
+        ..make_pick("u1.json", "Urgent tool.", "S", "Build urgent tool.")
+    };
+    let mut uw = HmTools {
+        hail_mary: true,
+        lifted: Some(urgent.clone()),
+        items: vec![
+            urgent,
+            make_pick("t2.json", "Tool two.", "S", "Build tool two."),
+        ],
+        sessions: vec![ready_end("toolsha123", "Urgent tool.")],
+        subjects: vec!["Urgent tool.".into()],
+        ..HmTools::default()
+    };
+    let end = ToolsLoop::run(&mut uw);
+    assert_eq!(end, LoopEnd::Stopped);
+    assert_eq!(uw.calls, vec![("build".into(), "S".into())]);
+    assert!(!uw.tasks[0].contains("HAIL MARY BATCH"));
+    assert_eq!(
+        uw.landed,
+        vec![("toolsha123".into(), "Urgent tool.".into())]
     );
 }
 
