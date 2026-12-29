@@ -120,6 +120,11 @@ impl RefactorAudit {
         }
     }
 
+    pub fn model_read_due(w: &mut dyn FinderWorld) -> bool {
+        let started = w.seconds();
+        w.last_read() + WEEK <= started && !w.paused()
+    }
+
     pub fn model_read(w: &mut dyn FinderWorld, measures: &[Measure]) {
         let started = w.seconds();
         let crates = worst_crates(measures);

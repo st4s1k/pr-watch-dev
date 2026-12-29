@@ -28,6 +28,7 @@ const TOP: usize = 3;
 const CLIPPY_LIMIT: Duration = Duration::from_secs(600);
 const MACHETE_LIMIT: Duration = Duration::from_secs(120);
 const LANE: &str = "refactor";
+const TOOLS_LANE: &str = "tools";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -48,7 +49,7 @@ pub struct Measure {
 }
 
 pub trait FinderWorld {
-    fn queued(&mut self) -> usize;
+    fn queued(&mut self, lane: &str) -> usize;
     fn measures(&mut self) -> Vec<Measure>;
     fn unread(&mut self) -> Vec<String>;
     fn paused(&mut self) -> bool;
@@ -153,41 +154,56 @@ pub fn finder_pass(w: &mut dyn FinderWorld) {
 
 pub fn finder_pass_now(w: &mut dyn FinderWorld, now: bool) {
     let at = w.now();
-    let held = w.queued();
-    let room = MOST_ITEMS.saturating_sub(held);
-    if room > 0 {
+    let held_refactor = w.queued(LANE);
+    let held_tools = w.queued(TOOLS_LANE);
+    let mut room_refactor = MOST_ITEMS.saturating_sub(held_refactor);
+    let mut room_tools = MOST_ITEMS.saturating_sub(held_tools);
+    let has_room = room_refactor > 0 || room_tools > 0;
+    let model_due = RefactorAudit::model_read_due(w);
+    if has_room || model_due {
         let measures = w.measures();
-        let items: Vec<_> = measures
-            .iter()
-            .filter_map(|m| find_item(m, &at).map(|item| (item, lane_of(m))))
-            .collect();
-        let unread = w.unread();
-        if !unread.is_empty() {
-            w.say(&format!(
-                "finder: the Refactor lane holds {held} of {MOST_ITEMS}; could not read: {}",
-                unread.join("; ")
-            ));
-        }
-        if items.is_empty() {
-            if unread.is_empty() {
-                w.say(&format!("finder: the Refactor lane holds {held} of {MOST_ITEMS} and the measures show nothing to queue"));
+        if has_room {
+            let items: Vec<_> = measures
+                .iter()
+                .filter_map(|m| find_item(m, &at).map(|item| (item, lane_of(m))))
+                .collect();
+            let unread = w.unread();
+            if !unread.is_empty() {
+                w.say(&format!(
+                    "finder: the Refactor lane holds {held_refactor} of {MOST_ITEMS}; could not read: {}",
+                    unread.join("; ")
+                ));
             }
-        } else {
-            let mut went = 0;
-            for ((name, title, text), lane) in items {
-                let (ok, said) = w.add(&name, &text, lane);
-                w.say(&format!("finder: {title} {said}"));
-                went += usize::from(ok);
-                if went == room {
-                    break;
+            if items.is_empty() {
+                if unread.is_empty() {
+                    w.say(&format!("finder: the Refactor lane holds {held_refactor} of {MOST_ITEMS} and the measures show nothing to queue"));
+                }
+            } else {
+                for ((name, title, text), lane) in items {
+                    let room = if lane == TOOLS_LANE {
+                        &mut room_tools
+                    } else {
+                        &mut room_refactor
+                    };
+                    if *room == 0 {
+                        continue;
+                    }
+                    let (ok, said) = w.add(&name, &text, lane);
+                    w.say(&format!("finder: {title} {said}"));
+                    if ok {
+                        *room -= 1;
+                    }
+                    if room_refactor == 0 && room_tools == 0 {
+                        break;
+                    }
                 }
             }
-            RefactorAudit::model_read(w, &measures);
         }
+        RefactorAudit::model_read(w, &measures);
     }
     if w.needs_let_underscore_lint() {
         let (name, title, text) = SilentDrops::enable_item(&at);
-        let (_, said) = w.add(&name, &text, "tools");
+        let (_, said) = w.add(&name, &text, TOOLS_LANE);
         w.say(&format!("finder: {title} {said}"));
     }
     RefactorAudit::diff_read_with(w, now);
@@ -579,11 +595,20 @@ impl Real {
         }
         repaired_of(&commits)
     }
+    fn write_stamp(&mut self, name: &str, at: i64) {
+        let path = DevHome::of(&self.w.q.tools).join("state").join(name);
+        if let Err(err) = fs::write(&path, format!("{at}\n")) {
+            self.say(&format!(
+                "finder: could not write {}: {err}",
+                path.display()
+            ));
+        }
+    }
 }
 
 impl FinderWorld for Real {
-    fn queued(&mut self) -> usize {
-        self.w.q.pairs.in_dir(LANE).len()
+    fn queued(&mut self, lane: &str) -> usize {
+        self.w.q.pairs.in_dir(lane).len()
     }
 
     fn measures(&mut self) -> Vec<Measure> {
@@ -634,12 +659,7 @@ impl FinderWorld for Real {
     }
 
     fn read_done(&mut self, at: i64) {
-        drop(fs::write(
-            DevHome::of(&self.w.q.tools)
-                .join("state")
-                .join(RefactorAudit::READ_STAMP),
-            format!("{at}\n"),
-        ));
+        self.write_stamp(RefactorAudit::READ_STAMP, at);
     }
 
     fn last_diff_read(&mut self) -> i64 {
@@ -654,12 +674,7 @@ impl FinderWorld for Real {
     }
 
     fn diff_read_done(&mut self, at: i64) {
-        drop(fs::write(
-            DevHome::of(&self.w.q.tools)
-                .join("state")
-                .join(RefactorAudit::DIFF_READ_STAMP),
-            format!("{at}\n"),
-        ));
+        self.write_stamp(RefactorAudit::DIFF_READ_STAMP, at);
     }
 
     fn recent_diff(&mut self) -> String {
@@ -736,7 +751,11 @@ impl FinderWorld for Real {
 }
 
 pub fn read_answer(end: &End) -> Option<String> {
-    if end.cut_off() || end.stopped || end.answer.is_empty() {
+    if end.cut_off()
+        || end.stopped
+        || end.answer.is_empty()
+        || !end.result.starts_with("READY finder")
+    {
         return None;
     }
     fs::read_to_string(&end.answer).ok()
@@ -752,10 +771,14 @@ pub fn real(tools: &Path) -> impl FinderWorld {
 
 fn stamp_tried(tools: &Path) {
     let stamp = DevHome::of(tools).join("state").join(FINDER_TRIED);
-    drop(files::put_unique(
-        &stamp,
-        &format!("{}\n", jiff::Timestamp::now().as_second()),
-    ));
+    if let Err(err) =
+        files::put_unique(&stamp, &format!("{}\n", jiff::Timestamp::now().as_second()))
+    {
+        files::say(
+            tools,
+            &format!("finder: could not write {}: {err}", stamp.display()),
+        );
+    }
 }
 
 pub fn start(tools: &Path, host: &dyn SessionHost) -> Result<String, Error> {

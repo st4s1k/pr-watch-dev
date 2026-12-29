@@ -15,6 +15,7 @@ use std::path::Path;
 
 struct Made {
     queued: usize,
+    queued_tools: usize,
     measures: Option<Vec<Measure>>,
     added: Vec<(String, String, String)>,
     said: Vec<String>,
@@ -36,6 +37,7 @@ struct Made {
 fn made(queued: usize, measures: Option<Vec<Measure>>) -> Made {
     Made {
         queued,
+        queued_tools: queued,
         measures,
         added: vec![],
         said: vec![],
@@ -74,8 +76,12 @@ fn fixture() -> Vec<Measure> {
 }
 
 impl FinderWorld for Made {
-    fn queued(&mut self) -> usize {
-        self.queued
+    fn queued(&mut self, lane: &str) -> usize {
+        if lane == "tools" {
+            self.queued_tools
+        } else {
+            self.queued
+        }
     }
     fn measures(&mut self) -> Vec<Measure> {
         self.measures.take().expect("read the measures")
@@ -586,6 +592,7 @@ fn a_read_gives_the_answer_files_text_and_a_cut_one_gives_none() {
     let file = dir.join("answer.md");
     std::fs::write(&file, "ITEM refactor x\nEND ITEM\n").unwrap();
     let end = End {
+        result: "READY finder".to_string(),
         answer: file.display().to_string(),
         ..End::default()
     };
@@ -613,8 +620,20 @@ fn a_read_gives_the_answer_files_text_and_a_cut_one_gives_none() {
             answer: String::new(),
             ..end.clone()
         },
+        End {
+            result: String::new(),
+            ..end.clone()
+        },
+        End {
+            result: "FAILED finder · timed out".to_string(),
+            ..end.clone()
+        },
+        End {
+            result: "READY".to_string(),
+            ..end.clone()
+        },
     ] {
-        assert_eq!(read_answer(&cut), None);
+        assert_eq!(read_answer(&cut), None, "{cut:?}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1410,6 +1429,114 @@ fn split_repos_read_decisions_and_dev_sources_from_pr_watch_dev() {
     assert!(
         log.contains("finder: could not read ") && log.contains("DECISIONS.md"),
         "missing DECISIONS.md must log, not silently drop: {log}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn finder_caps_tools_and_refactor_per_lane_without_starving_either() {
+    let measures = vec![
+        measure(Kind::SilentDrop, "prw-dev", 5),
+        measure(Kind::File, "dev/board-window/src/a.rs", 900),
+        measure(Kind::File, "dev/board-window/src/b.rs", 850),
+        measure(Kind::File, "dev/board-window/src/c.rs", 800),
+        measure(Kind::File, "crates/core/src/a.rs", 750),
+        measure(Kind::File, "crates/core/src/b.rs", 700),
+        measure(Kind::File, "crates/core/src/c.rs", 650),
+        measure(Kind::File, "crates/core/src/d.rs", 600),
+    ];
+
+    let mut both_open = made(0, Some(measures.clone()));
+    finder_pass(&mut both_open);
+    let tools_added: Vec<&str> = both_open
+        .added
+        .iter()
+        .filter(|a| a.2 == "tools")
+        .map(|a| a.0.as_str())
+        .collect();
+    let refactor_added: Vec<&str> = both_open
+        .added
+        .iter()
+        .filter(|a| a.2 == "refactor")
+        .map(|a| a.0.as_str())
+        .collect();
+    assert_eq!(tools_added.len(), MOST_ITEMS, "{tools_added:?}");
+    assert_eq!(refactor_added.len(), MOST_ITEMS, "{refactor_added:?}");
+
+    let mut tools_full = made(0, Some(measures.clone()));
+    tools_full.queued_tools = MOST_ITEMS;
+    finder_pass(&mut tools_full);
+    assert!(
+        tools_full.added.iter().all(|a| a.2 == "refactor"),
+        "{:?}",
+        tools_full.added
+    );
+    assert_eq!(tools_full.added.len(), MOST_ITEMS);
+
+    let mut refactor_full = made(MOST_ITEMS, Some(measures));
+    refactor_full.queued_tools = 1;
+    finder_pass(&mut refactor_full);
+    assert!(
+        refactor_full.added.iter().all(|a| a.2 == "tools"),
+        "{:?}",
+        refactor_full.added
+    );
+    assert_eq!(refactor_full.added.len(), 2);
+}
+
+#[test]
+fn weekly_model_read_runs_when_lanes_are_full_or_only_repaired_measures_exist() {
+    let mut full = made(MOST_ITEMS, Some(fixture()));
+    full.last_read = 0;
+    full.reply = Some(block("refactor", "split-big", "40 lines cut"));
+    finder_pass(&mut full);
+    assert_eq!(
+        full.added
+            .iter()
+            .filter(|a| a.0.starts_with("refactor-find-"))
+            .count(),
+        0,
+        "full lanes queue no measure items"
+    );
+    assert_eq!((full.sessions, full.stamped), (1, Some(full.seconds)));
+    assert_eq!(from_read(&full).len(), 1);
+
+    let mut repaired_only = made(
+        0,
+        Some(vec![measure(Kind::Repaired, "crates/core/src/a.rs", 6)]),
+    );
+    repaired_only.last_read = 0;
+    repaired_only.reply = Some(block("refactor", "rewrite-a", "30 lines cut"));
+    finder_pass(&mut repaired_only);
+    assert_eq!(
+        (repaired_only.sessions, repaired_only.stamped),
+        (1, Some(repaired_only.seconds))
+    );
+    assert_eq!(from_read(&repaired_only).len(), 1);
+}
+
+#[test]
+fn stamp_write_errors_are_logged_instead_of_silently_dropped() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("refactorfind-stamp-err-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let tools = root.join("dev");
+    let state = tools.join("state");
+    fs::create_dir_all(state.join(RefactorAudit::READ_STAMP)).unwrap();
+    fs::create_dir_all(state.join(RefactorAudit::DIFF_READ_STAMP)).unwrap();
+
+    let mut real_world = prw_dev::cmds::refactorfind::real(&tools);
+    real_world.read_done(123);
+    real_world.diff_read_done(456);
+
+    let log = fs::read_to_string(state.join("queue.log")).unwrap_or_default();
+    assert!(
+        log.contains("finder: could not write ") && log.contains(RefactorAudit::READ_STAMP),
+        "{log}"
+    );
+    assert!(
+        log.contains("finder: could not write ") && log.contains(RefactorAudit::DIFF_READ_STAMP),
+        "{log}"
     );
     let _ = fs::remove_dir_all(&root);
 }
