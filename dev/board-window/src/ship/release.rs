@@ -229,8 +229,8 @@ impl ReleaseCut {
              Scan: {said}\n\
              Log: {log}\n\n\
              Two ways on:\n\
-             - False find: prove it in the built file, ask the maintainer for a typed yes before any change to the scan, then run `prw-dev run release again`.\n\
-             - Real find: remove it from the source, then cut again.\n\n\
+             - Proven compiler or binary false find: prove it in the built file, back up `release.py`, fix the scan rule, verify real-leak checks still pass, run `prw-dev run release again`, and tell the maintainer in one plain line.\n\
+             - Real or uncertain find (real text, docs, filenames, secrets, emails): stop the release and ask the maintainer.\n\n\
              {pause_line}\n"
         );
         if !queue.write_topic(&name, &body) {

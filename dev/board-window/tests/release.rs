@@ -2421,8 +2421,33 @@ fn scan_stop_in_finish_cut_opens_a_topic() {
         body.contains("/t/sessions/release-v1.3.0-failed-1146.log"),
         "body: {body}"
     );
-    assert!(body.contains("False find"), "body: {body}");
-    assert!(body.contains("Real find"), "body: {body}");
+    assert!(
+        !body.contains("ask the maintainer for a typed yes"),
+        "body: {body}"
+    );
+    assert!(
+        body.contains("Proven compiler or binary false find"),
+        "body: {body}"
+    );
+    assert!(body.contains("prove it in the built file"), "body: {body}");
+    assert!(body.contains("back up `release.py`"), "body: {body}");
+    assert!(body.contains("fix the scan rule"), "body: {body}");
+    assert!(
+        body.contains("verify real-leak checks still pass"),
+        "body: {body}"
+    );
+    assert!(
+        body.contains("run `prw-dev run release again`"),
+        "body: {body}"
+    );
+    assert!(
+        body.contains("tell the maintainer in one plain line"),
+        "body: {body}"
+    );
+    assert!(
+        body.contains("Real or uncertain find (real text, docs, filenames, secrets, emails): stop the release and ask the maintainer."),
+        "body: {body}"
+    );
     assert!(!body.contains("until a cut passes"), "body: {body}");
 }
 
