@@ -1,8 +1,11 @@
 use crate::clock::Clock;
 use crate::cmds::usage::chatroom::ChatRoom;
 use crate::cmds::usage::lines::Line;
-use crate::curve::WEEK_MS;
+use crate::curve::{line_y, pause_cal, shape_in, Shape, WEEK_MS};
+use crate::pause::PauseLine;
+use crate::reader::gaterule::Mode;
 use crate::reader::usage::Usage;
+use crate::spend::Lift;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use num_traits::ToPrimitive;
@@ -55,7 +58,57 @@ pub fn week_line_path(u: &Usage, tz: &TimeZone) -> Option<Vec<At>> {
         .collect()
 }
 
+pub fn builds_paused_at_now(u: &Usage, lift: Option<&Lift>, tz: &TimeZone) -> bool {
+    let Some(used) = used_of(u) else {
+        return false;
+    };
+    match u.gate.mode {
+        Mode::Whole => false,
+        Mode::Workdays => keep_line(u).is_some_and(|flat| used >= flat),
+        Mode::Calendar => {
+            let Some(pace) = pace_ms(u, tz) else {
+                return false;
+            };
+            let (Some(now_f), Some(to_f)) = (pace.now.to_f64(), pace.to.to_f64()) else {
+                return false;
+            };
+            if now_f >= to_f - FREE_MS {
+                return false;
+            }
+            let now_x = pace.x(now_f);
+            let drop = if u.held.is_some() {
+                PauseLine::gap_of(u)
+            } else {
+                0.0
+            };
+            let threshold = if u.gate.follow_line {
+                u.follow
+                    .filter(|[x0, _]| now_x >= *x0)
+                    .map(|anchor| (line_y(anchor, now_x) - drop).max(0.0))
+            } else if points_of(u) > 0.0 {
+                let base = shape_in(u);
+                let sh = Shape {
+                    points: u.gate.points + lift.map_or(0.0, |l| l.at(now_x)),
+                    follow: None,
+                    ..base
+                };
+                Some(pause_cal(&sh, now_x, drop))
+            } else {
+                None
+            };
+            threshold.is_some_and(|limit| used >= limit)
+        }
+    }
+}
+
 pub fn week_room(u: &Usage, tz: &TimeZone) -> Option<(f64, String)> {
+    week_room_with(u, None, tz)
+}
+
+pub fn week_room_with(u: &Usage, lift: Option<&Lift>, tz: &TimeZone) -> Option<(f64, String)> {
+    if builds_paused_at_now(u, lift, tz) {
+        return None;
+    }
     let (_, l, until, room) = week_room_of(u, tz)?;
     let at = Timestamp::from_millisecond(until)
         .ok()?

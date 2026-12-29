@@ -600,3 +600,60 @@ fn the_legend_leaves_out_the_pace_to_reset_a_week_does_not_draw() {
         .collect();
     assert!(!names.iter().any(|n| n == "Pace to reset"), "{names:?}");
 }
+
+#[test]
+fn follow_line_omits_week_room_tag_while_used_is_above_pause() {
+    use prw_dev_ui::reader::gateheld::GatePause;
+
+    let (mut read, mut u) = read(Mode::Calendar);
+    u.gate.follow_line = true;
+    u.follow = Some([28.57, 59.0]);
+    u.held = Some(GatePause {
+        until: "13:05".into(),
+        next_look: "12:15".into(),
+    });
+    if let Ok(line) = &mut u.line {
+        line.week = 92.0;
+        line.week_used = Some(92.0);
+    }
+    read["usage"] = json!(u);
+    Chart::fill_in(&mut read, &tz());
+    let u: Usage = serde_json::from_value(read["usage"].clone()).unwrap();
+    assert!(
+        read["usage"]["chart"]["week_room"].is_null(),
+        "week_room must be omitted while paused above Pause: {}",
+        read["usage"]["chart"]["week_room"]
+    );
+    let tags = LimitMarks::tags(&u, &prw_ui::theme::SPRING_NIGHT);
+    assert!(
+        tags.iter().any(|t| t.words.starts_with("Pause ")),
+        "Pause tag must stay: {:?}",
+        tags.iter().map(|t| &t.words).collect::<Vec<_>>()
+    );
+    assert!(
+        !tags.iter().any(|t| t.words.contains(" until ")),
+        "positive room tag must not contradict Pause: {:?}",
+        tags.iter().map(|t| &t.words).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn follow_line_keeps_week_room_tag_while_used_is_below_pause() {
+    let (mut read, mut u) = read(Mode::Calendar);
+    u.gate.follow_line = true;
+    u.follow = Some([20.0, 50.0]);
+    u.held = None;
+    read["usage"] = json!(u);
+    Chart::fill_in(&mut read, &tz());
+    let u: Usage = serde_json::from_value(read["usage"].clone()).unwrap();
+    let words = read["usage"]["chart"]["week_room"]["words"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        words.contains(" % until "),
+        "week_room should stay when used is under Pause: {words:?}"
+    );
+    let tags = LimitMarks::tags(&u, &prw_ui::theme::SPRING_NIGHT);
+    assert!(tags.iter().any(|t| t.words.starts_with("Pause ")));
+    assert!(tags.iter().any(|t| t.words.contains(" % until ")));
+}

@@ -1,5 +1,5 @@
 use crate::days::days;
-use crate::gate::{week_line_path, week_room};
+use crate::gate::{week_line_path, week_room_with};
 use crate::keepsteps::keep_steps;
 use crate::limits::Limits;
 use crate::paceview::PaceView;
@@ -57,7 +57,7 @@ impl Chart {
         let zig = path.map_or(Value::Null, |z| json!(z.path));
         json!({ "zone": tz.iana_name(), "room": room, "steps": steps, "days": days, "out": out,
             "out_base": out_base, "zig": zig, "week_line": week_line_path(u, tz),
-            "week_room": week_room(u, tz).map(|(y, words)| json!({ "y": y, "words": words })),
+            "week_room": week_room_with(u, lift, tz).map(|(y, words)| json!({ "y": y, "words": words })),
             "limits": Limits::limits(u, room, lift, tz) })
     }
 }
