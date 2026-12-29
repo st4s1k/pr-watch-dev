@@ -888,6 +888,7 @@ fn read_and_diff_prompts_cover_dev_crates_all_five_quality_checks_and_large_rewr
         "weekly prompt must not exclude dev tools: {weekly}"
     );
     let daily = RefactorAudit::diff_prompt(
+        "/t",
         "/r",
         "abc1234 2026-12-24 10:00 +0000 Fix\n dev/board-window/src/cmds/refactorfind.rs | 4 ++--\n",
     );
@@ -1294,4 +1295,121 @@ fn board_subcrates_route_to_tools_and_join_lint_tables() {
         ]
     );
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn split_repos_read_decisions_and_dev_sources_from_pr_watch_dev() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("refactorfind-split-repos-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let app = root.join("pr-watch");
+    let dev_repo = root.join("pr-watch-dev");
+    let tools = dev_repo.join("dev");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&tools).unwrap();
+
+    write_file(
+        &app,
+        "Cargo.toml",
+        "[lints.clippy]\nlet_underscore_must_use = \"warn\"\n",
+    );
+    write_file(
+        &app,
+        "crates/core/src/a.rs",
+        "fn a() { let _ = app_drop(); }\n",
+    );
+
+    for table in [
+        "dev/board-window/Cargo.toml",
+        "dev/board-window/crates/reader/Cargo.toml",
+        "dev/board-window/crates/ui/Cargo.toml",
+        "dev/ticketboard/crates/ticketboard/Cargo.toml",
+        "dev/cargo-slot/Cargo.toml",
+    ] {
+        write_file(
+            &dev_repo,
+            table,
+            "[lints.clippy]\nlet_underscore_must_use = \"warn\"\n",
+        );
+    }
+    write_file(
+        &dev_repo,
+        "dev/board-window/src/a.rs",
+        "fn b() { let _ = dev_one(); let _ = dev_two(); }\n",
+    );
+    write_file(
+        &dev_repo,
+        "DECISIONS.md",
+        "- **[Dev repo rule.](decisions/dev-repo-rule.md)** — 2026-12-27\n",
+    );
+
+    let scan = SilentDrops::scan_repos(&app, &dev_repo);
+    assert_eq!(scan.let_underscores, 3);
+    assert_eq!(
+        scan.measures,
+        vec![
+            measure(Kind::SilentDrop, "prw-dev", 2),
+            measure(Kind::SilentDrop, "core", 1),
+        ]
+    );
+    assert!(SilentDrops::lint_enabled_in(&app, &dev_repo));
+    assert!(!SilentDrops::lint_enabled(&app));
+
+    let crates = vec![(
+        "prw-dev".to_string(),
+        vec![measure(Kind::File, "dev/board-window/src/a.rs", 200)],
+    )];
+    let weekly = RefactorAudit::read_prompt(
+        &tools.display().to_string(),
+        &app.display().to_string(),
+        &crates,
+    );
+    let daily = RefactorAudit::diff_prompt(
+        &tools.display().to_string(),
+        &app.display().to_string(),
+        "abc1234 2026-12-27 10:00 +0000 Fix\n dev/board-window/src/a.rs | 2 +-\n",
+    );
+    let dev_decisions = format!("{}/DECISIONS.md", dev_repo.display());
+    let app_decisions = format!("{}/DECISIONS.md", app.display());
+    for prompt in [&weekly, &daily] {
+        assert!(prompt.contains(&dev_decisions), "{prompt}");
+        assert!(!prompt.contains(&app_decisions), "{prompt}");
+    }
+
+    let git = |dir: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{dir:?} {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["add", "-A"]);
+    git(&app, &["commit", "-q", "-m", "app init"]);
+    git(&dev_repo, &["init", "-q", "-b", "main"]);
+    git(&dev_repo, &["add", "-A"]);
+    git(&dev_repo, &["commit", "-q", "-m", "dev init"]);
+    fs::create_dir_all(tools.join("state")).unwrap();
+
+    let mut real_world = prw_dev::cmds::refactorfind::real(&tools);
+    assert!(
+        real_world.decisions().contains("Dev repo rule."),
+        "finder real world must read DECISIONS.md from pr-watch-dev"
+    );
+
+    fs::remove_file(dev_repo.join("DECISIONS.md")).unwrap();
+    assert_eq!(real_world.decisions(), "");
+    let log = fs::read_to_string(tools.join("state/queue.log")).unwrap_or_default();
+    assert!(
+        log.contains("finder: could not read ") && log.contains("DECISIONS.md"),
+        "missing DECISIONS.md must log, not silently drop: {log}"
+    );
+    let _ = fs::remove_dir_all(&root);
 }

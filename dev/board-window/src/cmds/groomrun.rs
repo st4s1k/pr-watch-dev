@@ -104,12 +104,14 @@ pub fn fold_rules(t: &str, repo: &str, scope: &str) -> String {
         "To fold: run {t}/{PROGRAM} run queuedir fold {fold_lane} <size> \"<title>\" <id> <id>... \
 (refuses if any part is already gone), then {t}/{PROGRAM} run groom words {words_lane} \"<title>\" <file> for the merged text."
     );
+    let dev_repo = DecisionList::dev_repo_of(t, repo);
+    let dev_repo_str = dev_repo.display();
     format!(
         "Then carry out these rules yourself. \
 (a) two or more S · docs items fold into one docs item. \
 (b) two or more small refactor items (title starting \"Move-out:\", S or M) fold into an open wave of at most 6 \
 parts, or a new wave; L and XL stay alone. \
-(c) an item's kind follows the Kinds line in {repo}/BUILDING.md's Rules for building; a wrong kind you fix yourself \
+(c) an item's kind follows the Kinds line in {dev_repo_str}/BUILDING.md's Rules for building; a wrong kind you fix yourself \
 ({t}/{PROGRAM} run groom words: the item's text with the right kind). \
 {how} {FOLD_PARTS} The merged item keeps every part's facts and every maintainer line (Confirmed, Spec, Placed) and \
 the oldest \
@@ -181,14 +183,16 @@ git -C {t} log and the files in {t}) and proven: \
 {folds} {keep}{END}"
         );
     }
-    let decisions = DecisionList::ask_on_main(Path::new(repo));
+    let dev_repo = DecisionList::dev_repo_of(t, repo);
+    let dev_repo_str = dev_repo.display();
+    let decisions = DecisionList::ask_on_main(&dev_repo);
     format!(
         "An item was added to the pr-watch queue, and the runner grooms its lists; you are that short session, \
 started by the runner; nobody is watching. {news} The lists: the item files of the app queue ({home}/queue/app/), \
 the Bugs ({home}/queue/bugs/), the Refactor lane ({home}/queue/refactor/), the parked ones that wait for the maintainer ({home}/queue/parked/app/, \
 {home}/queue/parked/bugs/, {home}/queue/parked/refactor/) and the later ones ({home}/queue/later/app/, {home}/queue/later/bugs/, \
 {home}/queue/later/refactor/), one file per item. \
-Read the new items first. {overlap}Check every item against DECISIONS.md ({decisions}) and the newest decisions (git -C {repo} log -5 -p \
+Read the new items first. {overlap}Check every item against DECISIONS.md ({decisions}) and the newest decisions (git -C {dev_repo_str} log -5 -p \
 origin/main -- DECISIONS.md decisions/), and each new item against every other item. Shipped (what it asks is on main \
 already: its code and tests, CHANGELOG.md, a release; git -C {repo} log --oneline -300, grep the code) \
 and proven: {t}/{PROGRAM} run groom move <queue|bugs|refactor> \"<title start>\" done \"<sha> <the proof in a few words>\". {folds} {keep}{END}"

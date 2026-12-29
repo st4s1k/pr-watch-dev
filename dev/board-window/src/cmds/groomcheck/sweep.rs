@@ -237,7 +237,12 @@ pub fn prompt(
         crate::cmds::groomrun::FOLD_BY_FEATURE,
         crate::cmds::groomrun::FOLD_PARTS,
     );
-    let decisions = DecisionList::ask_on_main(&world.repo);
+    let decisions_repo = if world.dev_repo.as_os_str().is_empty() {
+        &world.repo
+    } else {
+        &world.dev_repo
+    };
+    let decisions = DecisionList::ask_on_main(decisions_repo);
     let _ = write!(
         text,
         "\nCheck each item against DECISIONS.md ({decisions}) and \

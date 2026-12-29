@@ -1575,3 +1575,59 @@ fn fixed_slow_test_below_top_3_and_zero_s_verifies_while_empty_log_stays_unverif
     assert_eq!(card.tracked[0].after, Some(2));
     assert_eq!(card.tracked[1].after, Some(0));
 }
+
+#[test]
+fn optimizer_reads_decisions_and_prompts_from_pr_watch_dev_and_logs_when_missing() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("optimizer-split-repos-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let app = root.join("pr-watch");
+    let dev_repo = root.join("pr-watch-dev");
+    let tools = dev_repo.join("dev");
+    fs::create_dir_all(app.join("crates")).unwrap();
+    fs::write(app.join("Cargo.toml"), "[workspace]\n").unwrap();
+    fs::create_dir_all(tools.join("state")).unwrap();
+    fs::create_dir_all(dev_repo.join(".git")).unwrap();
+    fs::write(
+        dev_repo.join("DECISIONS.md"),
+        "- **[Dev optimizer rule.](decisions/dev-opt.md)** — 2026-12-27\n",
+    )
+    .unwrap();
+
+    let mut real = prw_dev::cmds::optimizer::Real::at(&tools);
+    assert!(real.decisions().contains("Dev optimizer rule."));
+
+    let prompt = OptimizerEngine::dig_prompt(
+        &Places {
+            tools: tools.display().to_string(),
+            repo: app.display().to_string(),
+        },
+        "2026-12-27",
+        &prw_dev::cmds::optimizer::analyze::Finding {
+            kind: FindingKind::Step,
+            key: "step:cargo".into(),
+            what: "cargo".into(),
+            number: 30,
+            budget: 15,
+            unit: "min".into(),
+        },
+        &Scorecard::default(),
+    );
+    assert!(
+        prompt.contains(&format!("{}/DECISIONS.md", dev_repo.display())),
+        "{prompt}"
+    );
+    assert!(
+        !prompt.contains(&format!("{}/DECISIONS.md", app.display())),
+        "{prompt}"
+    );
+
+    fs::remove_file(dev_repo.join("DECISIONS.md")).unwrap();
+    assert_eq!(real.decisions(), "");
+    let log = fs::read_to_string(tools.join("state/queue.log")).unwrap_or_default();
+    assert!(
+        log.contains("optimizer: could not read ") && log.contains("DECISIONS.md"),
+        "missing DECISIONS.md must log, not silently drop: {log}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

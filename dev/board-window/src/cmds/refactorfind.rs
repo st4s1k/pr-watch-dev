@@ -3,7 +3,9 @@ pub use super::silentdrops::{SilentDropScan, SilentDrops};
 use super::{files, limited, queueadd};
 use crate::cmds::devhome::DevHome;
 use crate::control::SessionHost;
+use crate::decisionlist::DecisionList;
 use crate::program::Program;
+use crate::queue::ran::Ran;
 use crate::queue::text::slug_of;
 use crate::reader::holds::pause_id;
 use crate::session::cmd::SessionCmd;
@@ -17,7 +19,7 @@ use crate::Error;
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -467,23 +469,63 @@ impl Real {
         unused_of(&self.ran("cargo machete", &mut machete, MACHETE_LIMIT, &[0, 1]))
     }
 
-    fn files(&self) -> Vec<Measure> {
-        let listed = self.w.git(&["ls-files", "crates/*.rs", "dev/*.rs"]).stdout;
-        let lines_of = |what: &str| {
-            fs::read_to_string(self.w.q.branch.repo.join(what))
-                .map_or(0, |text| text.lines().count() as u64)
-        };
-        let mut sizes: Vec<Measure> = counted_files(&listed)
+    fn dev_repo(&self) -> PathBuf {
+        Program::dev_repo_of(&self.w.q.tools)
+    }
+
+    fn git_in(&self, dir: &Path, args: &[&str]) -> Ran {
+        self.w.q.branch.run(dir, args, "")
+    }
+
+    fn files_in(&self, dir: &Path, pattern: &str) -> Vec<Measure> {
+        let listed = self.git_in(dir, &["ls-files", pattern]).stdout;
+        counted_files(&listed)
             .into_iter()
             .map(|what| Measure {
                 kind: Kind::File,
                 what: what.to_string(),
-                number: lines_of(what),
+                number: fs::read_to_string(dir.join(what))
+                    .map_or(0, |text| text.lines().count() as u64),
             })
-            .collect();
+            .collect()
+    }
+
+    fn files(&self) -> Vec<Measure> {
+        let dev_repo = self.dev_repo();
+        let mut sizes = self.files_in(&self.w.q.branch.repo, "crates/*.rs");
+        sizes.extend(self.files_in(&dev_repo, "dev/*.rs"));
         sizes.sort_by_key(|m| Reverse(m.number));
         sizes.truncate(TOP);
         sizes
+    }
+
+    fn diff_in(&mut self, dir: &Path, name: &str, paths: &[&str]) -> String {
+        let fetched = self.git_in(dir, &["fetch", "-q", "origin", "main"]);
+        if !fetched.ok() {
+            self.say(&format!(
+                "finder: could not fetch {name} origin/main: {}",
+                fetched.stderr.trim()
+            ));
+        }
+        let mut args = vec![
+            "log",
+            "--since=24 hours ago",
+            "--no-merges",
+            "--format=%h %ai %s",
+            "--stat",
+            "origin/main",
+            "--",
+        ];
+        args.extend_from_slice(paths);
+        let log = self.git_in(dir, &args);
+        if !log.ok() {
+            self.say(&format!(
+                "finder: could not read {name} origin/main log: {}",
+                log.stderr.trim()
+            ));
+            return String::new();
+        }
+        log.stdout
     }
 
     fn repaired(&self) -> Vec<Measure> {
@@ -512,9 +554,18 @@ impl Real {
             if !hex || named.is_empty() || !seen.insert(sha.to_string()) {
                 continue;
             }
+            let dev_repo = self.dev_repo();
             let diff = self
                 .w
                 .git(&["diff-tree", "--no-commit-id", "--name-only", "-r", sha]);
+            let diff = if !diff.ok() && dev_repo != self.w.q.branch.repo {
+                self.git_in(
+                    &dev_repo,
+                    &["diff-tree", "--no-commit-id", "--name-only", "-r", sha],
+                )
+            } else {
+                diff
+            };
             if !diff.ok() {
                 continue;
             }
@@ -542,7 +593,7 @@ impl FinderWorld for Real {
             .into_iter()
             .partition(|m| m.kind == Kind::Complex);
         let unused = self.unused();
-        let drops = SilentDrops::scan(&self.w.q.branch.repo);
+        let drops = SilentDrops::scan_repos(&self.w.q.branch.repo, &self.dev_repo());
         self.let_underscores = Some(drops.let_underscores);
         worst_first(vec![
             functions,
@@ -612,32 +663,19 @@ impl FinderWorld for Real {
     }
 
     fn recent_diff(&mut self) -> String {
-        let fetched = self.w.git(&["fetch", "-q", "origin", "main"]);
-        if !fetched.ok() {
-            self.say(&format!(
-                "finder: could not fetch origin/main: {}",
-                fetched.stderr.trim()
-            ));
+        let app_repo = self.w.q.branch.repo.clone();
+        let dev_repo = self.dev_repo();
+        if dev_repo == app_repo {
+            return self.diff_in(&app_repo, "app", &["crates/", "dev/"]);
         }
-        let log = self.w.git(&[
-            "log",
-            "--since=24 hours ago",
-            "--no-merges",
-            "--format=%h %ai %s",
-            "--stat",
-            "origin/main",
-            "--",
-            "crates/",
-            "dev/",
-        ]);
-        if !log.ok() {
-            self.say(&format!(
-                "finder: could not read origin/main log: {}",
-                log.stderr.trim()
-            ));
-            return String::new();
+        let app = self.diff_in(&app_repo, "app", &["crates/"]);
+        let dev = self.diff_in(&dev_repo, "dev", &["dev/"]);
+        match (app.trim().is_empty(), dev.trim().is_empty()) {
+            (true, true) => String::new(),
+            (false, true) => app,
+            (true, false) => dev,
+            (false, false) => format!("{app}\n{dev}"),
         }
-        log.stdout
     }
 
     fn places(&mut self) -> (String, String) {
@@ -648,7 +686,14 @@ impl FinderWorld for Real {
     }
 
     fn decisions(&mut self) -> String {
-        fs::read_to_string(self.w.q.branch.repo.join("DECISIONS.md")).unwrap_or_default()
+        let dev_repo = self.dev_repo();
+        match DecisionList::read(&dev_repo, &self.w.q.branch.repo) {
+            Ok(text) => text,
+            Err((path, err)) => {
+                self.say(&format!("finder: could not read {}: {err}", path.display()));
+                String::new()
+            }
+        }
     }
 
     fn read(&mut self, task: &str) -> Option<String> {
@@ -679,12 +724,13 @@ impl FinderWorld for Real {
     }
 
     fn needs_let_underscore_lint(&mut self) -> bool {
-        if SilentDrops::lint_enabled(&self.w.q.branch.repo) {
+        let dev_repo = self.dev_repo();
+        if SilentDrops::lint_enabled_in(&self.w.q.branch.repo, &dev_repo) {
             return false;
         }
-        let count = self
-            .let_underscores
-            .unwrap_or_else(|| SilentDrops::scan(&self.w.q.branch.repo).let_underscores);
+        let count = self.let_underscores.unwrap_or_else(|| {
+            SilentDrops::scan_repos(&self.w.q.branch.repo, &dev_repo).let_underscores
+        });
         count == 0
     }
 }

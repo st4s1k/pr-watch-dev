@@ -32,7 +32,7 @@ impl RefactorAudit {
     pub const READ_STAMP: &str = ".finder-read";
     pub const DIFF_READ_STAMP: &str = ".finder-diff-read";
 
-    pub fn read_prompt(_tools: &str, repo: &str, crates: &[(String, Vec<Measure>)]) -> String {
+    pub fn read_prompt(tools: &str, repo: &str, crates: &[(String, Vec<Measure>)]) -> String {
         let named: String = crates.iter().fold(String::new(), |mut out, (name, found)| {
             let each: Vec<String> = found
                 .iter()
@@ -50,21 +50,33 @@ impl RefactorAudit {
             }
             out
         });
-        let decisions = DecisionList::ask_in(Path::new(repo));
+        let dev_repo = DecisionList::dev_repo_of(tools, repo);
+        let decisions = DecisionList::ask_in(&dev_repo);
+        let where_code = if dev_repo == Path::new(repo) {
+            repo.to_string()
+        } else {
+            format!("{repo} (and dev crates in {})", dev_repo.display())
+        };
         format!(
             "You are the finder's weekly read, and nobody is watching. The measures name these crates (app crates under crates/ and dev crates under dev/ such as prw-dev, ticketboard, cargo-slot):\n{named}\n\
-             Read these crates' code in {repo} and find what counts miss: a wrong owner, bug-prone code, a rule written twice. Read \
+             Read these crates' code in {where_code} and find what counts miss: a wrong owner, bug-prone code, a rule written twice. Read \
              the settled choices first ({decisions}).\n\
              {QUALITY_CHECKS}\n\
              {ITEM_FORMAT}"
         )
     }
 
-    pub fn diff_prompt(repo: &str, diff: &str) -> String {
-        let decisions = DecisionList::ask_in(Path::new(repo));
+    pub fn diff_prompt(tools: &str, repo: &str, diff: &str) -> String {
+        let dev_repo = DecisionList::dev_repo_of(tools, repo);
+        let decisions = DecisionList::ask_in(&dev_repo);
+        let where_code = if dev_repo == Path::new(repo) {
+            repo.to_string()
+        } else {
+            format!("{repo} (and dev commits in {})", dev_repo.display())
+        };
         format!(
             "You are the finder's daily diff audit, and nobody is watching. These commits landed on origin/main in the last 24 hours across crates/ and dev/:\n{diff}\n\
-             Inspect these commits and their surrounding modules in {repo} (for example with git show <sha>). Read the settled choices first ({decisions}).\n\
+             Inspect these commits and their surrounding modules in {where_code} (for example with git show <sha>). Read the settled choices first ({decisions}).\n\
              {QUALITY_CHECKS}\n\
              {ITEM_FORMAT}"
         )
@@ -141,8 +153,8 @@ impl RefactorAudit {
             return;
         }
         w.say("finder: the daily diff audit starts");
-        let (_, repo) = w.places();
-        let Some(answer) = w.read(&Self::diff_prompt(&repo, &diff)) else {
+        let (tools, repo) = w.places();
+        let Some(answer) = w.read(&Self::diff_prompt(&tools, &repo, &diff)) else {
             return w.say("finder: the daily diff audit was cut; the next pass tries again");
         };
         w.diff_read_done(started);

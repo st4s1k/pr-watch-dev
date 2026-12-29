@@ -48,6 +48,7 @@ pub struct World {
     pub fates: HashMap<String, (String, Fate)>,
     pub notes: Vec<String>,
     pub repo: PathBuf,
+    pub dev_repo: PathBuf,
     pub tracked: HashSet<String>,
     pub gone: HashSet<String>,
     pub decisions: Vec<String>,
@@ -201,9 +202,14 @@ pub fn load(tools: &Path) -> World {
             .collect(),
         Err(_) => HashSet::new(),
     };
-    let decisions = fs::read_to_string(repo.join("DECISIONS.md"))
-        .map(|t| titles_of(&t))
-        .unwrap_or_default();
+    let dev_repo = crate::program::Program::dev_repo_of(tools);
+    let decisions = match crate::decisionlist::DecisionList::read(&dev_repo, &repo) {
+        Ok(t) => titles_of(&t),
+        Err((path, err)) => {
+            notes.push(format!("not read: {}: {err}", path.display()));
+            vec![]
+        }
+    };
     let state = DevHome::of(tools).join("state");
     let log = fs::read_to_string(state.join("queue.log"))
         .map(|t| t.lines().map(str::to_string).collect())
@@ -214,6 +220,7 @@ pub fn load(tools: &Path) -> World {
         fates,
         notes,
         repo,
+        dev_repo,
         tracked,
         gone,
         decisions,

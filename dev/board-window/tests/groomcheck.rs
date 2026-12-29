@@ -1387,3 +1387,56 @@ fn a_lane_waiting_for_quota_room_or_at_a_pause_here_mark_is_not_flagged() {
     );
     assert!(!idle(&marked));
 }
+
+#[test]
+fn groomcheck_reads_decisions_from_pr_watch_dev_and_notes_when_missing() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("gc-split-decisions-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let app = root.join("pr-watch");
+    let dev_repo = root.join("pr-watch-dev");
+    let tools = dev_repo.join("dev");
+    fs::create_dir_all(app.join("crates")).unwrap();
+    fs::write(app.join("Cargo.toml"), "[workspace]\n").unwrap();
+    fs::create_dir_all(tools.join("queue")).unwrap();
+    fs::create_dir_all(tools.join("state")).unwrap();
+    for dir in [&app, &dev_repo] {
+        let out = Command::new("git")
+            .args(["init", "-q", "-b", "main"])
+            .arg(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+    }
+    fs::write(
+        dev_repo.join("DECISIONS.md"),
+        "- **[Dev repo decision.](decisions/dev-repo-decision.md)** — 2026-12-27\n",
+    )
+    .unwrap();
+
+    let world = prw_dev::cmds::groomcheck::world::load(&tools);
+    assert_eq!(world.decisions, ["Dev repo decision."]);
+    assert_eq!(world.dev_repo, dev_repo);
+    let prompt =
+        prw_dev::cmds::groomcheck::sweep::prompt(&tools, &world, T0, Sweep::Weekly, &[], &[], &[]);
+    assert!(
+        prompt.contains(&format!(
+            "git -C {} show origin/main:DECISIONS.md",
+            dev_repo.display()
+        )),
+        "{prompt}"
+    );
+
+    fs::remove_file(dev_repo.join("DECISIONS.md")).unwrap();
+    let missing = prw_dev::cmds::groomcheck::world::load(&tools);
+    assert_eq!(missing.decisions, Vec::<String>::new());
+    assert!(
+        missing
+            .notes
+            .iter()
+            .any(|n| n.starts_with("not read: ") && n.contains("DECISIONS.md")),
+        "{:?}",
+        missing.notes
+    );
+    let _ = fs::remove_dir_all(&root);
+}

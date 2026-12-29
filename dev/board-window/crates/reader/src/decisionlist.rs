@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const TITLES: &str = r"sed -n '/\[(Retired/!s/^- \*\*\[\(.*\)\](decisions.*/\1/p'";
 const FILE_OF_A_TITLE: &str = r#"grep -lF "<some words of the title>""#;
@@ -6,6 +6,31 @@ const FILE_OF_A_TITLE: &str = r#"grep -lF "<some words of the title>""#;
 pub struct DecisionList;
 
 impl DecisionList {
+    pub fn dev_repo_of(tools: &str, repo: &str) -> PathBuf {
+        let tools_path = Path::new(tools);
+        if let Some(parent) = tools_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if parent.join(".git").exists() || tools_path.file_name().is_some_and(|n| n == "dev") {
+                return parent.to_path_buf();
+            }
+        }
+        PathBuf::from(repo)
+    }
+
+    pub fn read(dev_repo: &Path, app_repo: &Path) -> Result<String, (PathBuf, std::io::Error)> {
+        let primary = dev_repo.join("DECISIONS.md");
+        match std::fs::read_to_string(&primary) {
+            Ok(text) => Ok(text),
+            Err(err) => {
+                if dev_repo != app_repo {
+                    if let Ok(text) = std::fs::read_to_string(app_repo.join("DECISIONS.md")) {
+                        return Ok(text);
+                    }
+                }
+                Err((primary, err))
+            }
+        }
+    }
+
     pub fn titles_in(folder: &Path) -> String {
         format!("{TITLES} {}", folder.join("DECISIONS.md").display())
     }

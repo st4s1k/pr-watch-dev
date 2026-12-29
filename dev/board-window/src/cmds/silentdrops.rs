@@ -38,13 +38,17 @@ pub struct SilentDrops;
 
 impl SilentDrops {
     pub fn scan(repo: &Path) -> SilentDropScan {
+        Self::scan_repos(repo, repo)
+    }
+
+    pub fn scan_repos(app_repo: &Path, dev_repo: &Path) -> SilentDropScan {
         let mut per_crate: BTreeMap<String, u64> = BTreeMap::new();
         let mut let_underscores = 0u64;
 
         let mut app_files = Vec::new();
-        collect_rs(&repo.join("crates"), &mut app_files);
+        collect_rs(&app_repo.join("crates"), &mut app_files);
         for path in app_files {
-            let Ok(rel) = path.strip_prefix(repo) else {
+            let Ok(rel) = path.strip_prefix(app_repo) else {
                 continue;
             };
             let rel_str = rel.to_string_lossy();
@@ -70,9 +74,9 @@ impl SilentDrops {
 
         for (rel_root, crate_name) in DEV_ROOTS {
             let mut files = Vec::new();
-            collect_rs(&repo.join(rel_root), &mut files);
+            collect_rs(&dev_repo.join(rel_root), &mut files);
             for path in files {
-                let Ok(rel) = path.strip_prefix(repo) else {
+                let Ok(rel) = path.strip_prefix(dev_repo) else {
                     continue;
                 };
                 let rel_str = rel.to_string_lossy();
@@ -113,8 +117,17 @@ impl SilentDrops {
     }
 
     pub fn lint_enabled(repo: &Path) -> bool {
+        Self::lint_enabled_in(repo, repo)
+    }
+
+    pub fn lint_enabled_in(app_repo: &Path, dev_repo: &Path) -> bool {
         LINT_TABLES.iter().all(|rel| {
-            fs::read_to_string(repo.join(rel))
+            let base = if rel.starts_with("dev/") {
+                dev_repo
+            } else {
+                app_repo
+            };
+            fs::read_to_string(base.join(rel))
                 .is_ok_and(|text| text.contains("let_underscore_must_use"))
         })
     }

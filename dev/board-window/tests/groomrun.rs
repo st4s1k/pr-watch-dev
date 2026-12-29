@@ -689,3 +689,26 @@ fn the_real_world_reads_the_pause_from_the_holds() {
     fs::write(t.state("holds.json"), "{}").unwrap();
     assert!(!w.paused());
 }
+
+#[test]
+fn groom_prompt_reads_decisions_and_building_from_pr_watch_dev_when_split() {
+    let prompt = groom_prompt(
+        "/work/pr-watch-dev/dev",
+        "/work/pr-watch",
+        "queues",
+        &titles(&["New bug."]),
+    );
+    for words in [
+        "git -C /work/pr-watch-dev show origin/main:DECISIONS.md",
+        "git -C /work/pr-watch-dev grep -lF \"<some words of the title>\" origin/main -- decisions/",
+        "git -C /work/pr-watch-dev log -5 -p origin/main -- DECISIONS.md decisions/",
+        "/work/pr-watch-dev/BUILDING.md's Rules for building",
+        "git -C /work/pr-watch log --oneline -300",
+    ] {
+        assert!(prompt.contains(words), "missing '{words}' in:\n{prompt}");
+    }
+    assert!(
+        !prompt.contains("git -C /work/pr-watch show origin/main:DECISIONS.md"),
+        "{prompt}"
+    );
+}

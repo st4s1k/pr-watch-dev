@@ -259,7 +259,17 @@ impl OptimizerWorld for Real {
     }
 
     fn decisions(&mut self) -> String {
-        fs::read_to_string(self.0.q.branch.repo.join("DECISIONS.md")).unwrap_or_default()
+        let dev_repo = Program::dev_repo_of(&self.0.q.tools);
+        match crate::decisionlist::DecisionList::read(&dev_repo, &self.0.q.branch.repo) {
+            Ok(text) => text,
+            Err((path, err)) => {
+                self.say(&format!(
+                    "optimizer: could not read {}: {err}",
+                    path.display()
+                ));
+                String::new()
+            }
+        }
     }
 
     fn places(&mut self) -> Places {

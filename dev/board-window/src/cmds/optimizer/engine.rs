@@ -7,7 +7,6 @@ use crate::queue::text::{slug, title_of_text};
 use prw_core::trace::Line;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 pub const DECISION: &str = "PR Watch measures itself with tracing spans, kept a week; slow parts become bugs through Errors triage (2026-11-27).";
 const MAX_DIRECT_BUGS: usize = 3;
@@ -190,7 +189,7 @@ impl OptimizerEngine {
             card.summary_tip(),
             places.repo,
             places.tools,
-            DecisionList::ask_in(Path::new(&places.repo))
+            DecisionList::ask_in(&DecisionList::dev_repo_of(&places.tools, &places.repo))
         )
     }
 
