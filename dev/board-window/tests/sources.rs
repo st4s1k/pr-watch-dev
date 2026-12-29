@@ -1,5 +1,4 @@
-use crate::common;
-use common::Tools;
+use crate::common::Tools;
 use prw_dev::cmds::switches::Switches;
 use prw_dev::reader::sources::{default_equal, through_equal, Orders, Pool, Step, Way};
 use prw_dev::session::masters::Masters;

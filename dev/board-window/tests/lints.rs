@@ -157,6 +157,8 @@ fn every_crate_takes_the_one_lint_table() {
         assert!(!lines.is_empty(), "the root has no {name} table");
         for own in [
             "dev/board-window/Cargo.toml",
+            "dev/board-window/crates/reader/Cargo.toml",
+            "dev/board-window/crates/ui/Cargo.toml",
             "dev/ticketboard/crates/ticketboard/Cargo.toml",
             "dev/cargo-slot/Cargo.toml",
         ] {

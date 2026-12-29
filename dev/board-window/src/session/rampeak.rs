@@ -14,7 +14,12 @@ pub struct RamPeak {
 }
 
 impl RamPeak {
-    pub fn used_bytes_from(vm_stat: &str) -> Option<u64> {
+    pub fn used_bytes_from(vm_stat: &str, sysctl: &str) -> Option<u64> {
+        fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+            text.lines()
+                .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
+                .map(str::trim)
+        }
         let page = vm_stat
             .split("page size of ")
             .nth(1)?
@@ -23,10 +28,7 @@ impl RamPeak {
             .parse::<u64>()
             .ok()?;
         let pages = |key: &str| {
-            vm_stat
-                .lines()
-                .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))?
-                .trim()
+            value(vm_stat, key)?
                 .trim_end_matches('.')
                 .parse::<u64>()
                 .ok()
@@ -34,11 +36,15 @@ impl RamPeak {
         let used = pages("Anonymous pages")?.saturating_sub(pages("Pages purgeable")?)
             + pages("Pages wired down")?
             + pages("Pages occupied by compressor")?;
+        let _total: u64 = value(sysctl, "hw.memsize")?.parse().ok()?;
         Some(used * page)
     }
 
     pub fn used_bytes() -> Option<u64> {
-        Self::used_bytes_from(&prw_core::process::command_output("vm_stat", &[]))
+        Self::used_bytes_from(
+            &prw_core::process::command_output("vm_stat", &[]),
+            &prw_core::process::command_output("sysctl", &["hw.memsize"]),
+        )
     }
 
     pub fn start() -> RamPeak {

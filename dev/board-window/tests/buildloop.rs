@@ -3908,3 +3908,21 @@ fn waking_from_a_pause_repicks_from_queue_and_main() {
         w.tasks[0]
     );
 }
+
+#[test]
+fn nap_code_matters_restarts_for_reader_changes_and_skips_ui_only_changes() {
+    use prw_dev::loops::nap::Nap;
+
+    assert!(Nap::code_matters(
+        "bugs",
+        &["dev/board-window/crates/reader/src/snapshot.rs".to_string()]
+    ));
+    assert!(!Nap::code_matters(
+        "bugs",
+        &["dev/board-window/crates/ui/src/board.rs".to_string()]
+    ));
+    assert!(Nap::code_matters(
+        "tools",
+        &["dev/board-window/crates/ui/src/board.rs".to_string()]
+    ));
+}

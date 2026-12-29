@@ -699,3 +699,121 @@ fn large_workspace_harnesses_narrow_in_quick_and_exclude_in_rest_while_small_cra
         "not package(=codeguard)"
     );
 }
+
+#[test]
+fn alone_of_maps_board_subcrates_to_board_manifest() {
+    use prw_dev::ship::cargo::Cargo;
+
+    assert!(Cargo::alone_of("prw-dev-ui::all::board::draws")
+        .starts_with("cargo nextest run --manifest-path dev/board-window/Cargo.toml -E '"));
+    assert!(Cargo::alone_of("prw-dev-reader::snapshot::reads")
+        .starts_with("cargo nextest run --manifest-path dev/board-window/Cargo.toml -E '"));
+}
+
+#[test]
+fn board_packages_select_cli_ui_or_workspace_by_touched_paths() {
+    use prw_dev::ship::cargo::{Cargo, BOARD_PACKAGES};
+    use std::os::unix::fs::PermissionsExt;
+
+    let cli = checks(&["dev/board-window/src/ship/steps.rs"]);
+    assert_eq!(cli.board_packages, ["prw-dev"]);
+    assert_eq!(cli.board_scoped(), ["prw-dev"]);
+    assert_eq!(
+        cli.large_quick_filter("dev/board-window").as_deref(),
+        Some("kind(lib) | kind(bin) | test(/^ship::/) | test(/^steps::/)")
+    );
+
+    let ui = checks(&["dev/board-window/crates/ui/src/board.rs"]);
+    assert_eq!(ui.board_packages, ["prw-dev-ui"]);
+    assert_eq!(ui.board_scoped(), ["prw-dev-ui"]);
+    assert_eq!(
+        ui.large_quick_filter("dev/board-window").as_deref(),
+        Some("kind(lib) | kind(bin) | test(/^board::/)")
+    );
+
+    let ui_wide = checks(&["dev/board-window/crates/ui/src/lib.rs"]);
+    assert_eq!(ui_wide.board_packages, ["prw-dev-ui"]);
+    assert_eq!(ui_wide.large_quick_filter("dev/board-window"), None);
+
+    let both = checks(&[
+        "dev/board-window/src/ship/steps.rs",
+        "dev/board-window/crates/ui/src/board.rs",
+    ]);
+    assert_eq!(both.board_packages, ["prw-dev", "prw-dev-ui"]);
+    assert_eq!(both.board_scoped(), ["prw-dev", "prw-dev-ui"]);
+
+    let empty: [&str; 0] = [];
+    let reader = checks(&["dev/board-window/crates/reader/src/snapshot.rs"]);
+    assert_eq!(reader.board_packages, BOARD_PACKAGES);
+    assert_eq!(reader.board_scoped(), empty);
+
+    let manifest = checks(&["dev/board-window/Cargo.toml"]);
+    assert_eq!(manifest.board_packages, BOARD_PACKAGES);
+    assert_eq!(manifest.board_scoped(), empty);
+
+    let record_calls = |label: &str, c: &Checks| -> Vec<String> {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("pkg-board-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cargo = dir.join("cargo");
+        let calls = dir.join("calls.txt");
+        let log = dir.join("cargo.log");
+        std::fs::write(
+            &cargo,
+            format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 0\n", calls.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bad = Cargo {
+            root: &dir,
+            log: &log,
+            program: &cargo,
+        }
+        .run(c, &mut |run| run(), &mut |_| {});
+        assert!(bad.is_empty(), "{label}: {bad:?}");
+        let lines = std::fs::read_to_string(&calls)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        lines
+    };
+
+    let cli_calls = record_calls("cli", &cli);
+    assert!(
+        cli_calls
+            .iter()
+            .any(|l| l == "clippy --manifest-path dev/board-window/Cargo.toml -p prw-dev --all-targets --message-format=json"),
+        "{cli_calls:?}"
+    );
+    assert!(
+        cli_calls
+            .iter()
+            .any(|l| l.starts_with("nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -p prw-dev -E ")),
+        "{cli_calls:?}"
+    );
+
+    let ui_calls = record_calls("ui", &ui_wide);
+    assert!(
+        ui_calls
+            .iter()
+            .any(|l| l == "clippy --manifest-path dev/board-window/Cargo.toml -p prw-dev-ui --all-targets --message-format=json"),
+        "{ui_calls:?}"
+    );
+    assert!(
+        ui_calls
+            .iter()
+            .any(|l| l == "nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml -p prw-dev-ui"),
+        "{ui_calls:?}"
+    );
+
+    let reader_calls = record_calls("reader", &reader);
+    assert!(
+        reader_calls
+            .iter()
+            .any(|l| l == "clippy --manifest-path dev/board-window/Cargo.toml --all-targets --message-format=json"),
+        "{reader_calls:?}"
+    );
+}

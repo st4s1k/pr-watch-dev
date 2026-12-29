@@ -28,8 +28,15 @@ pub(crate) const CRATES: [&str; 3] = [
     "dev/ticketboard/crates/ticketboard",
     "dev/cargo-slot",
 ];
-const PACKAGES: [&str; 3] = ["prw-dev", "ticketboard", "prw-cargo-slot"];
-pub(super) const BOARD_CRATE: &str = "dev/board-window";
+const PACKAGE_MANIFESTS: [(&str, &str); 5] = [
+    ("prw-dev", BOARD_CRATE),
+    ("prw-dev-ui", BOARD_CRATE),
+    ("prw-dev-reader", BOARD_CRATE),
+    ("ticketboard", "dev/ticketboard/crates/ticketboard"),
+    ("prw-cargo-slot", "dev/cargo-slot"),
+];
+pub const BOARD_PACKAGES: [&str; 3] = ["prw-dev", "prw-dev-ui", "prw-dev-reader"];
+pub(crate) const BOARD_CRATE: &str = "dev/board-window";
 const GUARD_CRATE: &str = "crates/codeguard";
 pub const BOARD_CRATES: [&str; 13] = [
     "crates/ui",
@@ -96,6 +103,7 @@ pub struct Checks {
     pub devboard: bool,
     pub skills: Skills,
     pub crates: Vec<&'static str>,
+    pub board_packages: Vec<&'static str>,
     pub touched: Box<[String]>,
     pub scopes: BTreeMap<String, CrateScope>,
     pub platform: Platform,
@@ -113,6 +121,60 @@ impl Checks {
             .flatten()
     }
 
+    pub fn board_scoped(&self) -> &[&'static str] {
+        if !self.board_packages.is_empty() && self.board_packages.len() < BOARD_PACKAGES.len() {
+            &self.board_packages
+        } else {
+            &[]
+        }
+    }
+
+    fn board_packages_of(files: &[String]) -> Vec<&'static str> {
+        let mut touched_board = false;
+        let mut cli = false;
+        let mut ui = false;
+        let mut wide = false;
+        for path in files {
+            if !Checks::touches(BOARD_CRATE, path) {
+                continue;
+            }
+            touched_board = true;
+            let rest = path
+                .strip_prefix(BOARD_CRATE)
+                .and_then(|r| r.strip_prefix('/'))
+                .unwrap_or("");
+            if rest.starts_with("crates/reader/") {
+                wide = true;
+            } else if rest.starts_with("crates/ui/") {
+                ui = true;
+            } else if rest.starts_with("src/") || rest.starts_with("tests/") {
+                cli = true;
+            } else {
+                wide = true;
+            }
+        }
+        if !touched_board {
+            return vec![];
+        }
+        let app_dep_touched = files.iter().any(|path| {
+            ["crates/host"]
+                .iter()
+                .chain(&BOARD_CRATES)
+                .any(|dir| path.strip_prefix(dir).is_some_and(|r| r.starts_with('/')))
+        });
+        if wide || app_dep_touched {
+            return BOARD_PACKAGES.to_vec();
+        }
+        let mut out = Vec::new();
+        if cli {
+            out.push("prw-dev");
+        }
+        if ui {
+            out.push("prw-dev-ui");
+        }
+        out
+    }
+
     pub fn of(files: &[String]) -> Checks {
         Checks {
             app: files.iter().any(|path| Cargo::is_rust(path)),
@@ -127,6 +189,7 @@ impl Checks {
                 .into_iter()
                 .filter(|dir| files.iter().any(|path| Checks::touches(dir, path)))
                 .collect(),
+            board_packages: Checks::board_packages_of(files),
             touched: Checks::touched(files),
             scopes: super::steps::scopes_of(files),
             platform: Platform::of(files.iter().any(|path| super::steps::is_macos_path(path))),
@@ -143,6 +206,7 @@ impl Checks {
                 devboard: true,
                 skills: Skills::None,
                 crates: CRATES.to_vec(),
+                board_packages: BOARD_PACKAGES.to_vec(),
                 touched: Box::default(),
                 platform: Platform::MacOs,
                 ..Checks::default()
@@ -353,10 +417,9 @@ impl Cargo<'_> {
 
     pub fn alone_of(name: &str) -> String {
         let package = name.split("::").next();
-        let manifest = PACKAGES
+        let manifest = PACKAGE_MANIFESTS
             .iter()
-            .zip(CRATES)
-            .find(|(known, _)| Some(**known) == package)
+            .find(|(known, _)| Some(*known) == package)
             .map(|(_, dir)| format!(" --manifest-path {dir}/Cargo.toml"))
             .unwrap_or_default();
         format!(

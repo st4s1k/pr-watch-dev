@@ -91,3 +91,12 @@ pub fn calendar_of(u: &Usage, tz: &TimeZone) -> Option<f64> {
         None => u.line()?.calendar,
     }
 }
+
+pub fn tenth(n: f64) -> String {
+    let n = (n * 10.0).round() / 10.0;
+    if n.fract() == 0.0 {
+        format!("{}", crate::whole::Whole::of(n))
+    } else {
+        format!("{n:.1}")
+    }
+}

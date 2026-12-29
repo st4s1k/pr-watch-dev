@@ -1171,6 +1171,8 @@ fn let_underscore_enable_item_queues_only_at_zero_hits_and_missing_lint() {
     let tables = [
         "Cargo.toml",
         "dev/board-window/Cargo.toml",
+        "dev/board-window/crates/reader/Cargo.toml",
+        "dev/board-window/crates/ui/Cargo.toml",
         "dev/ticketboard/crates/ticketboard/Cargo.toml",
         "dev/cargo-slot/Cargo.toml",
     ];
@@ -1206,7 +1208,7 @@ fn let_underscore_enable_item_queues_only_at_zero_hits_and_missing_lint() {
     let text = &w.added[0].1;
     assert!(text.contains("*(S · refactor)*"), "{text}");
     assert!(
-        text.contains("Gain: 4 lint tables enforce let_underscore_must_use"),
+        text.contains("Gain: 6 lint tables enforce let_underscore_must_use"),
         "{text}"
     );
     assert!(
@@ -1228,5 +1230,68 @@ fn let_underscore_enable_item_queues_only_at_zero_hits_and_missing_lint() {
     finder_pass(&mut w_off);
     assert_eq!(w_off.added, []);
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn board_subcrates_route_to_tools_and_join_lint_tables() {
+    for name in ["prw-dev-reader", "prw-dev-ui"] {
+        assert_eq!(
+            prw_dev::cmds::refactorfind::lane_of(&measure(Kind::SilentDrop, name, 2)),
+            "tools",
+            "{name} silent-drop must route to tools"
+        );
+        assert_eq!(
+            prw_dev::cmds::refactorfind::lane_of(&measure(Kind::Unused, name, 1)),
+            "tools",
+            "{name} unused must route to tools"
+        );
+    }
+
+    assert!(
+        prw_dev::cmds::silentdrops::LINT_TABLES
+            .contains(&"dev/board-window/crates/reader/Cargo.toml"),
+        "{:?}",
+        prw_dev::cmds::silentdrops::LINT_TABLES
+    );
+    assert!(
+        prw_dev::cmds::silentdrops::LINT_TABLES.contains(&"dev/board-window/crates/ui/Cargo.toml"),
+        "{:?}",
+        prw_dev::cmds::silentdrops::LINT_TABLES
+    );
+
+    let ui_file = measure(Kind::File, "dev/board-window/crates/ui/src/board.rs", 900);
+    let reader_file = measure(
+        Kind::File,
+        "dev/board-window/crates/reader/src/snapshot.rs",
+        700,
+    );
+    let grouped = worst_crates(&[ui_file, reader_file]);
+    let names: Vec<&str> = grouped.iter().map(|(name, _)| name.as_str()).collect();
+    assert!(names.contains(&"prw-dev-ui"), "{names:?}");
+    assert!(names.contains(&"prw-dev-reader"), "{names:?}");
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("refactorfind-subcrates-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    write_file(
+        &dir,
+        "dev/board-window/crates/ui/src/board.rs",
+        "fn draw() { let _ = one(); let _ = two(); }\n",
+    );
+    write_file(
+        &dir,
+        "dev/board-window/crates/reader/src/snapshot.rs",
+        "fn read() { let _ = one(); }\n",
+    );
+    let scan = SilentDrops::scan(&dir);
+    assert_eq!(scan.let_underscores, 3);
+    assert_eq!(
+        scan.measures,
+        vec![
+            measure(Kind::SilentDrop, "prw-dev-ui", 2),
+            measure(Kind::SilentDrop, "prw-dev-reader", 1),
+        ]
+    );
     let _ = fs::remove_dir_all(&dir);
 }

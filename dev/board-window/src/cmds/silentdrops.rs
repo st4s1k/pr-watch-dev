@@ -6,15 +6,19 @@ use std::path::{Path, PathBuf};
 
 const TOP: usize = 3;
 
-pub const LINT_TABLES: [&str; 4] = [
+pub const LINT_TABLES: [&str; 6] = [
     "Cargo.toml",
     "dev/board-window/Cargo.toml",
+    "dev/board-window/crates/reader/Cargo.toml",
+    "dev/board-window/crates/ui/Cargo.toml",
     "dev/ticketboard/crates/ticketboard/Cargo.toml",
     "dev/cargo-slot/Cargo.toml",
 ];
 
-const DEV_ROOTS: [(&str, &str); 3] = [
+const DEV_ROOTS: [(&str, &str); 5] = [
     ("dev/board-window/src", "prw-dev"),
+    ("dev/board-window/crates/reader/src", "prw-dev-reader"),
+    ("dev/board-window/crates/ui/src", "prw-dev-ui"),
     ("dev/ticketboard/crates/ticketboard/src", "ticketboard"),
     ("dev/cargo-slot/src", "cargo-slot"),
 ];
@@ -116,12 +120,13 @@ impl SilentDrops {
     }
 
     pub fn enable_item(at: &str) -> (String, String, String) {
-        let title = "Enable clippy let_underscore_must_use in all four lint tables.".to_string();
+        let title = "Enable clippy let_underscore_must_use in all six lint tables.".to_string();
+        let count = LINT_TABLES.len();
         let text = format!(
-            "**{title}** *(S · refactor)* Found by the finder pass ({at}): non-test `src/` has 0 `let _ =` drops left across all 4 workspaces. \
-             Add `let_underscore_must_use = \"warn\"` to `Cargo.toml`, `dev/board-window/Cargo.toml`, `dev/ticketboard/crates/ticketboard/Cargo.toml`, and `dev/cargo-slot/Cargo.toml`. \
+            "**{title}** *(S · refactor)* Found by the finder pass ({at}): non-test `src/` has 0 `let _ =` drops left across all {count} lint tables. \
+             Add `let_underscore_must_use = \"warn\"` to `Cargo.toml`, `dev/board-window/Cargo.toml`, `dev/board-window/crates/reader/Cargo.toml`, `dev/board-window/crates/ui/Cargo.toml`, `dev/ticketboard/crates/ticketboard/Cargo.toml`, and `dev/cargo-slot/Cargo.toml`. \
              It changes no behaviour: the tests pass unchanged.\n\
-             Gain: 4 lint tables enforce let_underscore_must_use\n\
+             Gain: {count} lint tables enforce let_underscore_must_use\n\
              Follows: DECISIONS \"New code is written clean the first time, never copies faulty patterns, and rewrites bad code instead of patching it (2026-12-24).\"\n"
         );
         (

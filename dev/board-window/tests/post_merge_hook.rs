@@ -461,3 +461,19 @@ fn live_after_names_no_part_to_set_up_with_or_without_the_sweeper() {
         "{with}"
     );
 }
+
+#[test]
+fn board_changed_recognizes_cli_ui_and_reader_subcrates() {
+    use prw_dev::githooks::GitHooks;
+
+    assert!(GitHooks::board_changed(&[
+        "dev/board-window/src/ship/steps.rs"
+    ]));
+    assert!(GitHooks::board_changed(&[
+        "dev/board-window/crates/ui/src/board.rs"
+    ]));
+    assert!(GitHooks::board_changed(&[
+        "dev/board-window/crates/reader/src/snapshot.rs"
+    ]));
+    assert!(!GitHooks::board_changed(&["docs/development/dev-tools.md"]));
+}

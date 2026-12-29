@@ -41,6 +41,10 @@ impl CrateScope {
     }
 
     pub fn record(&mut self, rest: &str) {
+        let rest = rest
+            .strip_prefix("crates/ui/")
+            .or_else(|| rest.strip_prefix("crates/reader/"))
+            .unwrap_or(rest);
         if is_wide_file(rest) {
             self.wide = true;
             return;
@@ -231,38 +235,57 @@ fn owned((name, args): (&'static str, &[&str])) -> Step {
     (name, args.iter().map(ToString::to_string).collect())
 }
 
-fn of_crate(step: (&'static str, &[&str]), dir: &str) -> Step {
+fn of_crate(step: (&'static str, &[&str]), dir: &str, packages: &[&str]) -> Step {
     let (name, mut words) = owned(step);
     let manifest = format!("{dir}/Cargo.toml");
-    words.splice(1..1, ["--manifest-path".to_string(), manifest]);
+    let mut insert = vec!["--manifest-path".to_string(), manifest];
+    for package in packages {
+        insert.push("-p".to_string());
+        insert.push((*package).to_string());
+    }
+    words.splice(1..1, insert);
     (name, words)
 }
 
-fn crate_test(name: &'static str, dir: &str) -> Step {
+fn crate_test(name: &'static str, dir: &str, packages: &[&str]) -> Step {
     let manifest = format!("{dir}/Cargo.toml");
-    let words = [
+    let mut words: Vec<String> = [
         "nextest",
         "run",
         "--no-fail-fast",
         "--manifest-path",
         &manifest,
-    ];
-    owned((name, &words))
+    ]
+    .into_iter()
+    .map(ToString::to_string)
+    .collect();
+    for package in packages {
+        words.push("-p".to_string());
+        words.push((*package).to_string());
+    }
+    (name, words)
 }
 
-fn filtered_crate_test(name: &'static str, dir: &str, filter: &str) -> Step {
+fn filtered_crate_test(name: &'static str, dir: &str, packages: &[&str], filter: &str) -> Step {
     let manifest = format!("{dir}/Cargo.toml");
-    let words = [
+    let mut words: Vec<String> = [
         "nextest",
         "run",
         "--no-fail-fast",
         "--no-tests=pass",
         "--manifest-path",
         &manifest,
-        "-E",
-        filter,
-    ];
-    owned((name, &words))
+    ]
+    .into_iter()
+    .map(ToString::to_string)
+    .collect();
+    for package in packages {
+        words.push("-p".to_string());
+        words.push((*package).to_string());
+    }
+    words.push("-E".to_string());
+    words.push(filter.to_string());
+    (name, words)
 }
 
 #[derive(Clone, Copy)]
@@ -316,9 +339,17 @@ pub(super) fn phases_with(
             quick.push((Lints::DEV_STEP, packages.dev_clippy()));
         }
     }
+    let packages_for = |dir: &str| {
+        if dir == BOARD_CRATE {
+            checks.board_scoped()
+        } else {
+            &[]
+        }
+    };
     for dir in &checks.crates {
-        fmt.push(of_crate(FMT, dir));
-        quick.push(of_crate(CLIPPY, dir));
+        let scoped = packages_for(dir);
+        fmt.push(of_crate(FMT, dir, scoped));
+        quick.push(of_crate(CLIPPY, dir, scoped));
     }
     if !checks.is_empty() && layout.guard {
         quick.push(owned(GUARD_TEST));
@@ -335,6 +366,7 @@ pub(super) fn phases_with(
     }
     for dir in &checks.crates {
         let filter = checks.large_quick_filter(dir);
+        let scoped = packages_for(dir);
         let name = if *dir == BOARD_CRATE {
             "devboard test"
         } else {
@@ -342,12 +374,17 @@ pub(super) fn phases_with(
         };
         if !checks.skip_quick.crates.contains(dir) {
             quick.push(match &filter {
-                Some(expr) => filtered_crate_test(name, dir, &CrateScope::grouped(expr)),
-                None => crate_test(name, dir),
+                Some(expr) => filtered_crate_test(name, dir, scoped, &CrateScope::grouped(expr)),
+                None => crate_test(name, dir, scoped),
             });
         }
         if let Some(expr) = filter {
-            slow.push(filtered_crate_test(name, dir, &format!("not ({expr})")));
+            slow.push(filtered_crate_test(
+                name,
+                dir,
+                scoped,
+                &format!("not ({expr})"),
+            ));
         }
     }
     if checks.app {
@@ -360,7 +397,7 @@ pub(super) fn phases_with(
         }
     }
     if checks.devboard && layout.board && !checks.crates.contains(&BOARD_CRATE) {
-        slow.push(crate_test("devboard test", BOARD_CRATE));
+        slow.push(crate_test("devboard test", BOARD_CRATE, &[]));
     }
     [fmt, quick, slow]
 }

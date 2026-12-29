@@ -131,7 +131,10 @@ pub fn lane_of(m: &Measure) -> &'static str {
     let is_dev = match m.kind {
         Kind::File | Kind::Function | Kind::Complex | Kind::Repaired => m.what.starts_with("dev/"),
         Kind::SilentDrop | Kind::Unused => {
-            matches!(m.what.as_str(), "prw-dev" | "ticketboard" | "cargo-slot")
+            matches!(
+                m.what.as_str(),
+                "prw-dev" | "prw-dev-reader" | "prw-dev-ui" | "ticketboard" | "cargo-slot"
+            )
         }
         Kind::Lint => false,
     };
@@ -191,14 +194,21 @@ pub fn finder_pass_now(w: &mut dyn FinderWorld, now: bool) {
 fn crate_of(m: &Measure) -> Option<String> {
     match m.kind {
         Kind::Unused | Kind::SilentDrop => {
-            if m.what == "prw-dev" {
-                Some("prw-dev".to_string())
+            if matches!(m.what.as_str(), "prw-dev" | "prw-dev-reader" | "prw-dev-ui") {
+                Some(m.what.clone())
             } else {
                 Some(m.what.strip_prefix("prw-").unwrap_or(&m.what).to_string())
             }
         }
         Kind::Function | Kind::Complex | Kind::File | Kind::Repaired => {
-            let dir = m.what.split_once("/src/")?.0.rsplit('/').next()?;
+            let head = m.what.split_once("/src/")?.0;
+            if head == "dev/board-window/crates/reader" {
+                return Some("prw-dev-reader".to_string());
+            }
+            if head == "dev/board-window/crates/ui" {
+                return Some("prw-dev-ui".to_string());
+            }
+            let dir = head.rsplit('/').next()?;
             Some(if dir == "board-window" {
                 "prw-dev".to_string()
             } else {

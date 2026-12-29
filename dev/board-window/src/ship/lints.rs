@@ -16,6 +16,17 @@ impl Lints {
     pub const ARGS: [&'static str; 3] = ["clippy", "--all-targets", "--message-format=json"];
     pub const DEV_STEP: &'static str = "dev clippy";
 
+    pub fn clippy_args(packages: &[&str]) -> Vec<String> {
+        let mut args = vec!["clippy".to_string()];
+        for package in packages {
+            args.push("-p".to_string());
+            args.push((*package).to_string());
+        }
+        args.push("--all-targets".to_string());
+        args.push("--message-format=json".to_string());
+        args
+    }
+
     pub fn command_line() -> String {
         format!("{{TOOLS}}/{PROGRAM} run lints")
     }

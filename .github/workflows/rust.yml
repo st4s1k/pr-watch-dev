@@ -44,7 +44,7 @@ jobs:
             pr-watch-dev/dev/board-window/target
             pr-watch-dev/dev/cargo-slot/target
             pr-watch-dev/dev/ticketboard/target
-          key: dev-linux-${{ env.RUST_VERSION }}-${{ hashFiles('pr-watch-dev/dev/**/Cargo.lock', 'pr-watch/Cargo.lock') }}
+          key: dev-linux-${{ env.RUST_VERSION }}-${{ hashFiles('pr-watch-dev/dev/**/Cargo.lock', 'pr-watch-dev/dev/board-window/Cargo.toml', 'pr-watch-dev/dev/board-window/crates/*/Cargo.toml', 'pr-watch/Cargo.lock') }}
           restore-keys: |
             dev-linux-${{ env.RUST_VERSION }}-
 
@@ -75,6 +75,7 @@ jobs:
         working-directory: pr-watch-dev
         run: |
           cargo fmt --manifest-path dev/board-window/Cargo.toml --check
+          cargo fmt --manifest-path dev/board-window/Cargo.toml --all --check
           cargo fmt --manifest-path dev/cargo-slot/Cargo.toml --check
           cargo fmt --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml --check
 

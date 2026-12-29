@@ -14,8 +14,85 @@ env:
   RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      board_cli: ${{ steps.filter.outputs.board_cli }}
+      board_ui: ${{ steps.filter.outputs.board_ui }}
+      board_reader: ${{ steps.filter.outputs.board_reader }}
+      cargo_slot: ${{ steps.filter.outputs.cargo_slot }}
+      ticketboard: ${{ steps.filter.outputs.ticketboard }}
+    steps:
+      - name: Checkout pr-watch-dev
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changes
+        id: filter
+        run: |
+          base=$(git merge-base origin/main HEAD 2>/dev/null || true)
+          if [ -z "$base" ]; then
+            echo "board_cli=true" >> "$GITHUB_OUTPUT"
+            echo "board_ui=true" >> "$GITHUB_OUTPUT"
+            echo "board_reader=true" >> "$GITHUB_OUTPUT"
+            echo "cargo_slot=true" >> "$GITHUB_OUTPUT"
+            echo "ticketboard=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "$base...HEAD")
+          board_cli=false
+          board_ui=false
+          board_reader=false
+          cargo_slot=false
+          ticketboard=false
+          while IFS= read -r path; do
+            [ -z "$path" ] && continue
+            case "$path" in
+              dev/board-window/crates/reader/*)
+                board_reader=true
+                board_cli=true
+                board_ui=true
+                ;;
+              dev/board-window/crates/ui/*)
+                board_ui=true
+                ;;
+              dev/board-window/src/*|dev/board-window/tests/*)
+                board_cli=true
+                ;;
+              dev/board-window/*)
+                board_reader=true
+                board_cli=true
+                board_ui=true
+                ;;
+              dev/cargo-slot/*)
+                cargo_slot=true
+                ;;
+              dev/ticketboard/*)
+                ticketboard=true
+                ;;
+              .github/workflows/linux-check.yml)
+                board_reader=true
+                board_cli=true
+                board_ui=true
+                cargo_slot=true
+                ticketboard=true
+                ;;
+            esac
+          done <<< "$files"
+          echo "board_cli=$board_cli" >> "$GITHUB_OUTPUT"
+          echo "board_ui=$board_ui" >> "$GITHUB_OUTPUT"
+          echo "board_reader=$board_reader" >> "$GITHUB_OUTPUT"
+          echo "cargo_slot=$cargo_slot" >> "$GITHUB_OUTPUT"
+          echo "ticketboard=$ticketboard" >> "$GITHUB_OUTPUT"
+
   lint:
     name: lint
+    needs: changes
+    if: needs.changes.outputs.board_cli == 'true' || needs.changes.outputs.board_ui == 'true' || needs.changes.outputs.board_reader == 'true' || needs.changes.outputs.cargo_slot == 'true' || needs.changes.outputs.ticketboard == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -44,7 +121,7 @@ jobs:
             pr-watch-dev/dev/board-window/target
             pr-watch-dev/dev/cargo-slot/target
             pr-watch-dev/dev/ticketboard/target
-          key: dev-linux-${{ env.RUST_VERSION }}-${{ hashFiles('pr-watch-dev/dev/**/Cargo.lock', 'pr-watch/Cargo.lock') }}
+          key: dev-linux-${{ env.RUST_VERSION }}-${{ hashFiles('pr-watch-dev/dev/**/Cargo.lock', 'pr-watch-dev/dev/board-window/Cargo.toml', 'pr-watch-dev/dev/board-window/crates/*/Cargo.toml', 'pr-watch/Cargo.lock') }}
           restore-keys: |
             dev-linux-${{ env.RUST_VERSION }}-
 
@@ -75,23 +152,54 @@ jobs:
       - name: Format
         working-directory: pr-watch-dev
         run: |
-          cargo fmt --manifest-path dev/board-window/Cargo.toml --check
-          cargo fmt --manifest-path dev/cargo-slot/Cargo.toml --check
-          cargo fmt --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml --check
+          if [ "${{ needs.changes.outputs.board_reader }}" = "true" ]; then
+            cargo fmt --manifest-path dev/board-window/Cargo.toml --check
+            cargo fmt --manifest-path dev/board-window/Cargo.toml --all --check
+          else
+            if [ "${{ needs.changes.outputs.board_cli }}" = "true" ]; then
+              cargo fmt --manifest-path dev/board-window/Cargo.toml -p prw-dev --check
+            fi
+            if [ "${{ needs.changes.outputs.board_ui }}" = "true" ]; then
+              cargo fmt --manifest-path dev/board-window/Cargo.toml -p prw-dev-ui --check
+            fi
+          fi
+          if [ "${{ needs.changes.outputs.cargo_slot }}" = "true" ]; then
+            cargo fmt --manifest-path dev/cargo-slot/Cargo.toml --check
+          fi
+          if [ "${{ needs.changes.outputs.ticketboard }}" = "true" ]; then
+            cargo fmt --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml --check
+          fi
 
       - name: Clippy
         if: ${{ !cancelled() }}
         working-directory: pr-watch-dev
         run: |
-          cargo clippy --manifest-path dev/board-window/Cargo.toml --lib --bins -- -D warnings
-          cargo clippy --manifest-path dev/board-window/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
-          cargo clippy --manifest-path dev/cargo-slot/Cargo.toml --lib --bins -- -D warnings
-          cargo clippy --manifest-path dev/cargo-slot/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
-          cargo clippy --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml --lib --bins -- -D warnings
-          cargo clippy --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
+          if [ "${{ needs.changes.outputs.board_reader }}" = "true" ]; then
+            cargo clippy --manifest-path dev/board-window/Cargo.toml --lib --bins -- -D warnings
+            cargo clippy --manifest-path dev/board-window/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
+          else
+            if [ "${{ needs.changes.outputs.board_cli }}" = "true" ]; then
+              cargo clippy --manifest-path dev/board-window/Cargo.toml -p prw-dev --lib --bins -- -D warnings
+              cargo clippy --manifest-path dev/board-window/Cargo.toml -p prw-dev --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
+            fi
+            if [ "${{ needs.changes.outputs.board_ui }}" = "true" ]; then
+              cargo clippy --manifest-path dev/board-window/Cargo.toml -p prw-dev-ui --lib --bins -- -D warnings
+              cargo clippy --manifest-path dev/board-window/Cargo.toml -p prw-dev-ui --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
+            fi
+          fi
+          if [ "${{ needs.changes.outputs.cargo_slot }}" = "true" ]; then
+            cargo clippy --manifest-path dev/cargo-slot/Cargo.toml --lib --bins -- -D warnings
+            cargo clippy --manifest-path dev/cargo-slot/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
+          fi
+          if [ "${{ needs.changes.outputs.ticketboard }}" = "true" ]; then
+            cargo clippy --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml --lib --bins -- -D warnings
+            cargo clippy --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used
+          fi
 
   linux:
     name: linux
+    needs: changes
+    if: needs.changes.outputs.board_cli == 'true' || needs.changes.outputs.board_ui == 'true' || needs.changes.outputs.board_reader == 'true' || needs.changes.outputs.cargo_slot == 'true' || needs.changes.outputs.ticketboard == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -107,9 +215,24 @@ jobs:
         env:
           TMPDIR: /dev/shm
         run: |
-          cargo build --manifest-path ../pr-watch/Cargo.toml -p prw-host --bin pr-watch-session
-          mkdir -p "$HOME/.pr-watch-dev/bin"
-          install -m 755 ../pr-watch/target/debug/pr-watch-session "$HOME/.pr-watch-dev/bin/pr-watch-session"
-          cargo nextest run --no-fail-fast --manifest-path dev/cargo-slot/Cargo.toml
-          TZ=Etc/GMT-3 cargo nextest run --no-fail-fast --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml
-          cargo nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml
+          if [ "${{ needs.changes.outputs.board_reader }}" = "true" ] || [ "${{ needs.changes.outputs.board_cli }}" = "true" ]; then
+            cargo build --manifest-path ../pr-watch/Cargo.toml -p prw-host --bin pr-watch-session
+            mkdir -p "$HOME/.pr-watch-dev/bin"
+            install -m 755 ../pr-watch/target/debug/pr-watch-session "$HOME/.pr-watch-dev/bin/pr-watch-session"
+          fi
+          if [ "${{ needs.changes.outputs.cargo_slot }}" = "true" ]; then
+            cargo nextest run --no-fail-fast --manifest-path dev/cargo-slot/Cargo.toml
+          fi
+          if [ "${{ needs.changes.outputs.ticketboard }}" = "true" ]; then
+            TZ=Etc/GMT-3 cargo nextest run --no-fail-fast --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml
+          fi
+          if [ "${{ needs.changes.outputs.board_reader }}" = "true" ]; then
+            cargo nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml
+          else
+            if [ "${{ needs.changes.outputs.board_cli }}" = "true" ]; then
+              cargo nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml -p prw-dev
+            fi
+            if [ "${{ needs.changes.outputs.board_ui }}" = "true" ]; then
+              cargo nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml -p prw-dev-ui
+            fi
+          fi

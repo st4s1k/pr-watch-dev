@@ -285,6 +285,16 @@ impl GitHooks {
         Ok(())
     }
 
+    pub fn board_changed(changed_files: &[&str]) -> bool {
+        changed_files.iter().any(|f| {
+            *f == "dev/board-window"
+                || f.starts_with("dev/board-window/")
+                || f.starts_with("crates/host/")
+                || f.starts_with("crates/adapters/src/session/")
+                || f.starts_with("crates/core/src/session/")
+        })
+    }
+
     pub fn post_merge() -> i32 {
         let Some(dir) = git_out(&["rev-parse", "--path-format=absolute", "--git-dir"]) else {
             return 0;
@@ -302,13 +312,7 @@ impl GitHooks {
         let changed = git_out(&["diff", "--name-only", "ORIG_HEAD", "HEAD"]).unwrap_or_default();
         let changed_files: Vec<&str> = changed.lines().filter(|l| !l.is_empty()).collect();
         let parts = merge_parts(&messages, &changed_files);
-        let window_changed = changed_files.iter().any(|f| {
-            *f == "dev/board-window"
-                || f.starts_with("dev/board-window/")
-                || f.starts_with("crates/host/")
-                || f.starts_with("crates/adapters/src/session/")
-                || f.starts_with("crates/core/src/session/")
-        });
+        let window_changed = Self::board_changed(&changed_files);
         if parts.is_empty() && !window_changed {
             return 0;
         }

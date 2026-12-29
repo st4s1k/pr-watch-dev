@@ -834,3 +834,57 @@ fn a_tracked_python_file_fails_the_readers_part() {
     );
     assert!(r.out.contains("dev/x.py"), "{}", r.out);
 }
+
+#[test]
+fn devpanes_skips_cli_src_and_runs_for_ui_and_reader() {
+    use prw_dev::cmds::check::window::WindowTests;
+
+    assert!(!WindowTests::devpanes_touched(
+        "dev/board-window/src/ship/steps.rs"
+    ));
+    assert!(!WindowTests::devpanes_touched(
+        "dev/board-window/tests/ship.rs"
+    ));
+    assert!(WindowTests::devpanes_touched(
+        "dev/board-window/crates/ui/src/board.rs"
+    ));
+    assert!(WindowTests::devpanes_touched(
+        "dev/board-window/crates/reader/src/snapshot.rs"
+    ));
+    assert!(WindowTests::devpanes_touched("crates/ui/src/kit.rs"));
+    assert!(WindowTests::devpanes_touched("crates/window/src/app.rs"));
+
+    let m = made("cli-only-window");
+    committed(&m, "dev/board-window/src/ship/steps.rs");
+    let r = m.run(&["--no-update", "window"], &[]);
+    assert_eq!(r.code, Some(0), "{}", r.out);
+    assert!(
+        !r.calls.iter().any(|call| call.contains("devpanes")),
+        "{:?}",
+        r.calls
+    );
+    assert!(
+        r.calls
+            .iter()
+            .any(|call| call.contains("nextest run") && call.contains("-p prw-dev")),
+        "{:?}",
+        r.calls
+    );
+
+    let m_ui = made("ui-only-window");
+    committed(&m_ui, "dev/board-window/crates/ui/src/board.rs");
+    let r_ui = m_ui.run(&["--no-update", "window"], &[]);
+    assert_eq!(r_ui.code, Some(0), "{}", r_ui.out);
+    assert!(
+        r_ui.calls.iter().any(|call| call.contains("devpanes")),
+        "{:?}",
+        r_ui.calls
+    );
+    assert!(
+        r_ui.calls
+            .iter()
+            .any(|call| call.contains("nextest run") && call.contains("-p prw-dev-ui")),
+        "{:?}",
+        r_ui.calls
+    );
+}

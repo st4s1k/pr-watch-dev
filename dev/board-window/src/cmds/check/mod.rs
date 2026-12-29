@@ -186,8 +186,8 @@ impl Check {
         Self::changed_files(tools).is_none_or(|files| files.iter().any(|path| wanted(path)))
     }
 
-    fn changed_crates(tools: &Path) -> Vec<&'static str> {
-        Checks::of_changed(Self::changed_files(tools).as_deref()).crates
+    fn changed_checks(tools: &Path) -> Checks {
+        Checks::of_changed(Self::changed_files(tools).as_deref())
     }
 
     fn tsc_version() -> String {

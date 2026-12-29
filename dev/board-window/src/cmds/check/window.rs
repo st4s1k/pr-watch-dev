@@ -58,8 +58,8 @@ impl WindowTests {
     }
 
     pub fn devpanes_touched(path: &str) -> bool {
-        path.starts_with("dev/board-window/src/")
-            || path.starts_with("dev/board-window/crates/")
+        path.starts_with("dev/board-window/crates/ui/")
+            || path.starts_with("dev/board-window/crates/reader/")
             || path.starts_with("crates/ui/")
             || path.starts_with("crates/window/")
     }
@@ -100,9 +100,13 @@ impl WindowTests {
                 Self::when_shape_changed(tools, || Check::command(&mut guard, tmp))
             }),
             Box::new(|| {
+                let checks = Check::changed_checks(tools);
                 let mut doc = Command::new(&cargo);
                 doc.args(["test", "--doc", "--manifest-path"])
                     .arg(&manifest);
+                for package in checks.board_scoped() {
+                    doc.args(["-p", package]);
+                }
                 Check::command(&mut doc, tmp)
             }),
         ];
@@ -166,11 +170,15 @@ impl WindowTests {
         let _clean = CleanFixtures(tmp);
         let cargo = Program::cargo_of_env();
         let manifest = tools.join("board-window/Cargo.toml");
+        let scoped = Check::changed_checks(tools).board_scoped().to_vec();
         let nextest = |more: &[&str]| {
             let mut cmd = Command::new(&cargo);
             cmd.args(["nextest", "run", "--manifest-path"])
-                .arg(&manifest)
-                .args(more);
+                .arg(&manifest);
+            for package in &scoped {
+                cmd.args(["-p", package]);
+            }
+            cmd.args(more);
             cmd
         };
         let (passed, mut said) = Check::command(&mut nextest(&[]), tmp);

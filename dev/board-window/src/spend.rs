@@ -3,7 +3,7 @@ pub use prw_dev_reader::spend::*;
 use crate::cmds::devhome::DevHome;
 use crate::cmds::files::{object, say};
 use crate::cmds::gateset::GateSet;
-use crate::progress::lines::Lines;
+use crate::gate::tenth;
 use crate::queue::pairs::Pairs;
 use crate::reader::gaterule::{Gate, Mode, SPEND_LANES};
 use serde_json::{json, Value};
@@ -52,10 +52,7 @@ pub fn tick(tools: &Path, now: i64) {
             let _ = GateSet::run(tools, &[clear], false);
             say(
                 tools,
-                &format!(
-                    "Spend now ended, the gate is back at {} %",
-                    Lines::tenth(g.points)
-                ),
+                &format!("Spend now ended, the gate is back at {} %", tenth(g.points)),
             );
         }
     }

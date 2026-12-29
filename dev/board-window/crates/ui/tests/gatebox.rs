@@ -291,7 +291,7 @@ fn the_devboard_says_the_workday_reserve_words() {
     u.gate.mode = Mode::Workdays;
     u.line = Ok(prw_dev_ui::cmds::usage::figures::Figures {
         week: 60.0,
-        reserve: Some(res.clone()),
+        reserve: Some(res),
         ..Default::default()
     });
     let board: Vec<String> = GateWords::now_line(Mode::Workdays, &u, &TimeZone::UTC)

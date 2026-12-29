@@ -2632,7 +2632,7 @@ fn a_hand_push_with_busy_cargo_slot_skips_clippy_and_guard_while_fmt_still_runs(
     assert_eq!(end, CargoEnd::Skipped);
     let ran = fs::read_to_string(&calls).unwrap();
     assert!(
-        ran.contains("fmt --manifest-path dev/board-window/Cargo.toml --check"),
+        ran.contains("fmt --manifest-path dev/board-window/Cargo.toml -p prw-dev --check"),
         "{ran}"
     );
     assert!(
@@ -2914,17 +2914,19 @@ fn quick_steps_run_touched_crates_skills_and_dev_crates_disjoint_from_rest() {
     );
     assert!(skills_rest.is_empty(), "{skills_rest:?}");
 
-    for dev_dir in [
-        "dev/board-window",
-        "dev/ticketboard/crates/ticketboard",
-        "dev/cargo-slot",
+    for (dev_dir, pkg) in [
+        ("dev/board-window", " -p prw-dev"),
+        ("dev/ticketboard/crates/ticketboard", ""),
+        ("dev/cargo-slot", ""),
     ] {
         let file = format!("{dev_dir}/src/lib.rs");
         let dq = run_steps(Steps::Quick, &[&file]);
         let dr = run_steps(Steps::Rest, &[&file]);
         assert!(
             dq.iter().any(|c| c
-                == &format!("nextest run --no-fail-fast --manifest-path {dev_dir}/Cargo.toml")),
+                == &format!(
+                    "nextest run --no-fail-fast --manifest-path {dev_dir}/Cargo.toml{pkg}"
+                )),
             "{dev_dir}: {dq:?}"
         );
         assert!(dr.is_empty(), "{dev_dir}: {dr:?}");
@@ -3054,7 +3056,7 @@ fn steps_fmt_runs_only_fmt_without_invoking_slot_around() {
         ran,
         [
             "fmt --check",
-            "fmt --manifest-path dev/board-window/Cargo.toml --check",
+            "fmt --manifest-path dev/board-window/Cargo.toml -p prw-dev --check",
         ]
     );
 }
@@ -3255,12 +3257,12 @@ fn large_harness_quick_and_rest_are_disjoint_and_equal_all() {
     let ba = run_steps(Steps::All, board_test);
     assert!(
         bq.iter().any(|c| c
-            == "nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -E test(/^push::/)"),
+            == "nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -p prw-dev -E test(/^push::/)"),
         "{bq:?}"
     );
     assert_eq!(
         br,
-        ["nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -E not (test(/^push::/))"]
+        ["nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -p prw-dev -E not (test(/^push::/))"]
     );
     assert_eq!([bq.clone(), br.clone()].concat(), ba);
 
@@ -3270,29 +3272,30 @@ fn large_harness_quick_and_rest_are_disjoint_and_equal_all() {
     let bsa = run_steps(Steps::All, board_src);
     assert!(
         bsq.iter().any(|c| c
-            == "nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -E (kind(lib) | kind(bin) | test(/^cargo::/) | test(/^ship::/))"),
+            == "nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -p prw-dev -E (kind(lib) | kind(bin) | test(/^cargo::/) | test(/^ship::/))"),
         "{bsq:?}"
     );
     assert_eq!(
         bsr,
-        ["nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -E not (kind(lib) | kind(bin) | test(/^cargo::/) | test(/^ship::/))"]
+        ["nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -p prw-dev -E not (kind(lib) | kind(bin) | test(/^cargo::/) | test(/^ship::/))"]
     );
     assert_eq!([bsq.clone(), bsr.clone()].concat(), bsa);
 
-    for wide in [
-        "dev/board-window/Cargo.toml",
-        "dev/board-window/.config/nextest.toml",
-        "dev/board-window/src/lib.rs",
-        "dev/board-window/src/main.rs",
-        "dev/board-window/tests/all.rs",
-        "dev/board-window/tests/common/shipkit.rs",
+    for (wide, pkg) in [
+        ("dev/board-window/Cargo.toml", ""),
+        ("dev/board-window/.config/nextest.toml", ""),
+        ("dev/board-window/src/lib.rs", " -p prw-dev"),
+        ("dev/board-window/src/main.rs", " -p prw-dev"),
+        ("dev/board-window/tests/all.rs", " -p prw-dev"),
+        ("dev/board-window/tests/common/shipkit.rs", " -p prw-dev"),
     ] {
         let wq = run_steps(Steps::Quick, &[wide]);
         let wr = run_steps(Steps::Rest, &[wide]);
         assert!(
-            wq.iter()
-                .any(|c| c
-                    == "nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml"),
+            wq.iter().any(|c| c
+                == &format!(
+                    "nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml{pkg}"
+                )),
             "{wide}: {wq:?}"
         );
         assert!(wr.is_empty(), "{wide}: {wr:?}");

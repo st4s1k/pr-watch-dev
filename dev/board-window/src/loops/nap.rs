@@ -62,8 +62,9 @@ impl Nap {
     }
 
     pub fn code_matters(lane: &str, changed: &[String]) -> bool {
-        const CORE_PREFIXES: [&str; 10] = [
+        const CORE_PREFIXES: [&str; 11] = [
             "dev/runner/",
+            "dev/board-window/crates/reader/",
             "dev/board-window/src/loops/",
             "dev/board-window/src/ship/",
             "dev/board-window/src/session/",

@@ -2894,3 +2894,31 @@ fn own_branches_match_max_cars_and_claim_six_distinct_locks() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dev_linux_check_scopes_board_crates_and_hashes_subcrate_manifests() {
+    let dev_linux = dev_workflow("linux-check.yml");
+    let dev_rust = dev_workflow("rust.yml");
+    let changes = job(&dev_linux, "changes");
+    for output in [
+        "board_cli: ${{ steps.filter.outputs.board_cli }}",
+        "board_ui: ${{ steps.filter.outputs.board_ui }}",
+        "board_reader: ${{ steps.filter.outputs.board_reader }}",
+    ] {
+        assert!(changes.contains(output), "changes misses {output}");
+    }
+    assert!(
+        dev_linux.contains("cargo nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml -p prw-dev\n"),
+        "linux-check.yml must scope CLI-only tests with -p prw-dev"
+    );
+    assert!(
+        dev_linux.contains("cargo nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml -p prw-dev-ui\n"),
+        "linux-check.yml must scope UI-only tests with -p prw-dev-ui"
+    );
+    for (name, text) in [("linux-check.yml", &dev_linux), ("rust.yml", &dev_rust)] {
+        assert!(
+            text.contains("'pr-watch-dev/dev/board-window/crates/*/Cargo.toml'"),
+            "{name} cache key must hash board-window subcrate Cargo.toml files"
+        );
+    }
+}
