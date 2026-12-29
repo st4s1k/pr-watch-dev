@@ -198,16 +198,40 @@ pub fn read(tools: &Path, kept: &mut Kept) -> Reading {
     read_from(tools, kept, &MomentEnv::from_process())
 }
 
+pub fn read_built(
+    tools: &Path,
+    kept: &mut Kept,
+    built: Option<&str>,
+    binary: Option<&Path>,
+) -> Reading {
+    read_from_built(tools, kept, &MomentEnv::from_process(), built, binary)
+}
+
 pub fn read_from(tools: &Path, kept: &mut Kept, env: &MomentEnv) -> Reading {
+    read_from_built(tools, kept, env, None, None)
+}
+
+fn read_from_built(
+    tools: &Path,
+    kept: &mut Kept,
+    env: &MomentEnv,
+    built: Option<&str>,
+    binary: Option<&Path>,
+) -> Reading {
     guarded(|| {
         let mut read = json!({});
-        Moment::now_from(tools, Some(&mut *kept), env).overlay(kept, &mut read);
+        let moment = Moment::now_from(tools, Some(&mut *kept), env);
+        moment.overlay(kept, &mut read);
         let topics = crate::topics::open(tools);
         let digs = crate::loops::digs::read_in_order(tools);
         let settle_flag = crate::settle::flag_modified(tools);
         let mut snap = Snapshot::from_read(&read, topics, digs, settle_flag);
         snap.load_limit = load_limit();
         snap.away = crate::away::Away::here().is_away();
+        if built.is_some() {
+            let procs = moment.table.as_deref().unwrap_or(&[]);
+            snap.board_update = Arc::new(crate::whatsnew::status(tools, built, procs, binary));
+        }
         crate::chart::Chart::fill_snapshot(&mut snap, &jiff::tz::TimeZone::system());
         Arc::new(snap)
     })

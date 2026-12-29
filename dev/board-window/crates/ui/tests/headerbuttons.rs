@@ -85,3 +85,49 @@ fn resume_runner_and_resume_job_fit_inside_fold_headers_and_are_clickable() {
     click_in(&mut h, "TOOLS IN FLIGHT", "Resume runner");
     click_in(&mut h, "TESTS TEST RUNS", "Resume job");
 }
+
+#[test]
+fn header_version_chip_shows_commit_and_update_popover() {
+    let mut r = saved();
+    r["board_update"] = json!({
+        "sha": "eb1ec23",
+        "built_at": 1700001000,
+        "ahead": ["Fix header spacing", "Add batch indicator"],
+        "updating": false,
+        "binary_newer": false,
+        "recent": [
+            {"sha": "eb1ec23abc", "at": 1700001000, "titles": ["Earlier header fix"]}
+        ]
+    });
+    let mut h = common::drawn_from(Board::new(r), common::WIDE);
+    let btn = h.get(By::new().role(Role::Button).label("Update · +2"));
+    btn.click();
+    common::settle(&mut h);
+    assert!(h.query_by_label_contains("Devboard eb1ec23").is_some());
+    assert!(h.query_by_label_contains("2 updates available").is_some());
+    assert!(h.query_by_label_contains("Fix header spacing").is_some());
+    assert!(h.query_by_label_contains("Earlier header fix").is_some());
+    assert!(h
+        .query_by_role_and_label(Role::Button, "Check for updates")
+        .is_some());
+    assert!(h
+        .query_by_role_and_label(Role::Button, "Update now")
+        .is_some());
+}
+
+#[test]
+fn header_version_chip_shows_short_sha_when_up_to_date() {
+    let mut r = saved();
+    r["board_update"] = json!({
+        "sha": "eb1ec23456789",
+        "built_at": 1700001000,
+        "ahead": [],
+        "updating": false,
+        "binary_newer": false,
+        "recent": []
+    });
+    let mut h = common::drawn_from(Board::new(r), common::WIDE);
+    h.get(By::new().role(Role::Button).label("eb1ec23")).click();
+    common::settle(&mut h);
+    assert!(h.query_by_label("Up to date").is_some());
+}

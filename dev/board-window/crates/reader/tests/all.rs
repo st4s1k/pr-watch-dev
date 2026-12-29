@@ -27,6 +27,7 @@ mod readkept;
 mod shipping;
 mod toolsflight;
 mod waiting;
+mod whatsnew;
 mod whole;
 
 #[test]

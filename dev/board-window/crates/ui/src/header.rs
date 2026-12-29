@@ -1,10 +1,13 @@
 use crate::controls::dot;
 use crate::loadmeter;
 use crate::modebutton::ModeButton;
+use crate::reader::when::When;
 use crate::status;
+use crate::whatsnew::BoardUpdate;
 use crate::widths::Widths;
 use crate::Board;
-use eframe::egui::{self, Color32, Label, RichText, Ui};
+use eframe::egui::{self, Color32, Label, Popup, PopupCloseBehavior, RichText, ScrollArea, Ui};
+use jiff::{Timestamp, Zoned};
 use prw_ui::splitrow::SplitRow;
 use prw_ui::theme::{self, regular, semibold, BODY, CONTROL_HIGH, SMALL};
 
@@ -81,6 +84,13 @@ struct RightArgs<'a> {
     now: &'a str,
 }
 
+#[derive(Clone, Copy)]
+enum VersionAction {
+    Check,
+    Update,
+    Relaunch,
+}
+
 pub struct Header;
 
 impl Header {
@@ -135,6 +145,13 @@ impl Header {
         let t = theme::tokens(ui.ctx());
         let ctx = ui.ctx().clone();
         let now = b.snap.now.clone();
+        let update = b.board_update();
+        let update_label = update.chip_label();
+        let version_w = if update_label.is_empty() {
+            0.0
+        } else {
+            Self::version_w(ui, &update, &update_label) + GAP
+        };
         let fixed = Widths::text(&ctx, "pr-watch dev", semibold(BODY))
             + Widths::text(&ctx, "Read failed", regular(BODY))
             + GAP
@@ -143,6 +160,13 @@ impl Header {
             + WEEK_FALLBACK_W
             + status::width(ui, b)
             + SIDES;
+        let show_version = version_w > 0.0
+            && (update.needs_attention() || fixed + version_w <= ui.available_width());
+        let fixed = if show_version {
+            fixed + version_w
+        } else {
+            fixed
+        };
         let mode = ModeButton::width(ui, b) + BETWEEN;
         let show_mode = fixed + mode <= ui.available_width();
         let fixed = if show_mode { fixed + mode } else { fixed };
@@ -172,6 +196,8 @@ impl Header {
             .filter(|c| c.key == key)
             .map_or(est_right_w, |c| c.width);
         let mut measured = 0.0f32;
+        let mut version_action = None;
+        let checking = b.busy(ui.ctx(), "Check for updates");
         SplitRow::single(right_w)
             .min_height(CONTROL_HIGH)
             .gap(GAP)
@@ -187,6 +213,9 @@ impl Header {
                         )
                         .truncate(),
                     );
+                    if show_version {
+                        version_action = Self::version_button(ui, &update, &update_label, checking);
+                    }
                     if subtitle {
                         ui.add(Label::new(RichText::new(SUBTITLE).color(t.faint)).truncate());
                     }
@@ -195,6 +224,14 @@ impl Header {
                     measured = Self::draw_right(ui, b, &right_args, t);
                 },
             );
+        match version_action {
+            Some(VersionAction::Check) => b.check_board_updates(),
+            Some(VersionAction::Update) => {
+                b.press("Update now", crate::run::cmd(&["setup", "board"]));
+            }
+            Some(VersionAction::Relaunch) => b.request_relaunch(),
+            None => {}
+        }
         if measured > 0.0
             && ((measured - right_w).abs() > 0.5 || cached.as_ref().is_none_or(|c| c.key != key))
         {
@@ -313,6 +350,177 @@ impl Header {
         }
         ui.add_space(theme::ROW_GAP);
         ui.min_rect().width()
+    }
+
+    fn version_w(ui: &Ui, update: &BoardUpdate, label: &str) -> f32 {
+        let font = if update.needs_attention() {
+            semibold(SMALL)
+        } else {
+            regular(SMALL)
+        };
+        Widths::text(ui.ctx(), label, font) + 2.0 * ui.spacing().button_padding.x
+    }
+
+    fn version_button(
+        ui: &mut Ui,
+        update: &BoardUpdate,
+        label: &str,
+        checking: bool,
+    ) -> Option<VersionAction> {
+        let t = theme::tokens(ui.ctx());
+        let attention = update.needs_attention();
+        let colour = if update.updating {
+            t.amber
+        } else if update.binary_newer || !update.ahead.is_empty() {
+            t.blue
+        } else {
+            t.faint
+        };
+        let font = if attention {
+            semibold(SMALL)
+        } else {
+            regular(SMALL)
+        };
+        let text = RichText::new(label).font(font).color(colour);
+        let res = ui
+            .add(prw_ui::controls::button(text).frame_when_inactive(attention))
+            .on_hover_text("Devboard build version and updates");
+        let popup_id = egui::Id::unique("board-window-update");
+        let mut action = None;
+        Popup::from_toggle_button_response(&res)
+            .id(popup_id)
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .gap(3.0)
+            .frame(egui::Frame::popup(&ui.ctx().global_style()).inner_margin(8))
+            .show(|ui| {
+                ui.set_max_width(theme::DIALOG_WIDTH);
+                action = Self::update_popover(ui, update, checking);
+            });
+        action
+    }
+
+    fn format_time(at: i64) -> Option<String> {
+        let ts = Timestamp::from_second(at).ok()?;
+        Some(When::said(ts, &Zoned::now()))
+    }
+
+    fn update_popover(ui: &mut Ui, update: &BoardUpdate, checking: bool) -> Option<VersionAction> {
+        let t = theme::tokens(ui.ctx());
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let sha = update.short();
+        let title = if sha.is_empty() {
+            "Devboard".to_string()
+        } else {
+            format!("Devboard {sha}")
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(title).font(semibold(BODY)).color(t.text));
+            if let Some(when) = update.built_at.and_then(Self::format_time) {
+                ui.label(
+                    RichText::new(format!("Built {when}"))
+                        .font(regular(SMALL))
+                        .color(t.faint),
+                );
+            }
+        });
+        if update.updating {
+            ui.label(RichText::new("Updating devboard…").color(t.amber));
+        } else if update.binary_newer {
+            ui.label(
+                RichText::new("Newer build ready on disk")
+                    .font(semibold(BODY))
+                    .color(t.blue),
+            );
+        } else if !update.ahead.is_empty() {
+            let n = update.ahead.len();
+            let noun = if n == 1 { "update" } else { "updates" };
+            ui.label(
+                RichText::new(format!("{n} {noun} available"))
+                    .font(semibold(BODY))
+                    .color(t.blue),
+            );
+            ScrollArea::vertical()
+                .id_salt("board-update-ahead")
+                .max_height(150.0)
+                .auto_shrink([true, true])
+                .show(ui, |ui| {
+                    for subject in &update.ahead {
+                        ui.add(
+                            Label::new(
+                                RichText::new(format!("• {subject}"))
+                                    .font(regular(SMALL))
+                                    .color(t.text),
+                            )
+                            .wrap(),
+                        );
+                    }
+                });
+        } else {
+            ui.label(RichText::new("Up to date").color(t.green));
+        }
+        let mut action = None;
+        ui.horizontal(|ui| {
+            let check_label = if checking {
+                "Checking…"
+            } else {
+                "Check for updates"
+            };
+            if ui
+                .add_enabled(!checking, prw_ui::controls::button(check_label))
+                .clicked()
+            {
+                action = Some(VersionAction::Check);
+            }
+            let update_label = if update.updating {
+                "Updating…"
+            } else {
+                "Update now"
+            };
+            if ui
+                .add_enabled(!update.updating, prw_ui::controls::button(update_label))
+                .clicked()
+            {
+                action = Some(if update.binary_newer {
+                    VersionAction::Relaunch
+                } else {
+                    VersionAction::Update
+                });
+            }
+        });
+        if !update.recent.is_empty() {
+            ui.separator();
+            ui.label(
+                RichText::new("Recent updates")
+                    .font(semibold(SMALL))
+                    .color(t.muted),
+            );
+            ScrollArea::vertical()
+                .id_salt("board-update-recent")
+                .max_height(180.0)
+                .auto_shrink([true, true])
+                .show(ui, |ui| {
+                    for entry in update.recent.iter().take(5) {
+                        let short = BoardUpdate::short_sha(&entry.sha);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(short).monospace().color(t.muted));
+                            if let Some(when) = entry.at.and_then(Self::format_time) {
+                                ui.label(RichText::new(when).font(regular(SMALL)).color(t.faint));
+                            }
+                        });
+                        for title in &entry.titles {
+                            ui.add(
+                                Label::new(
+                                    RichText::new(format!("• {title}"))
+                                        .font(regular(SMALL))
+                                        .color(t.text),
+                                )
+                                .wrap(),
+                            );
+                        }
+                    }
+                });
+        }
+        action
     }
 
     fn week_parts(b: &Board, tok: &theme::Palette) -> WeekFace {

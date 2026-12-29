@@ -105,7 +105,15 @@ impl BoardWindow {
             ui.ctx().input(|i| i.viewport().visible()) != Some(false),
         );
         if !self.relaunching {
-            if let Some(exe) = self.watch.as_mut().and_then(SelfWatch::poll) {
+            let exe = self.watch.as_mut().and_then(SelfWatch::poll).or_else(|| {
+                self.board.take_relaunch().then(|| {
+                    self.watch
+                        .as_ref()
+                        .map(|w| w.path().to_path_buf())
+                        .or_else(|| std::env::current_exe().ok())
+                })?
+            });
+            if let Some(exe) = exe {
                 let tools_arg = self
                     .tools
                     .as_ref()

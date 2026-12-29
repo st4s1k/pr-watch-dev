@@ -30,6 +30,7 @@ use crate::runners::{APP_BUGS, APP_FEATURES};
 use crate::topics::Topic;
 use crate::watchdog::alerts::AlertNotice;
 use crate::watchdog::healthlook::Found;
+use crate::whatsnew::BoardUpdate;
 use crate::Error;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -154,6 +155,7 @@ pub struct Snapshot {
     pub settle_flag: Option<SystemTime>,
     pub load_limit: Option<f32>,
     pub away: bool,
+    pub board_update: Arc<BoardUpdate>,
 }
 
 impl Default for Snapshot {
@@ -399,6 +401,7 @@ impl Snapshot {
             settle_flag: None,
             load_limit: None,
             away: false,
+            board_update: Arc::new(BoardUpdate::default()),
         }
     }
 
@@ -509,6 +512,7 @@ impl Snapshot {
             settle_flag,
             load_limit: None,
             away: r["away"].as_bool().unwrap_or(false),
+            board_update: Arc::new(typed(r, "board_update")),
         }
     }
 
@@ -565,6 +569,7 @@ impl Snapshot {
             && self.settle_flag == other.settle_flag
             && self.load_limit.map(f32::to_bits) == other.load_limit.map(f32::to_bits)
             && self.away == other.away
+            && same_arc(&self.board_update, &other.board_update)
             && same_arc(&self.holds, &other.holds)
             && same_arc(&self.settings, &other.settings)
             && same_arc(&self.watchdog, &other.watchdog)

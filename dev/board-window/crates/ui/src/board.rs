@@ -67,6 +67,7 @@ pub struct Board {
     pub discuss: Option<crate::discuss::Discuss>,
     pub discard: Discard,
     pub cloud_vm: CloudVmForm,
+    pub relaunch_requested: bool,
     cut_settler: Arc<dyn CutSettler>,
     gcp_store: Arc<dyn GcpKeyStore>,
     jobs: SyncSender<Job>,
@@ -134,6 +135,9 @@ enum Work {
         seq: u64,
         body: String,
     },
+    CheckBoardUpdates {
+        tools: Option<PathBuf>,
+    },
 }
 
 struct Job {
@@ -198,6 +202,33 @@ impl Board {
                     Work::ClearGcpKey { store } => {
                         store.clear().map(|()| String::new()).map_err(Error::from)
                     }
+                    Work::CheckBoardUpdates { tools } => {
+                        if let Some(tools) = tools {
+                            let repo = crate::program::Program::repo_of(&tools);
+                            let out = std::process::Command::new("git")
+                                .arg("-C")
+                                .arg(&repo)
+                                .args(["fetch", "-q", "origin", "main"])
+                                .output();
+                            match out {
+                                Ok(o) if o.status.success() => Ok(String::new()),
+                                Ok(o) => {
+                                    let why = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                                    Err(Error::Failed(if why.is_empty() {
+                                        format!(
+                                            "git fetch failed ({})",
+                                            o.status.code().unwrap_or(1)
+                                        )
+                                    } else {
+                                        why
+                                    }))
+                                }
+                                Err(e) => Err(Error::Failed(e.to_string())),
+                            }
+                        } else {
+                            Ok(String::new())
+                        }
+                    }
                     Work::WriteFile { .. } => unreachable!(),
                 };
                 let _ = done.send(Done { what, answer });
@@ -247,6 +278,7 @@ impl Board {
             discuss: None,
             discard: Discard::default(),
             cloud_vm: CloudVmForm::default(),
+            relaunch_requested: false,
             cut_settler: Arc::new(NoopCutSettler),
             gcp_store: Arc::new(MemoryGcpKeyStore::default()),
             jobs,
@@ -285,6 +317,37 @@ impl Board {
 
     pub fn keep_built(&mut self, tools: &Path, built: Option<&str>) {
         self.news = whatsnew::read(tools, built);
+        let update = whatsnew::status(tools, built, &[], std::env::current_exe().ok().as_deref());
+        Arc::make_mut(&mut self.base).board_update = Arc::new(update.clone());
+        Arc::make_mut(&mut self.snap).board_update = Arc::new(update);
+    }
+
+    pub fn board_update(&self) -> whatsnew::BoardUpdate {
+        let mut update = (*self.snap.board_update).clone();
+        if self.in_flight("Update now") {
+            update.updating = true;
+        }
+        update
+    }
+
+    pub fn check_board_updates(&mut self) {
+        self.holds.note("Check for updates", None);
+        self.presses.push("Check for updates".to_string());
+        self.enqueue_job(Job {
+            what: "Check for updates".to_string(),
+            work: Work::CheckBoardUpdates {
+                tools: self.tools.clone(),
+            },
+        });
+    }
+
+    pub fn request_relaunch(&mut self) {
+        self.relaunch_requested = true;
+        self.presses.push("Restart to update".to_string());
+    }
+
+    pub fn take_relaunch(&mut self) -> bool {
+        std::mem::take(&mut self.relaunch_requested)
     }
 
     pub fn fail(&mut self, words: impl Into<String>, at: i64) {
@@ -579,7 +642,7 @@ impl Board {
         board.keep_seen(tools);
         board.keep_built(tools, BUILT);
         board.web = crate::Links::web(&crate::program::Program::repo_of(tools));
-        let mut live = live::start(tools, Some(ctx.clone()));
+        let mut live = live::start_built(tools, Some(ctx.clone()), BUILT);
         live.slow = Some(crate::slow::start(
             tools,
             crate::slow::Calls::of(tools),

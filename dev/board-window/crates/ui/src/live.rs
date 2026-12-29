@@ -1,6 +1,6 @@
 pub use prw_dev_reader::live::{
-    guarded, its_own, latest, load_limit, quiet, read, read_from, wakes, Latest, LatestSender,
-    Pace, Reading, MIN_GAP,
+    guarded, its_own, latest, load_limit, quiet, read, read_built, read_from, wakes, Latest,
+    LatestSender, Pace, Reading, MIN_GAP,
 };
 
 use crate::cmds::devhome::DevHome;
@@ -118,6 +118,20 @@ fn watching(tools: &Path, poll: bool, eyes: Eyes) -> Option<Box<dyn Watcher + Se
 pub fn start(tools: &Path, ctx: Option<Context>) -> Live {
     crate::quota_beat::QuotaBeat::start(tools);
     run(tools, ctx, false, Pace::LIVE, since_now(), read)
+}
+
+pub fn start_built(tools: &Path, ctx: Option<Context>, built: Option<&str>) -> Live {
+    crate::quota_beat::QuotaBeat::start(tools);
+    let built = built.map(str::to_string);
+    let binary = std::env::current_exe().ok();
+    run(
+        tools,
+        ctx,
+        false,
+        Pace::LIVE,
+        since_now(),
+        move |tools, kept| read_built(tools, kept, built.as_deref(), binary.as_deref()),
+    )
 }
 
 pub fn start_with(

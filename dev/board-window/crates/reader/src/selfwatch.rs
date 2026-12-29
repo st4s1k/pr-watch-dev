@@ -60,6 +60,10 @@ impl SelfWatch {
         self
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn poll(&mut self) -> Option<PathBuf> {
         if self.checked.elapsed() < CHECK_EVERY {
             return None;

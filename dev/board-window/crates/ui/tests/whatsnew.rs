@@ -175,3 +175,28 @@ fn a_commit_of_only_a_dev_command_is_no_update_note() {
     h.get_by_label("Window words");
     assert!(h.query_by_label("The topics command changed").is_none());
 }
+
+#[test]
+fn header_version_popover_shows_recent_built_history_and_updates_ahead() {
+    let (t, first) = start("news-header-popover");
+    t.file("state/.board-built", &first);
+    let built = program(&t, "Shipped header change");
+    program(&t, "Pending board change");
+    let mut h = window(&t, &built);
+    let btn = h.get(
+        By::new()
+            .role(eframe::egui::accesskit::Role::Button)
+            .label("Update · +1"),
+    );
+    btn.click();
+    common::settle(&mut h);
+    assert!(h.query_by_label_contains("1 update available").is_some());
+    assert!(h.query_by_label_contains("Pending board change").is_some());
+    assert!(h.query_by_label_contains("Shipped header change").is_some());
+    assert!(h
+        .query_by_role_and_label(eframe::egui::accesskit::Role::Button, "Check for updates")
+        .is_some());
+    assert!(h
+        .query_by_role_and_label(eframe::egui::accesskit::Role::Button, "Update now")
+        .is_some());
+}
