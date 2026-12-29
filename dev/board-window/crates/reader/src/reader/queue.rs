@@ -484,13 +484,14 @@ pub fn read(
     kept: &mut Kept,
     tools: &Path,
     runners: &[(&'static str, Result<Runner, Error>)],
-    record: &Result<Option<Record>, Error>,
+    tools_records: &[(u32, Result<Option<Record>, Error>)],
     prices: &Prices,
     now: Timestamp,
 ) -> Vec<(&'static str, Listed<QueueRow>)> {
     let mut known_of = None;
     let mut out = vec![];
     let lifts = priorityneeds::lift(kept, tools);
+    let state = DevHome::of(tools).join("state");
     for (id, name) in &PAUSE_ROWS[..RUNNERS] {
         let usual = prices
             .usual
@@ -498,14 +499,25 @@ pub fn read(
             .find(|(key, _)| key == name)
             .and_then(|(_, m)| *m);
         let key = lane_key(id);
+        let claims = worker_claims(kept, &state, name, runners);
         let listed = if *name == "tools" {
-            let (building, out) = match record {
-                Ok(Some(r)) if matches!(r.stage, StageName::Build | StageName::Check) => {
+            let primary = tools_records.iter().find(|(n, _)| *n == 1).map(|(_, r)| r);
+            let (building, mut out) = match primary {
+                Some(Ok(Some(r))) if matches!(r.stage, StageName::Build | StageName::Check) => {
                     (Some(r.item.as_str()), vec![])
                 }
-                Ok(Some(r)) => (None, vec![r.item.as_str()]),
+                Some(Ok(Some(r))) => (None, vec![r.item.as_str()]),
                 _ => (None, vec![]),
             };
+            for (n, rec) in tools_records {
+                if *n >= 2 {
+                    if let Ok(Some(r)) = rec {
+                        out.push(r.item.as_str());
+                    }
+                }
+            }
+            out.extend(excluded_for_lane(name, runners));
+            out.extend(claims.iter().map(String::as_str));
             let mut listed = lane(
                 kept,
                 tools,
@@ -530,7 +542,7 @@ pub fn read(
                 },
             );
             let in_check = prices.tools_ran.is_none()
-                && matches!(record, Ok(Some(r)) if r.stage == StageName::Check);
+                && matches!(primary, Some(Ok(Some(r))) if r.stage == StageName::Check);
             for r in listed.rows.iter_mut().filter(|r| r.building) {
                 r.ran = prices.tools_ran;
                 r.spent = if in_check {
@@ -549,7 +561,10 @@ pub fn read(
             let in_check = runner
                 .and_then(|r| r.ship.as_ref())
                 .filter(|s| !s.parked && s.push != StageState::Done);
-            let others = excluded_for_lane(name, runners);
+            let shipping = shipping_flight_items(kept, &state, id);
+            let mut others = excluded_for_lane(name, runners);
+            others.extend(claims.iter().map(String::as_str));
+            others.extend(shipping.iter().map(String::as_str));
             let mut listed = lane(
                 kept,
                 tools,
@@ -587,6 +602,74 @@ pub fn read(
     out
 }
 
+fn worker_claims(
+    kept: &mut Kept,
+    state: &Path,
+    name: &str,
+    runners: &[(&'static str, Result<Runner, Error>)],
+) -> Vec<String> {
+    let Some(map) = kept
+        .json(&state.join(format!("workers-{name}.json")))
+        .and_then(|v| v.as_object().cloned())
+    else {
+        return vec![];
+    };
+    let lane_known = runners
+        .iter()
+        .any(|(key, _)| *key == name || LaneWorker::of_key(key).is_some_and(|b| b.row.1 == name));
+    let worker_active = |who: &str| {
+        if !lane_known {
+            return true;
+        }
+        let Ok(n) = who.parse::<u32>() else {
+            return false;
+        };
+        let key = if n < 2 {
+            name.to_string()
+        } else {
+            LaneWorker::marks("", name, n)
+        };
+        runners
+            .iter()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, r)| r.as_ref().ok())
+            .is_some_and(|r| r.running)
+    };
+    map.iter()
+        .filter(|(who, _)| worker_active(who))
+        .filter_map(|(_, list)| list.as_array())
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .flat_map(|held| held.split(" · "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+fn collect_shipping_titles(v: &serde_json::Value, out: &mut Vec<String>) {
+    if let Some(titles) = v.get("titles").and_then(serde_json::Value::as_array) {
+        for title in titles.iter().filter_map(serde_json::Value::as_str) {
+            let trimmed = title.trim();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_string());
+            }
+        }
+    }
+    if let Some(behind) = v.get("behind") {
+        collect_shipping_titles(behind, out);
+    }
+}
+
+fn shipping_flight_items(kept: &mut Kept, state: &Path, folder: &str) -> Vec<String> {
+    let Some(v) = kept.json(&state.join(format!("shipping-{folder}.json"))) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    collect_shipping_titles(&v, &mut out);
+    out
+}
+
 fn shipping_title(r: &Runner) -> Option<&str> {
     r.ship
         .as_ref()
@@ -602,7 +685,13 @@ pub fn excluded_for_lane<'a>(
         .iter()
         .find(|(key, _)| *key == name)
         .and_then(|(_, r)| r.as_ref().ok())
-        .and_then(shipping_title);
+        .into_iter()
+        .flat_map(|r| {
+            let tools_building = (name == "tools")
+                .then(|| r.building.as_ref().map(|b| b.item.as_str()))
+                .flatten();
+            tools_building.into_iter().chain(shipping_title(r))
+        });
     let extra = runners
         .iter()
         .filter(|(key, _)| LaneWorker::of_key(key).is_some_and(|b| b.row.1 == name))

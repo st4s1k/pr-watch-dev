@@ -150,11 +150,7 @@ fn words(
 
 fn queue_of(t: &Tools) -> Vec<(String, bool)> {
     let runners: Vec<(&'static str, Result<Runner, Error>)> = vec![];
-    let record = tools::record(
-        &mut Kept::default(),
-        &t.path().join("state"),
-        "standing-tools.json",
-    );
+    let records = tools::records(&mut Kept::default(), &t.path().join("state"), &[]);
     let prices = Prices {
         built: &[],
         items: &Costs::default(),
@@ -169,7 +165,7 @@ fn queue_of(t: &Tools) -> Vec<(String, bool)> {
         &mut Kept::default(),
         t.path(),
         &runners,
-        &record,
+        &records,
         &prices,
         at("2026-10-30 10:30"),
     );
@@ -894,4 +890,78 @@ fn an_unreadable_standing_file_is_red_not_none() {
         .unwrap_err()
         .to_string();
     assert_eq!(why, "state/standing-tools.json cannot be read");
+}
+
+#[test]
+fn tools_extra_workers_and_claims_are_excluded_from_queue_waiting_rows() {
+    let t = Tools::new("tools-multi-workers-queue");
+    for (id, title) in [
+        ("t1", "Tool one."),
+        ("t2", "Tool two."),
+        ("t3", "Tool three."),
+        ("t4", "Tool four."),
+        ("t5", "Tool five."),
+        ("t6", "Tool six."),
+    ] {
+        t.item(
+            "tools",
+            id,
+            json!({"title": title, "size": "S", "kind": "bug"}),
+        );
+    }
+    t.file("state/sessions.json", r#"{"tools":{"workers":5}}"#);
+    t.file(
+        "state/standing-tools.json",
+        &standing_val(
+            &json!({"item": "Tool one.", "stage": "build", "since": "2026-10-30T10:00:00"}),
+        )
+        .to_string(),
+    );
+    t.file(
+        "state/standing-tools2.json",
+        &standing_val(
+            &json!({"item": "Tool two.", "stage": "check", "since": "2026-10-30T10:01:00"}),
+        )
+        .to_string(),
+    );
+    t.file(
+        "state/standing-tools3.json",
+        &standing_val(
+            &json!({"item": "Tool three.", "stage": "merge", "since": "2026-10-30T10:02:00"}),
+        )
+        .to_string(),
+    );
+    t.file(
+        "state/standing-tools4.json",
+        &standing_val(
+            &json!({"item": "Tool four.", "stage": "live", "since": "2026-10-30T10:03:00"}),
+        )
+        .to_string(),
+    );
+    t.file(
+        "state/workers-tools.json",
+        r#"{"1":["Tool one."],"5":["Tool five."],"6":["Tool six."]}"#,
+    );
+    t.file("state/queue.log", "");
+    t.file("case/now.txt", "2026-10-30 10:30");
+    t.file("case/ps.txt", "500 1 00:05 /bin/prw-dev run loop tools\n");
+    t.file("case/panes.txt", "pr-watch-tools-runner-5 500\n");
+    let mut read = json!({});
+    prw_dev_reader::reader::Moment::made_up(t.path(), &t.path().join("case"))
+        .overlay(&mut Kept::default(), &mut read);
+    let q = prw_dev_reader::snapshot::Snapshot::queue_of(&read, "tools");
+    let waiting: Vec<&str> = q
+        .rows
+        .iter()
+        .filter(|r| !r.building)
+        .map(|r| r.title.as_str())
+        .collect();
+    let building: Vec<&str> = q
+        .rows
+        .iter()
+        .filter(|r| r.building)
+        .map(|r| r.title.as_str())
+        .collect();
+    assert_eq!(building, vec!["Tool one"]);
+    assert_eq!(waiting, vec!["Tool six"]);
 }

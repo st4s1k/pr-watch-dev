@@ -216,6 +216,40 @@ pub fn record_for(kept: &mut Kept, state: &Path, n: u32) -> Result<Option<Record
     Ok(Some(r))
 }
 
+fn extra_worker_nums(state: &Path) -> Vec<u32> {
+    let mut ns: Vec<u32> = std::fs::read_dir(state)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let digits = name.strip_prefix("standing-tools")?.strip_suffix(".json")?;
+            digits
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n >= 2 && digits.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .collect();
+    ns.sort_unstable();
+    ns.dedup();
+    ns
+}
+
+pub fn records(
+    kept: &mut Kept,
+    state: &Path,
+    extra_workers: &[u32],
+) -> Vec<(u32, Result<Option<Record>, Error>)> {
+    let mut ns = vec![1];
+    ns.extend(extra_workers.iter().copied().filter(|n| *n >= 2));
+    ns.extend(extra_worker_nums(state));
+    ns.sort_unstable();
+    ns.dedup();
+    ns.into_iter()
+        .map(|n| (n, record_for(kept, state, n)))
+        .collect()
+}
+
 fn minutes(
     start: Option<Timestamp>,
     end: Option<Timestamp>,

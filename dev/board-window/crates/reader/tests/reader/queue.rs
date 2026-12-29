@@ -114,3 +114,231 @@ fn shipping_workers_are_excluded_from_queue_and_waiting_count() {
         .collect();
     assert_eq!(remaining, Vec::<&&str>::new());
 }
+
+#[test]
+fn excluded_for_lane_covers_all_five_lanes_and_extra_workers() {
+    use prw_dev_reader::reader::building::{Building, Session};
+    use prw_dev_reader::reader::sessions::Cost;
+    let building = |title: &str| Runner {
+        running: true,
+        state: State::Building,
+        paused: None,
+        stopped: None,
+        bugs_wait: 0,
+        building: Some(Building {
+            item: title.into(),
+            minutes: 2,
+            seconds: 120,
+            ran: 2,
+            stage: Session::Build,
+            label: "build".into(),
+            pid: "1".into(),
+            cost: Ok(Cost::Units(0.1)),
+            note: String::new(),
+        }),
+        ship: None,
+        mac_held: String::new(),
+        wait_for: String::new(),
+        release_suite: false,
+    };
+    let shipping = |title: &str| Runner {
+        running: true,
+        state: State::Shipping,
+        paused: None,
+        stopped: None,
+        bugs_wait: 0,
+        building: None,
+        ship: Some(Ship::begun(
+            "abc1234".into(),
+            title.into(),
+            StageState::Running,
+        )),
+        mac_held: String::new(),
+        wait_for: String::new(),
+        release_suite: false,
+    };
+    let runners: Vec<(&'static str, Result<Runner, Error>)> = vec![
+        ("queue", Ok(shipping("App ship one"))),
+        ("queue2", Ok(building("App build two"))),
+        ("bugs", Ok(shipping("Bug ship one"))),
+        ("bugs2", Ok(building("Bug build two"))),
+        ("testfix", Ok(shipping("Test ship one"))),
+        ("testfix2", Ok(building("Test build two"))),
+        ("refactor", Ok(shipping("Refactor ship one"))),
+        ("refactor2", Ok(building("Refactor build two"))),
+        ("tools", Ok(building("Tools build one"))),
+        ("tools2", Ok(building("Tools build two"))),
+        ("tools3", Ok(shipping("Tools ship three"))),
+    ];
+    for (lane, want) in [
+        ("queue", vec!["App build two", "App ship one"]),
+        ("bugs", vec!["Bug build two", "Bug ship one"]),
+        ("testfix", vec!["Test build two", "Test ship one"]),
+        ("refactor", vec!["Refactor build two", "Refactor ship one"]),
+        (
+            "tools",
+            vec!["Tools build two", "Tools ship three", "Tools build one"],
+        ),
+    ] {
+        let got = excluded_for_lane(lane, &runners);
+        for title in want {
+            assert!(got.contains(&title), "{lane} missing {title} in {got:?}");
+        }
+    }
+}
+
+#[test]
+fn non_tools_lanes_exclude_workers_shipping_and_claims_from_queue_rows() {
+    use crate::common::{at, Tools};
+    use prw_dev_reader::reader::building::{Building, Session};
+    use prw_dev_reader::reader::itemcosts::Costs;
+    use prw_dev_reader::reader::queue::{self, Prices};
+    use prw_dev_reader::reader::sessions::Cost;
+    use prw_dev_reader::reader::Kept;
+    use serde_json::json;
+
+    let t = Tools::new("non-tools-multi-workers-queue");
+    for (folder, prefix) in [
+        ("app", "App"),
+        ("bugs", "Bug"),
+        ("tests", "Test"),
+        ("refactor", "Refactor"),
+    ] {
+        for n in 1..=6 {
+            t.item(
+                folder,
+                &format!("item-{n}"),
+                json!({"title": format!("{prefix} item {n}."), "size": "S", "kind": "bug"}),
+            );
+        }
+    }
+    t.file(
+        "state/shipping-bugs.json",
+        r#"{"titles":["Bug item 4."],"sha":"1111111","behind":{"titles":["Bug item 5."],"sha":"2222222"}}"#,
+    );
+    t.file(
+        "state/workers-queue.json",
+        r#"{"2":["App item 4. · App item 5."],"3":["App item 6."]}"#,
+    );
+    let building = |title: &str| Runner {
+        running: true,
+        state: State::Building,
+        paused: None,
+        stopped: None,
+        bugs_wait: 0,
+        building: Some(Building {
+            item: title.into(),
+            minutes: 2,
+            seconds: 120,
+            ran: 2,
+            stage: Session::Build,
+            label: "build".into(),
+            pid: "1".into(),
+            cost: Ok(Cost::Units(0.1)),
+            note: String::new(),
+        }),
+        ship: None,
+        mac_held: String::new(),
+        wait_for: String::new(),
+        release_suite: false,
+    };
+    let shipping = |title: &str| Runner {
+        running: true,
+        state: State::Shipping,
+        paused: None,
+        stopped: None,
+        bugs_wait: 0,
+        building: None,
+        ship: Some(Ship::begun(
+            "abc1234".into(),
+            title.into(),
+            StageState::Running,
+        )),
+        mac_held: String::new(),
+        wait_for: String::new(),
+        release_suite: false,
+    };
+    let stopped = Runner {
+        running: false,
+        state: State::Off,
+        paused: None,
+        stopped: None,
+        bugs_wait: 0,
+        building: None,
+        ship: None,
+        mac_held: String::new(),
+        wait_for: String::new(),
+        release_suite: false,
+    };
+    let runners: Vec<(&'static str, Result<Runner, Error>)> = vec![
+        ("queue", Ok(building("App item 1."))),
+        ("queue2", Ok(building("App item 2."))),
+        ("queue3", Ok(stopped)),
+        ("bugs", Ok(building("Bug item 1."))),
+        ("bugs2", Ok(shipping("Bug item 2."))),
+        ("bugs3", Ok(building("Bug item 3."))),
+        ("testfix", Ok(shipping("Test item 1."))),
+        ("testfix2", Ok(building("Test item 2."))),
+        ("refactor", Ok(building("Refactor item 1."))),
+        ("refactor2", Ok(shipping("Refactor item 2."))),
+    ];
+    let prices = Prices {
+        built: &[],
+        items: &Costs::default(),
+        usual: &[],
+        unit: None,
+        tools_ran: None,
+        tools_spent: None,
+        settings: None,
+        log: &[],
+    };
+    let all = queue::read(
+        &mut Kept::default(),
+        t.path(),
+        &runners,
+        &[],
+        &prices,
+        at("2026-10-30 12:00"),
+    );
+    let waiting = |key: &str| -> Vec<String> {
+        all.iter()
+            .find(|(k, _)| *k == key)
+            .unwrap()
+            .1
+            .rows
+            .iter()
+            .filter(|r| !r.building)
+            .map(|r| r.title.clone())
+            .collect()
+    };
+    let building_titles = |key: &str| -> Vec<String> {
+        all.iter()
+            .find(|(k, _)| *k == key)
+            .unwrap()
+            .1
+            .rows
+            .iter()
+            .filter(|r| r.building)
+            .map(|r| r.title.clone())
+            .collect()
+    };
+    assert_eq!(building_titles("queue"), vec!["App item 1"]);
+    assert_eq!(waiting("queue"), vec!["App item 3", "App item 6"]);
+    assert_eq!(building_titles("bugs"), vec!["Bug item 1"]);
+    assert_eq!(waiting("bugs"), vec!["Bug item 6"]);
+    assert_eq!(building_titles("testfix"), Vec::<String>::new());
+    assert_eq!(
+        waiting("testfix"),
+        vec!["Test item 3", "Test item 4", "Test item 5", "Test item 6"]
+    );
+    assert_eq!(building_titles("refactor"), vec!["Refactor item 1"]);
+    assert_eq!(
+        waiting("refactor"),
+        vec![
+            "Refactor item 3",
+            "Refactor item 4",
+            "Refactor item 5",
+            "Refactor item 6",
+        ]
+    );
+}

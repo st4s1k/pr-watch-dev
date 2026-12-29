@@ -293,7 +293,18 @@ impl Moment {
             usual: &usual,
             watchdog: &dog.running,
         };
-        let record = tools::record_for(kept, &state, 1);
+        let sessions_text = kept.read(&state.join("sessions.json")).unwrap_or_default();
+        let tools_workers: Vec<LaneWorker> = LaneWorker::present(&sessions_text, panes)
+            .into_iter()
+            .filter(|w| w.row.0 == "tools")
+            .collect();
+        let extra_ns: Vec<u32> = tools_workers.iter().map(|w| w.n).collect();
+        let tools_records = tools::records(kept, &state, &extra_ns);
+        let no_record: Result<Option<tools::Record>, Error> = Ok(None);
+        let record = tools_records
+            .iter()
+            .find(|(n, _)| *n == 1)
+            .map_or(&no_record, |(_, r)| r);
         let mut flights = flight::read(kept, &with, now);
         let own = apart
             .iter()
@@ -304,7 +315,7 @@ impl Moment {
             tools::read(
                 kept,
                 tools,
-                &record,
+                record,
                 &people,
                 &Spent {
                     built: &built,
@@ -314,12 +325,11 @@ impl Moment {
                 now,
             ),
         ));
-        let sessions_text = kept.read(&state.join("sessions.json")).unwrap_or_default();
-        for worker in LaneWorker::present(&sessions_text, panes)
-            .into_iter()
-            .filter(|w| w.row.0 == "tools")
-        {
-            let record = tools::record_for(kept, &state, worker.n);
+        for worker in &tools_workers {
+            let record = tools_records
+                .iter()
+                .find(|(n, _)| *n == worker.n)
+                .map_or(&no_record, |(_, r)| r);
             let own = apart
                 .iter()
                 .find(|(key, _)| *key == worker.key())
@@ -329,7 +339,7 @@ impl Moment {
                 tools::read(
                     kept,
                     tools,
-                    &record,
+                    record,
                     &people,
                     &Spent {
                         built: &built,
@@ -410,7 +420,7 @@ impl Moment {
             settings: Some(&set),
             log: &log,
         };
-        let queues = queue::read(kept, tools, &runners, &record, &prices, now);
+        let queues = queue::read(kept, tools, &runners, &tools_records, &prices, now);
         let queued: Vec<(&str, usize)> =
             queues.iter().map(|(key, l)| (*key, l.rows.len())).collect();
         let own = apart

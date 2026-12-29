@@ -53,14 +53,7 @@ fn lane(
     runners: &[(&'static str, Result<Runner, Error>)],
     prices: &Prices,
 ) -> Listed<QueueRow> {
-    let all = queue::read(
-        &mut Kept::default(),
-        t.path(),
-        runners,
-        &Ok(None),
-        prices,
-        now(),
-    );
+    let all = queue::read(&mut Kept::default(), t.path(), runners, &[], prices, now());
     all.into_iter().find(|(k, _)| *k == key).unwrap().1
 }
 
@@ -635,14 +628,21 @@ fn the_tools_rows_are_read_from_dev_queue_tools_and_priced_like_the_others() {
         settings: None,
         log: &[],
     };
-    let read = |record: &_| {
-        queue::read(&mut Kept::default(), t.path(), &[], record, &prices, now())
-            .into_iter()
-            .find(|(k, _)| *k == "tools")
-            .unwrap()
-            .1
+    let read = |record: Result<Option<tools::Record>, Error>| {
+        queue::read(
+            &mut Kept::default(),
+            t.path(),
+            &[],
+            &[(1, record)],
+            &prices,
+            now(),
+        )
+        .into_iter()
+        .find(|(k, _)| *k == "tools")
+        .unwrap()
+        .1
     };
-    let priced = read(&record);
+    let priced = read(record);
     let first = &priced.rows[0];
     assert_eq!(
         (
@@ -673,7 +673,14 @@ fn the_tools_rows_are_read_from_dev_queue_tools_and_priced_like_the_others() {
         &mut Kept::default(),
         t.path(),
         &[],
-        &record,
+        &[(
+            1,
+            tools::record(
+                &mut Kept::default(),
+                &t.path().join("state"),
+                "standing-tools.json",
+            ),
+        )],
         &checked,
         now(),
     )
@@ -692,7 +699,7 @@ fn the_tools_rows_are_read_from_dev_queue_tools_and_priced_like_the_others() {
         &serde_json::json!({"version": 1, "lane": "tools", "worker": "tools", "item": "In flight.", "stage": "merge", "since": now().as_second() - 600, "pid": 0, "at": now().as_second()}).to_string(),
     );
     assert_eq!(
-        read(&tools::record(
+        read(tools::record(
             &mut Kept::default(),
             &t.path().join("state"),
             "standing-tools.json"
@@ -702,7 +709,7 @@ fn the_tools_rows_are_read_from_dev_queue_tools_and_priced_like_the_others() {
         1
     );
     t.file("state/standing-tools.json", "{ not json");
-    let rows = read(&tools::record(
+    let rows = read(tools::record(
         &mut Kept::default(),
         &t.path().join("state"),
         "standing-tools.json",
