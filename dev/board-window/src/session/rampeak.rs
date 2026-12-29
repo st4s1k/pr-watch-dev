@@ -1,10 +1,9 @@
-use crate::loadreading::GB;
-use crate::memory::Memory;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+const GB: u64 = 1024 * 1024 * 1024;
 const LOOK: Duration = Duration::from_secs(60);
 const TICK: Duration = Duration::from_millis(500);
 
@@ -15,6 +14,33 @@ pub struct RamPeak {
 }
 
 impl RamPeak {
+    pub fn used_bytes_from(vm_stat: &str) -> Option<u64> {
+        let page = vm_stat
+            .split("page size of ")
+            .nth(1)?
+            .split(' ')
+            .next()?
+            .parse::<u64>()
+            .ok()?;
+        let pages = |key: &str| {
+            vm_stat
+                .lines()
+                .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))?
+                .trim()
+                .trim_end_matches('.')
+                .parse::<u64>()
+                .ok()
+        };
+        let used = pages("Anonymous pages")?.saturating_sub(pages("Pages purgeable")?)
+            + pages("Pages wired down")?
+            + pages("Pages occupied by compressor")?;
+        Some(used * page)
+    }
+
+    pub fn used_bytes() -> Option<u64> {
+        Self::used_bytes_from(&prw_core::process::command_output("vm_stat", &[]))
+    }
+
     pub fn start() -> RamPeak {
         let (over, peak) = (
             Arc::new(AtomicBool::new(false)),
@@ -23,8 +49,8 @@ impl RamPeak {
         let (stop, seen) = (Arc::clone(&over), Arc::clone(&peak));
         let sampler = std::thread::spawn(move || {
             while !stop.load(Ordering::Relaxed) {
-                if let Some(now) = Memory::read_with(prw_core::process::command_output) {
-                    seen.fetch_max(now.used, Ordering::Relaxed);
+                if let Some(used) = Self::used_bytes() {
+                    seen.fetch_max(used, Ordering::Relaxed);
                 }
                 let mut waited = Duration::ZERO;
                 while waited < LOOK && !stop.load(Ordering::Relaxed) {
@@ -43,8 +69,8 @@ impl RamPeak {
     pub fn finish(self) -> u64 {
         self.over.store(true, Ordering::Relaxed);
         let _ = self.sampler.join();
-        if let Some(now) = Memory::read_with(prw_core::process::command_output) {
-            self.peak.fetch_max(now.used, Ordering::Relaxed);
+        if let Some(used) = Self::used_bytes() {
+            self.peak.fetch_max(used, Ordering::Relaxed);
         }
         self.peak.load(Ordering::Relaxed)
     }

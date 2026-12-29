@@ -1,8 +1,7 @@
 use crate::common;
 use common::saved;
-use prw_dev::lanehead::LaneHead;
 use prw_dev::reader::holds::{At, By, Holds, How, Pause, Stop};
-use prw_dev::rowstate::LANES;
+use prw_dev::runners::LANE_KEYS as LANES;
 use prw_dev::snapshot::Snapshot;
 #[cfg(target_os = "macos")]
 use prw_dev::tray::app::AUTOSAVE_NAME;
@@ -145,28 +144,6 @@ fn each_press_calls_the_cards_words() {
         .map(|l| vec!["resume".to_string(), l.to_string()])
         .collect();
     assert_eq!(Press::ResumeAll.calls(&Snapshot::of(&own)), want);
-}
-
-#[test]
-fn a_row_is_the_lane_heads_words() {
-    let r = Snapshot::of(&world(true));
-    let bugs = r.lanes.iter().find(|l| l.key == "bugs").unwrap();
-    let pill = LaneHead::of(bugs, &r).pill.unwrap().0;
-    assert!(
-        Shown::of(&r).rows.contains(&format!("App bugs · {pill}")),
-        "{:?}",
-        Shown::of(&r).rows
-    );
-    let mut down = world(true);
-    down["runners"]["bugs"] = runner(false);
-    let down = Snapshot::of(&down);
-    assert!(
-        Shown::of(&down)
-            .rows
-            .contains(&"App bugs · Not running".to_string()),
-        "{:?}",
-        Shown::of(&down).rows
-    );
 }
 
 #[test]

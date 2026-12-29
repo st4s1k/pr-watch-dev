@@ -145,7 +145,7 @@ impl Progress {
     fn text(&self) -> Vec<String> {
         let claude = Snapshot::usage_of(&self.board);
         let pace = Snapshot::pace_of(&self.board);
-        let step = crate::sources::Sources::in_use(&Snapshot::settings_of(&self.board));
+        let step = Snapshot::settings_of(&self.board).in_use();
         let needs = match &Snapshot::waiting_of(&self.board).needs {
             Ok(needs) => Lines::asked(needs),
             Err(why) => vec![format!("  unknown needs: {why}")],

@@ -649,7 +649,6 @@ fn chain_ready_settings_and_session_walk_agree_without_and_with_pin() {
     use prw_dev::reader::settings::{self as board_settings, Settings as BoardSettings};
     use prw_dev::reader::Kept;
     use prw_dev::session::Opts;
-    use prw_dev::sources::Sources;
 
     struct Case {
         name: &'static str,
@@ -793,12 +792,7 @@ fn chain_ready_settings_and_session_walk_agree_without_and_with_pin() {
         bs.lanes.get_mut("").unwrap().source = Ok(case.pick);
         let from_settings = bs.ready_steps("", "build", "M", now).first().copied();
         assert_eq!(from_settings, case.want_ready, "{}: settings", case.name);
-        assert_eq!(
-            Sources::in_use(&bs),
-            case.want_in_use,
-            "{}: in_use",
-            case.name
-        );
+        assert_eq!(bs.in_use(), case.want_in_use, "{}: in_use", case.name);
 
         let mut w = world(&[answered("READY abcdef1 ok")]);
         w.order = Some(case.order.to_vec());

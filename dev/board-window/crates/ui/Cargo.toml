@@ -1,0 +1,67 @@
+[package]
+name = "prw-dev-ui"
+version = "0.0.0"
+edition = "2021"
+publish = false
+autotests = false
+
+[lib]
+test = false
+
+[[bin]]
+name = "prw-dev-board"
+path = "src/bin/prw-dev-board.rs"
+test = false
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+too_many_lines = "allow"
+similar_names = "allow"
+doc_markdown = "allow"
+unreadable_literal = "allow"
+clone_on_ref_ptr = "warn"
+rc_buffer = "warn"
+todo = "warn"
+dbg_macro = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[dependencies]
+prw-dev-reader = { path = "../reader" }
+prw-ui = { path = "../../../../../pr-watch/crates/ui" }
+prw-core = { path = "../../../../../pr-watch/crates/core" }
+prw-types = { path = "../../../../../pr-watch/crates/types" }
+eframe = "0.37"
+egui_commonmark = { version = "0.26", default-features = false, features = ["pulldown_cmark"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+egui_plot = "0.38"
+egui_extras = { version = "0.37", features = ["svg"] }
+notify = "8"
+image = { version = "0.25", default-features = false, features = ["png"] }
+resvg = "0.45"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+jiff = "0.2"
+regex = "1"
+lazy-regex = "3"
+num-traits = "0.2"
+tracing = "0.1.44"
+
+[dev-dependencies]
+ctor = "1.0.15"
+egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
+prw-ui = { path = "../../../../../pr-watch/crates/ui", features = ["kittest"] }

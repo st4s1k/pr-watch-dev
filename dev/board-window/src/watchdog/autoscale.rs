@@ -12,7 +12,6 @@ use crate::reader::items::{Listed, Priority};
 use crate::reader::settings::Settings;
 use crate::ship::world::Real as Ship;
 use crate::snapshot::Snapshot as BoardSnapshot;
-use crate::sources::Sources;
 use num_traits::ToPrimitive;
 pub use prw_dev_reader::watchdog::autoscale::{read_cap, write_cap, CAP_FILE};
 use serde_json::Value;
@@ -386,7 +385,7 @@ impl AutoScale {
     }
 
     pub fn is_source_gated(board: &Value, settings: &Settings) -> bool {
-        if Sources::in_use(settings).is_api() {
+        if settings.in_use().is_api() {
             return false;
         }
         let view = BoardSnapshot::pace_of(board);

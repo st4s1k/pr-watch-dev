@@ -66,7 +66,7 @@ impl UsageWords<'_> {
             format!(
                 "{} % ahead ({} % allowed)",
                 Lines::tenth(ahead),
-                crate::gatebox::tenth(crate::gate::points_of(u))
+                Lines::tenth(crate::gate::points_of(u))
             )
         } else {
             "on pace".to_string()
@@ -92,7 +92,7 @@ impl UsageWords<'_> {
         } else if pts == 0.0 {
             "the calendar".to_string()
         } else {
-            format!("{} points ahead", crate::gatebox::tenth(pts))
+            format!("{} points ahead", Lines::tenth(pts))
         };
         format!(
             "builds pause past {ahead}{}",

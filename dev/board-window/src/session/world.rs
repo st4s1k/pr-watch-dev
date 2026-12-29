@@ -32,7 +32,6 @@ use crate::control::{
 use crate::loops::gate::GateAsk;
 use crate::loops::handplan::HandItem;
 use crate::loops::lanequeue::LaneQueue;
-use crate::memory::Memory;
 use crate::progress::lines::Lines;
 use crate::reader::agy::{AgyCatalog, AGY_TAKES_CLAUDE_KEY};
 use crate::reader::doctors::LANES;
@@ -602,7 +601,7 @@ impl SessionConfig for Real {
     }
 
     fn ram_used(&self) -> Option<u64> {
-        Memory::read_with(prw_core::process::command_output).map(|now| now.used)
+        super::rampeak::RamPeak::used_bytes()
     }
 
     fn urgent(&self, item: &str) -> bool {

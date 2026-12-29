@@ -1,11 +1,10 @@
 use crate::cmds::devhome::DevHome;
 use crate::error::IoAt;
 pub use prw_dev_reader::topics::{
-    all, invalid_states, item_is_active, mode_line, mode_note, open, parse, queue_root, read, scan,
-    state_word, valid_slug, Topic, TopicBucket, TopicScan,
+    all, grouped, invalid_states, item_is_active, mode_line, mode_note, open, parse, queue_root,
+    read, scan, state_word, valid_slug, Topic, TopicBucket, TopicScan,
 };
 use serde_json::Value;
-use std::cmp::Reverse;
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
@@ -129,34 +128,6 @@ pub fn list(topics: &[Topic]) -> String {
         })
         .collect();
     lines.join("\n")
-}
-
-pub fn grouped(topics: Vec<Topic>) -> Vec<(TopicBucket, Vec<Topic>)> {
-    let mut needs_you = Vec::new();
-    let mut open_bucket = Vec::new();
-    for topic in topics {
-        match topic.bucket() {
-            Some(TopicBucket::NeedsYou) => needs_you.push(topic),
-            Some(TopicBucket::Open) => open_bucket.push(topic),
-            None => {}
-        }
-    }
-    let mut groups = Vec::new();
-    for (bucket, mut items) in [
-        (TopicBucket::NeedsYou, needs_you),
-        (TopicBucket::Open, open_bucket),
-    ] {
-        if items.is_empty() {
-            continue;
-        }
-        items.sort_by(|a, b| {
-            Reverse(a.rank())
-                .cmp(&Reverse(b.rank()))
-                .then_with(|| a.name.cmp(&b.name))
-        });
-        groups.push((bucket, items));
-    }
-    groups
 }
 
 const CUT: usize = 90;

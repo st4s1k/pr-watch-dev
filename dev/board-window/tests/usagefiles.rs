@@ -411,3 +411,140 @@ fn usage_unread_for_hides_off_source_errors() {
     assert_eq!(u.unread_for(api_only), vec!["Usage: credit unread"]);
     assert_eq!(u.unread().len(), 4);
 }
+
+#[test]
+fn agy_transcripts_split_pool_series_and_day_table_by_caller() {
+    use jiff::tz::TimeZone;
+    use jiff::Timestamp;
+    use prw_dev::chart::Chart;
+    use prw_dev::paceview::PaceView;
+    use prw_dev::reader::quota::{Limit, Quota, Span};
+    use prw_dev::reader::series::{agy_split, read_agy_rows, AgyWindow};
+    use prw_dev::reader::sources::Pool;
+    use prw_dev::reader::usage::Usage;
+    use prw_dev::reader::Kept;
+
+    let dir = std::env::temp_dir().join(format!(
+        "prw-agy-split-{}-{}",
+        std::process::id(),
+        Timestamp::now().as_nanosecond()
+    ));
+    let tools = dir.join("tools");
+    let dev_home = prw_dev::cmds::devhome::DevHome::of(&tools);
+    let sessions_dir = dev_home.join("sessions");
+    let brain = dir.join("brain");
+    std::fs::create_dir_all(&sessions_dir).unwrap();
+    std::fs::create_dir_all(&brain).unwrap();
+
+    let tz = TimeZone::system();
+    let now_ts = Timestamp::now().as_second();
+    let end = now_ts + 3 * 24 * 3600 - 4 * 3600;
+    let start = end - 7 * 24 * 3600;
+    let t1 = now_ts - 3600;
+    let t2 = now_ts - 1800;
+    let t3 = now_ts - 900;
+
+    let sid_stamp = Timestamp::from_second(t1)
+        .unwrap()
+        .to_zoned(tz.clone())
+        .strftime("%Y%m%d-%H%M%S")
+        .to_string();
+    std::fs::write(
+        sessions_dir.join(format!("{sid_stamp}-build.txt.sid")),
+        "sid-build\n",
+    )
+    .unwrap();
+
+    let db_path = dir.join("pr-watch.db");
+    {
+        let db = prw_store::store::open(&db_path).unwrap();
+        db.write(|tx| {
+            tx.exec(
+                "INSERT INTO sessions (id, kind, key, pr, job, host, claude, since, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                ("s1", "review", "k1", "org/repo#1", "j1", "github.com", "sid-prw", t1, "done"),
+            )?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .unwrap();
+    }
+
+    let write_log = |sid: &str, at: i64, input: u64, output: u64| {
+        let log_dir = brain.join(sid).join(".system_generated/logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let ts = Timestamp::from_second(at).unwrap().to_string();
+        let line = serde_json::json!({
+            "step_index": 1,
+            "created_at": ts,
+            "type": "PLANNER_RESPONSE",
+            "model": "gemini-2.5-pro",
+            "input_tokens": input,
+            "output_tokens": output,
+            "content": "ok"
+        });
+        std::fs::write(log_dir.join("transcript_full.jsonl"), format!("{line}\n")).unwrap();
+    };
+    write_log("sid-build", t1, 500, 100);
+    write_log("sid-prw", t2, 200, 100);
+    write_log("sid-user", t3, 100, 0);
+
+    let mut kept = Kept::default();
+    let rows = read_agy_rows(
+        &mut kept,
+        &tools,
+        &brain,
+        &db_path,
+        AgyWindow {
+            pool: Pool::Gemini,
+            start,
+            end,
+        },
+        &tz,
+    );
+    assert_eq!(rows.len(), 3);
+
+    let raw = vec![(now_ts, 40.0)];
+    let split = agy_split(&raw, &rows, start, end).unwrap();
+    assert_eq!(split.points.last().unwrap()[1], 40.0);
+    assert!(split.builds.last().unwrap()[1] > 0.0);
+    assert!(split.prwatch.last().unwrap()[1] > 0.0);
+
+    let refill = Timestamp::from_second(end).unwrap().to_string();
+    let quota = Quota {
+        at: now_ts,
+        limits: vec![Limit {
+            family: "Gemini".into(),
+            span: Span::Week,
+            left: Some(60.0),
+            refill,
+        }],
+        error: None,
+    };
+    let now_zoned = Timestamp::from_second(now_ts).unwrap().to_zoned(tz.clone());
+    let u = PaceView::pool_with_split(
+        &Usage::default(),
+        Pool::Gemini,
+        Some(&quota),
+        &[],
+        Some(split),
+        &now_zoned,
+    );
+    let series = u.series().unwrap();
+    assert!(series.builds.last().unwrap()[1] > 0.0);
+    assert!(series.prwatch.last().unwrap()[1] > 0.0);
+
+    let chart = Chart::of(&serde_json::json!({}), &u, &tz);
+    let days = chart["days"].as_array().unwrap();
+    let today = days
+        .iter()
+        .find(|d| d["today"].as_bool() == Some(true))
+        .unwrap();
+    let total = &today["who"]["total"];
+    assert!(total["builds"].as_f64().unwrap() > 0.0, "{total}");
+    assert!(total["prwatch"].as_f64().unwrap() > 0.0, "{total}");
+    assert!(total["sessions"].as_f64().unwrap() > 0.0, "{total}");
+    assert!(today["who"]["bands"]["builds"].as_array().unwrap().len() >= 2);
+    assert!(today["who"]["bands"]["prwatch"].as_array().unwrap().len() >= 2);
+    assert!(today["who"]["bands"]["all"].as_array().unwrap().len() >= 2);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

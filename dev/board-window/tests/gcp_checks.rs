@@ -1,17 +1,12 @@
-use crate::common;
-use crate::paneswidth::draw_card;
 use prw_dev::cmds::remotecargo::{CargoOutcome, RemoteCargo, RemoteCargoWorld};
 use prw_dev::gcp::client::{GcpClient, VmInfo};
 use prw_dev::gcp::config::GcpVmConfig;
 use prw_dev::gcp::ssh::{SshOutput, SshPaths, SshTransport};
-use prw_dev::gcp::state::{GcpVmSnap, GcpVmState, VmStatus};
+use prw_dev::gcp::state::{GcpVmState, VmStatus};
 use prw_dev::gcp::GcpError;
-use prw_dev::panes::DevCard;
 use prw_dev::ship::cicheck::CiOutcome;
 use prw_dev::ship::gcpci::{GcpCi, GcpCiEnv, RepoKind};
 use prw_dev::watchdog::gcpidle::{GcpIdle, GcpIdleWorld};
-use prw_dev::Board;
-use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -484,37 +479,6 @@ fn watchdog_idle_tick_stops_after_idle_minutes_or_stop_all_and_updates_spend() {
     let after = cleared_world.load_state();
     assert_eq!(after.status, VmStatus::Stopped);
     assert_eq!(after.last_error, None);
-}
-
-#[test]
-fn monthly_spend_cap_surfaces_build_alerts_notice() {
-    let mut read = common::saved();
-    read["gcp_vm"] = json!(GcpVmSnap {
-        config: GcpVmConfig {
-            enabled: true,
-            project: "prw-test".to_string(),
-            monthly_cap_usd: 80.0,
-            ..GcpVmConfig::default()
-        },
-        state: GcpVmState {
-            month: "2026-12".to_string(),
-            estimated_usd: 80.5,
-            budget_reached: true,
-            ..GcpVmState::default()
-        },
-        has_key: true,
-    });
-    let mut board = Board::new(read);
-    board.folded.clear();
-    let h = draw_card(DevCard::BuildAlerts, 520.0, board);
-    let texts = common::texts_and_dots(&h).0;
-    assert!(
-        texts
-            .iter()
-            .any(|t| t.words.contains("GCP VM monthly spend cap reached")),
-        "expected GCP budget notice in Build alerts, saw: {:?}",
-        texts.iter().map(|t| &t.words).collect::<Vec<_>>()
-    );
 }
 
 struct FakeRemoteWorld {

@@ -66,3 +66,27 @@ pub fn resume_calls(snap: &Snapshot) -> Cmd {
             .collect()
     }
 }
+
+pub fn stop_now_words(snap: &Snapshot) -> (String, Vec<String>) {
+    let ending: Vec<String> = snap
+        .sessions
+        .runner
+        .iter()
+        .map(|x| session_name(&x.lane, &x.label))
+        .collect();
+    let ends = if ending.is_empty() {
+        "No runner session runs now.".to_string()
+    } else {
+        format!(
+            "It ends {}: {}.",
+            if ending.len() == 1 {
+                "this runner session"
+            } else {
+                "these runner sessions"
+            },
+            ending.join(", ")
+        )
+    };
+    let lost = "Each item being built starts again from scratch; the time it took is lost. Work already saved is kept. Start all brings the runners back.";
+    ("Stop all runners now?".into(), vec![ends, lost.into()])
+}

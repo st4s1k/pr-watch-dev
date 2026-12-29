@@ -46,9 +46,11 @@ impl Packages {
         let dev: Vec<String> = packages
             .iter()
             .filter(|p| {
-                p["features"]["dev"]
-                    .as_array()
-                    .is_some_and(|uses| uses.iter().any(|u| u == "dep:prw-dev"))
+                p["features"]["dev"].as_array().is_some_and(|uses| {
+                    uses.iter().any(|u| {
+                        u == "dep:prw-dev" || u == "dep:prw-dev-ui" || u == "dep:prw-dev-reader"
+                    })
+                })
             })
             .filter_map(named)
             .collect();

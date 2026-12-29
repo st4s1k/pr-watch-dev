@@ -121,7 +121,11 @@ mod t { fn x() -> Result<(), String> {} }
 #[test]
 fn each_part_holds_its_baseline() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let roots = [manifest.join("src"), manifest.join("crates/reader/src")];
+    let roots = [
+        manifest.join("src"),
+        manifest.join("crates/reader/src"),
+        manifest.join("crates/ui/src"),
+    ];
     let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for src in roots {
         for path in sources(&src) {
@@ -171,7 +175,11 @@ fn each_part_holds_its_baseline() {
 #[test]
 fn no_code_sends_to_a_chat() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for root in [manifest.join("src"), manifest.join("crates/reader/src")] {
+    for root in [
+        manifest.join("src"),
+        manifest.join("crates/reader/src"),
+        manifest.join("crates/ui/src"),
+    ] {
         for file in sources(&root) {
             let text = std::fs::read_to_string(&file).expect("a source is readable");
             for word in ["tell_dev", "session::tell"] {

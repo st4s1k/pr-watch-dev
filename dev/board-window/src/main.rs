@@ -9,6 +9,21 @@ fn refuse_other(word: Option<&String>) {
     }
 }
 
+fn run_board(args: &[String]) -> i32 {
+    let program = std::env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name("prw-dev-board"))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| std::path::PathBuf::from("prw-dev-board"));
+    match std::process::Command::new(&program).args(args).status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(why) => {
+            eprintln!("prw-dev board: {}: {why}", program.display());
+            1
+        }
+    }
+}
+
 fn main() {
     let path = std::env::var("PATH").unwrap_or_default();
     let home = std::env::var("HOME").unwrap_or_default();
@@ -37,7 +52,7 @@ fn main() {
             prw_dev::workertab::main(&args[1..])
         }
         Some("run") => prw_dev::cmds::main(&args[1..]),
-        Some("board") => prw_dev::boardwindow::main(&args[1..]),
+        Some("board") => run_board(&args[1..]),
         Some("tray") => prw_dev::tray::main(),
         Some("topics") => {
             refuse_other(args.get(2));

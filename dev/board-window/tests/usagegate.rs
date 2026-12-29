@@ -1056,3 +1056,17 @@ fn pool_mid_week_drop_clears_pre_refill_pause_and_reanchors_follow_line() {
         "same-day refill re-anchors follow_line at post-refill usage instead of pre-refill 67%: {words}"
     );
 }
+
+#[test]
+fn the_status_line_says_the_workday_reserve() {
+    use prw_dev::cmds::usage::workday::Reserve;
+    let c = Case::new("gatebox-reserve");
+    let reset = now() + 7 * DAY / 2;
+    c.write("state", "gate.json", &json!({"mode": "workdays"}));
+    c.reading(60.0, reset, Value::Null);
+    let (code, words) = c.gate(&[]);
+    assert_eq!(code, 2);
+    let figures = c.figures(now());
+    let reserve: Reserve = serde_json::from_value(figures["Ok"]["reserve"].clone()).unwrap();
+    assert!(words.contains(&reserve.words()), "the status line: {words}");
+}

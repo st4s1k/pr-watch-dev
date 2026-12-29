@@ -2,10 +2,69 @@ pub mod config;
 pub mod state;
 
 use crate::Error;
+use std::io::Write as _;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub const SERVICE_GCP_SA: &str = "prw-dev-gcp-sa";
 pub const ACCOUNT_GCP_SA: &str = "service-account";
+
+pub trait GcpKeyStore: Send + Sync {
+    fn save(&self, raw_json: &str) -> Result<(), GcpError>;
+    fn clear(&self) -> Result<(), GcpError>;
+}
+
+pub struct ShellGcpKeyStore {
+    pub tools: PathBuf,
+}
+
+impl GcpKeyStore for ShellGcpKeyStore {
+    fn save(&self, raw_json: &str) -> Result<(), GcpError> {
+        let mut child = crate::program::Program::part(&self.tools)
+            .args(["gcp", "save-key"])
+            .current_dir(&self.tools)
+            .env("PRW_BY", "board")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(raw_json.as_bytes())?;
+        }
+        let out = child.wait_with_output()?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let why = [
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        ]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("exit {}", out.status.code().unwrap_or(1)));
+        Err(GcpError::Auth(why))
+    }
+
+    fn clear(&self) -> Result<(), GcpError> {
+        let out = crate::program::Program::part(&self.tools)
+            .args(["gcp", "clear-key"])
+            .current_dir(&self.tools)
+            .env("PRW_BY", "board")
+            .stdin(Stdio::null())
+            .output()?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let why = [
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        ]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("exit {}", out.status.code().unwrap_or(1)));
+        Err(GcpError::Keychain(why))
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum GcpError {
