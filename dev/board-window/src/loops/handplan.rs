@@ -143,11 +143,15 @@ impl Plans for HandItem<'_> {
 
 impl HandItem<'_> {
     pub fn seed_folder(tools: &Path, folder: &Path, w: &dyn SeedWorld) {
+        Self::seed_roots(tools, folder, &["", "dev/board-window"], w);
+    }
+
+    pub fn seed_roots(tools: &Path, folder: &Path, insides: &[&str], w: &dyn SeedWorld) {
         let folder_name = folder
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
-        for inside in ["", "dev/board-window"] {
+        for &inside in insides {
             if !inside.is_empty() && !folder.join(inside).join("Cargo.toml").is_file() {
                 continue;
             }

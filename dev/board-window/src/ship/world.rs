@@ -1,4 +1,4 @@
-use super::cargo::{Cargo, CargoEnd, Checks, RunUntil, SlotWait};
+use super::cargo::{Cargo, CargoEnd, Checks, RunUntil, SlotWait, BOARD_CRATE};
 use super::cicheck::CiCheck;
 use super::ciworld::RealCi;
 use super::clash::Clash;
@@ -330,6 +330,20 @@ impl Real {
         .map(Slot)
     }
 
+    pub fn whole_sweep_roots(steps: Steps, checks: &Checks) -> Vec<&'static str> {
+        if steps != Steps::All {
+            return vec![];
+        }
+        let mut roots = vec![];
+        if checks.app && checks.touched.is_empty() {
+            roots.push("");
+        }
+        if checks.devboard || checks.crates.contains(&BOARD_CRATE) {
+            roots.push(BOARD_CRATE);
+        }
+        roots
+    }
+
     fn run_cargo(
         &self,
         sha: &str,
@@ -342,9 +356,8 @@ impl Real {
         let (fix, tools, build) = (self.fix(), self.q.tools.clone(), short(sha));
         let lock = Cargo::slots_in(&self.cargo)[0].clone();
         let sweeper = self.cargo.clone();
-        if let Err(why) = TargetSweep::stamp(&sweeper, &tools, &fix) {
-            self.say(&format!("  target-sweep: {why}"));
-        }
+        let sweep_roots = Self::whole_sweep_roots(steps, checks);
+        let mut stamped = false;
         let mut flakes: Vec<String> = vec![];
         let mut around = |run: &mut RunUntil| {
             let what = format!("cargo of {build}");
@@ -376,6 +389,13 @@ impl Real {
             if cancel() {
                 return CargoEnd::Cancelled;
             }
+            if !sweep_roots.is_empty() {
+                if let Err(why) = TargetSweep::stamp_roots(&sweeper, &tools, &fix, &sweep_roots) {
+                    self.say(&format!("  target-sweep: {why}"));
+                } else {
+                    stamped = true;
+                }
+            }
             self.say(&format!("  {build} runs {}", steps.name()));
             let end = run();
             let ended = Leftovers::end(&fix, "cargo check", &tools);
@@ -396,8 +416,10 @@ impl Real {
         if !flakes.is_empty() {
             self.flaky(sha, &flakes);
         }
-        if let Err(why) = TargetSweep::used(&tools, &sweeper, &fix) {
-            self.say(&format!("  target-sweep: {why}"));
+        if stamped && matches!(&end, CargoEnd::Ran(bad) if bad.is_empty()) {
+            if let Err(why) = TargetSweep::used_roots(&tools, &sweeper, &fix, &sweep_roots) {
+                self.say(&format!("  target-sweep: {why}"));
+            }
         }
         end
     }

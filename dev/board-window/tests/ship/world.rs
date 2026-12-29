@@ -663,3 +663,217 @@ fn rust_root_prefers_workspace_and_legacy_rust_subdir() {
     assert_eq!(Cargo::rust_root(&legacy), legacy.join("rust"));
     let _ = fs::remove_dir_all(&legacy);
 }
+
+#[test]
+fn whole_sweep_roots_matches_only_whole_all_runs() {
+    use prw_dev::ship::cargo::Checks;
+    use prw_dev::ship::steps::Steps;
+
+    let whole_app = Checks {
+        app: true,
+        ..Checks::default()
+    };
+    let narrowed_app = Checks::of(&["crates/core/src/lib.rs".to_string()]);
+    assert!(narrowed_app.app && !narrowed_app.touched.is_empty());
+
+    let whole_board = Checks {
+        devboard: true,
+        ..Checks::default()
+    };
+    let board_crate_only = Checks {
+        crates: vec!["dev/board-window"],
+        ..Checks::default()
+    };
+    let both = Checks {
+        app: true,
+        devboard: true,
+        ..Checks::default()
+    };
+
+    for partial in [Steps::Quick, Steps::Rest, Steps::Fmt] {
+        assert_eq!(Real::whole_sweep_roots(partial, &both), Vec::<&str>::new());
+    }
+    assert_eq!(
+        Real::whole_sweep_roots(Steps::All, &narrowed_app),
+        vec!["dev/board-window"]
+    );
+    let narrowed_app_only = Checks {
+        app: true,
+        touched: vec!["prw-core".to_string()].into_boxed_slice(),
+        ..Checks::default()
+    };
+    assert_eq!(
+        Real::whole_sweep_roots(Steps::All, &narrowed_app_only),
+        Vec::<&str>::new()
+    );
+    assert_eq!(Real::whole_sweep_roots(Steps::All, &whole_app), vec![""]);
+    assert_eq!(
+        Real::whole_sweep_roots(Steps::All, &whole_board),
+        vec!["dev/board-window"]
+    );
+    assert_eq!(
+        Real::whole_sweep_roots(Steps::All, &board_crate_only),
+        vec!["dev/board-window"]
+    );
+    assert_eq!(
+        Real::whole_sweep_roots(Steps::All, &both),
+        vec!["", "dev/board-window"]
+    );
+}
+
+#[test]
+fn run_cargo_skips_target_sweep_on_partial_narrowed_skipped_and_failed_runs_and_sweeps_whole_passing(
+) {
+    use prw_dev::ship::cargo::{CargoEnd, Checks, SlotWait};
+    use prw_dev::ship::handpush::HandPush;
+    use prw_dev::ship::shipenv::ShipEnv;
+    use prw_dev::ship::steps::Steps;
+    use std::os::unix::fs::PermissionsExt;
+
+    let world = crate::queueworld::ready("ship-world-sweep-skip");
+    let cargo_home = world.tmp.join("cargo");
+    let bin = cargo_home.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+
+    let sweep_log = world.tmp.join("sweep.log");
+    let fail_cargo = world.tmp.join("fail-cargo");
+    let slot0 = Cargo::slots_in(&cargo_home)[0].clone();
+
+    fs::write(
+        bin.join("cargo"),
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"metadata\" ]; then exit 1; fi\n\
+             mkdir -p target/debug/.fingerprint/unit-1 target/debug/deps\n\
+             printf 'x' > target/debug/.fingerprint/unit-1/dep\n\
+             if [ -f '{}' ] && [ \"$1\" = \"nextest\" ]; then exit 1; fi\n",
+            fail_cargo.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(bin.join("cargo"), fs::Permissions::from_mode(0o755)).unwrap();
+
+    fs::write(
+        bin.join("cargo-sweep"),
+        format!(
+            "#!/bin/sh\n\
+             if [ -d '{}' ]; then held=yes; else held=no; fi\n\
+             printf '%s|%s|%s\\n' \"$2\" \"$held\" \"$CARGO_TARGET_DIR\" >> '{}'\n\
+             if [ \"$2\" = \"--stamp\" ]; then\n\
+               touch -t 202001010000 \"$3/sweep.timestamp\"\n\
+             fi\n",
+            slot0.display(),
+            sweep_log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(bin.join("cargo-sweep"), fs::Permissions::from_mode(0o755)).unwrap();
+
+    std::env::set_var("CARGO_HOME", &cargo_home);
+    std::env::set_var("HOME", world.tmp.join("home"));
+
+    fs::write(world.clone.join("Cargo.toml"), "[workspace]\n").unwrap();
+    crate::queueworld::git(&world.clone, &["add", "Cargo.toml"]);
+    crate::queueworld::git(&world.clone, &["commit", "-q", "-m", "workspace"]);
+    let sha = crate::queueworld::git(&world.clone, &["rev-parse", "HEAD"]);
+
+    let env = ShipEnv {
+        work: Some(world.tmp.join("work")),
+        home: world.tmp.join("home"),
+        ..ShipEnv::default()
+    };
+    let mut real = Real::on_with(
+        crate::queueworld::queue_of(&world.clone),
+        HandPush::lane("item"),
+        &env,
+    );
+    real.cargo = cargo_home.clone();
+    real.loud = false;
+
+    let whole_app = Checks {
+        app: true,
+        ..Checks::default()
+    };
+    let narrowed_app = Checks {
+        app: true,
+        touched: vec!["prw-core".to_string()].into_boxed_slice(),
+        ..Checks::default()
+    };
+
+    let (end, _) = real
+        .cargo_steps(&sha, &whole_app, Steps::Quick, SlotWait::Block, &|| false)
+        .unwrap();
+    assert_eq!(end, CargoEnd::Ran(vec![]));
+    assert!(
+        !sweep_log.exists(),
+        "Steps::Quick must not run target-sweep"
+    );
+
+    let (end, _) = real
+        .cargo_steps(&sha, &whole_app, Steps::Quick, SlotWait::Block, &|| false)
+        .unwrap();
+    assert_eq!(end, CargoEnd::Ran(vec![]));
+    assert!(
+        !sweep_log.exists(),
+        "Steps::Quick with existing target must not run target-sweep"
+    );
+
+    let (end, _) = real
+        .cargo_steps(&sha, &narrowed_app, Steps::All, SlotWait::Block, &|| false)
+        .unwrap();
+    assert_eq!(end, CargoEnd::Ran(vec![]));
+    assert!(
+        !sweep_log.exists(),
+        "narrowed checks must not run target-sweep"
+    );
+
+    let slots = Cargo::slots_in(&cargo_home);
+    for slot in &slots {
+        fs::create_dir_all(slot).unwrap();
+        fs::write(slot.join("pid"), format!("{}\n", std::process::id())).unwrap();
+    }
+    let (end, _) = real
+        .cargo_steps(&sha, &whole_app, Steps::All, SlotWait::SkipIfBusy, &|| {
+            false
+        })
+        .unwrap();
+    for slot in &slots {
+        let _ = fs::remove_dir_all(slot);
+    }
+    assert_eq!(end, CargoEnd::Skipped);
+    assert!(
+        !sweep_log.exists(),
+        "skipped cargo run must not run target-sweep"
+    );
+
+    fs::write(&fail_cargo, "").unwrap();
+    let (end, _) = real
+        .cargo_steps(&sha, &whole_app, Steps::All, SlotWait::Block, &|| false)
+        .unwrap();
+    let _ = fs::remove_file(&fail_cargo);
+    assert!(matches!(end, CargoEnd::Ran(ref bad) if !bad.is_empty()));
+    let after_fail = fs::read_to_string(&sweep_log).unwrap_or_default();
+    assert!(
+        after_fail.contains("--stamp|yes|"),
+        "stamp runs inside cargo slot: {after_fail}"
+    );
+    assert!(
+        !after_fail.contains("--file"),
+        "failed cargo run must not sweep used targets: {after_fail}"
+    );
+
+    let _ = fs::remove_file(&sweep_log);
+    let (end, _) = real
+        .cargo_steps(&sha, &whole_app, Steps::All, SlotWait::Block, &|| false)
+        .unwrap();
+    assert_eq!(end, CargoEnd::Ran(vec![]));
+    let after_pass = fs::read_to_string(&sweep_log).unwrap_or_default();
+    assert!(
+        after_pass.contains("--stamp|yes|"),
+        "passing whole run stamps inside cargo slot: {after_pass}"
+    );
+    assert!(
+        after_pass.contains("--file|no|"),
+        "passing whole run sweeps used targets after cargo passes: {after_pass}"
+    );
+}

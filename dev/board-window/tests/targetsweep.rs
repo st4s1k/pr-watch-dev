@@ -1738,3 +1738,87 @@ fn low_main_disk_keeps_sole_warm_seed_while_in_active_use() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stamp_roots_and_used_roots_only_touch_requested_root() {
+    let dir = temp("roots-filter");
+    let tools = dir.join("clone/dev");
+    let ws = dir.join("ws");
+    let cargo = dir.join("cargo");
+    let calls = dir.join("sweep-calls.log");
+
+    put(&ws.join("Cargo.toml"), "[workspace]\n");
+    put(&ws.join("target/debug/.fingerprint/app-1/dep"), "a");
+    put(&ws.join("target/debug/deps/libapp.rlib"), "a");
+    put(
+        &ws.join("dev/board-window/Cargo.toml"),
+        "[package]\nname = \"prw-dev\"\n",
+    );
+    put(
+        &ws.join("dev/board-window/target/debug/.fingerprint/board-1/dep"),
+        "b",
+    );
+    put(
+        &ws.join("dev/board-window/target/debug/deps/libboard.rlib"),
+        "b",
+    );
+
+    let sweeper = cargo.join("bin/cargo-sweep");
+    put(
+        &sweeper,
+        &format!(
+            "#!/bin/sh\n\
+             printf '%s|%s\\n' \"$*\" \"$CARGO_TARGET_DIR\" >> \"{}\"\n\
+             if [ \"$2\" = \"--stamp\" ]; then\n\
+               touch \"$3/sweep.timestamp\"\n\
+             fi\n",
+            calls.display()
+        ),
+    );
+    fs::set_permissions(&sweeper, fs::Permissions::from_mode(0o755)).unwrap();
+
+    TargetSweep::stamp_roots(&cargo, &tools, &ws, &[]).unwrap();
+    TargetSweep::used_roots(&tools, &cargo, &ws, &[]).unwrap();
+    assert!(!calls.exists(), "empty roots must not invoke cargo-sweep");
+
+    TargetSweep::stamp_roots(&cargo, &tools, &ws, &[""]).unwrap();
+    assert!(ws.join("target/sweep.timestamp").is_file());
+    assert!(!ws.join("dev/board-window/target/sweep.timestamp").exists());
+
+    put(&ws.join("dev/board-window/target/sweep.timestamp"), "keep");
+    std::thread::sleep(Duration::from_millis(50));
+    let _ = fs::read(ws.join("target/debug/.fingerprint/app-1/dep"));
+    let _ = fs::read(ws.join("dev/board-window/target/debug/.fingerprint/board-1/dep"));
+    let newer = SystemTime::now() + Duration::from_secs(5);
+    for fp in [
+        ws.join("target/debug/.fingerprint/app-1/dep"),
+        ws.join("dev/board-window/target/debug/.fingerprint/board-1/dep"),
+    ] {
+        let f = fs::OpenOptions::new().write(true).open(&fp).unwrap();
+        let times = fs::FileTimes::new().set_accessed(newer);
+        f.set_times(times).unwrap();
+    }
+
+    TargetSweep::used_roots(&tools, &cargo, &ws, &[""]).unwrap();
+    assert!(
+        !ws.join("target/sweep.timestamp").exists(),
+        "requested root stamp consumed"
+    );
+    assert!(
+        ws.join("dev/board-window/target/sweep.timestamp").is_file(),
+        "unrequested root stamp left untouched"
+    );
+    let logged = fs::read_to_string(&calls).unwrap();
+    let file_lines: Vec<&str> = logged.lines().filter(|l| l.contains("--file")).collect();
+    assert_eq!(file_lines.len(), 1, "{logged}");
+    assert!(
+        !file_lines[0].contains("dev/board-window"),
+        "must only sweep workspace root: {logged}"
+    );
+
+    TargetSweep::stamp_roots(&cargo, &tools, &ws, &["dev/board-window"]).unwrap();
+    assert!(!ws.join("target/sweep.timestamp").exists());
+    assert!(ws.join("dev/board-window/target/sweep.timestamp").is_file());
+
+    let _ = fs::remove_dir_all(&dir);
+}

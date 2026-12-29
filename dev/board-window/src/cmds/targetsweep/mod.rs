@@ -38,6 +38,8 @@ pub const BUILDS_LOW_GB: f64 = 10.0;
 const GB: u64 = 1_000_000_000;
 const GONE: &str = ".gone";
 pub const NET_FAILED: &str = "target-net.failed";
+const SWEEP_ROOTS: [&str; 2] = ["", "dev/board-window"];
+
 const TARGETS: [&str; 4] = [
     "target",
     "dev/board-window/target",
@@ -95,9 +97,9 @@ impl TargetSweep {
         all
     }
 
-    fn roots(folder: &Path) -> Vec<(PathBuf, PathBuf)> {
+    fn roots_in(folder: &Path, insides: &[&str]) -> Vec<(PathBuf, PathBuf)> {
         let mut found = vec![];
-        for inside in ["", "dev/board-window"] {
+        for &inside in insides {
             let root = folder.join(inside);
             let target = root.join("target");
             if root.join("Cargo.toml").is_file() && target.is_dir() {
@@ -158,11 +160,23 @@ impl TargetSweep {
     }
 
     pub fn stamp(cargo: &Path, tools: &Path, folder: &Path) -> Result<String, Error> {
+        Self::stamp_roots(cargo, tools, folder, &SWEEP_ROOTS)
+    }
+
+    pub fn stamp_roots(
+        cargo: &Path,
+        tools: &Path,
+        folder: &Path,
+        insides: &[&str],
+    ) -> Result<String, Error> {
+        if insides.is_empty() {
+            return Ok(String::new());
+        }
         let Some(program) = Self::sweeper(cargo) else {
             return Ok(String::new());
         };
-        Self::seed_before_stamp(tools, folder);
-        for (_, target) in Self::roots(folder) {
+        Self::seed_before_stamp(tools, folder, insides);
+        for (_, target) in Self::roots_in(folder, insides) {
             for f in &Disk::fingerprints(&target) {
                 Disk::unread(f);
             }
@@ -173,17 +187,29 @@ impl TargetSweep {
         Ok(String::new())
     }
 
-    fn seed_before_stamp(tools: &Path, folder: &Path) {
+    fn seed_before_stamp(tools: &Path, folder: &Path, insides: &[&str]) {
         let say_line = |line: &str| say(tools, line);
-        HandItem::seed_folder(tools, folder, &RealSeed::with_say(&say_line));
+        HandItem::seed_roots(tools, folder, insides, &RealSeed::with_say(&say_line));
     }
 
     pub fn used(tools: &Path, cargo: &Path, folder: &Path) -> Result<String, Error> {
+        Self::used_roots(tools, cargo, folder, &SWEEP_ROOTS)
+    }
+
+    pub fn used_roots(
+        tools: &Path,
+        cargo: &Path,
+        folder: &Path,
+        insides: &[&str],
+    ) -> Result<String, Error> {
+        if insides.is_empty() {
+            return Ok(String::new());
+        }
         let Some(program) = Self::sweeper(cargo) else {
             return Ok(String::new());
         };
         let mut freed = 0;
-        for (root, target) in Self::roots(folder) {
+        for (root, target) in Self::roots_in(folder, insides) {
             let stamp = target.join(STAMP);
             let Ok(at) = fs::metadata(&stamp).and_then(|m| m.modified()) else {
                 continue;
