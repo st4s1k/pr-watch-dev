@@ -3539,3 +3539,45 @@ fn shipping_skips_repeat_quick_check_for_already_quick_checked_sha() {
         w.steps
     );
 }
+
+#[test]
+fn files_say_and_ship_line_out_redact_secrets_and_keep_plain_lines() {
+    let dir = temp("redact-log");
+    fs::create_dir_all(dir.join("state")).unwrap();
+
+    let ghp = format!("ghp_{}", "a".repeat(24));
+    let pat = format!("github_pat_{}", "b".repeat(24));
+    let google = format!("AIza{}", "c".repeat(24));
+    let secret_line = format!(
+        "push failed: {ghp} {pat} Authorization: Bearer my-bearer-secret {google} https://x.test?token=tok123"
+    );
+    let plain_line = "pushed abc1234 to main from dev/board-window/src/ship/world.rs";
+
+    prw_dev::cmds::files::say(&dir, &secret_line);
+    prw_dev::cmds::files::say(&dir, plain_line);
+
+    let log = fs::read_to_string(dir.join("state/queue.log")).unwrap();
+    for raw in [&ghp, &pat, &google, "my-bearer-secret", "tok123"] {
+        assert!(!log.contains(raw), "secret leaked into queue.log: {log}");
+    }
+    assert!(log.contains("<secret>"), "missing redaction marker: {log}");
+    assert!(log.contains(plain_line), "plain line altered: {log}");
+
+    let out_secret = Real::format_line_out("2026-12-26 02:43", "[tools] ", &secret_line);
+    for raw in [&ghp, &pat, &google, "my-bearer-secret", "tok123"] {
+        assert!(
+            !out_secret.contains(raw),
+            "secret leaked to stdout: {out_secret}"
+        );
+    }
+    assert!(
+        out_secret.starts_with("2026-12-26 02:43 [tools] ") && out_secret.contains("<secret>"),
+        "{out_secret}"
+    );
+    assert_eq!(
+        Real::format_line_out("2026-12-26 02:43", "[tools] ", plain_line),
+        format!("2026-12-26 02:43 [tools] {plain_line}")
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

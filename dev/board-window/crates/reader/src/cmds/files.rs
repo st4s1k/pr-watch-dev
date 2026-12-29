@@ -213,13 +213,18 @@ pub fn who(board: bool) -> &'static str {
     Who::of(board).says()
 }
 
+pub fn redact_line(line: &str) -> String {
+    prw_core::redact::Redact::redact(line)
+}
+
 pub fn say(tools: &Path, line: &str) {
     let at = jiff::Zoned::now().strftime("%Y-%m-%d %H:%M");
+    let clean = redact_line(line);
     if let Ok(mut log) = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(DevHome::of(tools).join("state/queue.log"))
     {
-        let _ = writeln!(log, "{at} {line}");
+        let _ = writeln!(log, "{at} {clean}");
     }
 }

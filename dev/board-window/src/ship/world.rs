@@ -668,10 +668,16 @@ impl Real {
         })
     }
 
+    pub fn format_line_out(now: &str, tag: &str, line: &str) -> String {
+        let clean = files::redact_line(&format!("{tag}{line}"));
+        format!("{now} {clean}")
+    }
+
     pub(crate) fn line_out(tools: &Path, tag: &str, line: &str, loud: bool) {
-        files::say(tools, &format!("{tag}{line}"));
+        let clean = files::redact_line(&format!("{tag}{line}"));
+        files::say(tools, &clean);
         if loud {
-            println!("{} {tag}{line}", Queue::now());
+            println!("{} {clean}", Queue::now());
         }
     }
 
