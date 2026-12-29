@@ -412,6 +412,11 @@ impl GitHooks {
                             eprintln!("live-after: pr-watch-session not installed: {why}");
                         }
                     }
+                    if let Err(why) =
+                        crate::cmds::devsetup::app::AppBundle::refresh_installed(tools)
+                    {
+                        eprintln!("live-after: PR Watch Devboard.app not updated: {why}");
+                    }
                     if !head.is_empty() {
                         if let Some(dir) = mark.parent() {
                             let _ = std::fs::create_dir_all(dir);

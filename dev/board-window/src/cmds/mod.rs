@@ -127,7 +127,8 @@ pub const HELP: &[(&str, &str, &str)] = &[
     ("git-hooks", "", "the git hooks installed: dev-git-hook linked as commit-msg, pre-commit, pre-push and post-merge in state/git-hooks, and core.hooksPath set to that folder (prw-dev run setup githooks)."),
     ("live-after", "<sha> [part]...", "what the post-merge hook starts after a pull: the program built from main, then setup with the parts the pulled commits named (none: the build alone). Its output is in state/live-after.log."),
     ("side-by-side", "<built.png> <mockup.png> --out <picture.png>", "the built part next to its accepted mockup, in one picture (-h lists every option)."),
-    ("setup", "[part]...", "this Mac ready to develop from this clone: the parts work, state, agent, board, hooks, memory, githooks, rust, sonar, ci, macos, check, or only those named; changes only what is missing, says what it did; exit 0 ready, 1 something still needed, 2 a wrong call."),
+    ("setup", "[part]...", "this Mac ready to develop from this clone: the parts work, builds, state, agent, board, app, hooks, ticketboard, memory, user-rules, githooks, rust, sonar, macos, check, or only those named; changes only what is missing, says what it did; exit 0 ready, 1 something still needed, 2 a wrong call."),
+    ("app-bundle", devsetup::app::BUNDLE_ARGS, devsetup::app::BUNDLE_HELP),
     ("set-order", "<plan|build> add <source word> | remove|up|down <n> | build mirror on|off | gate-fallback on|off | pin <source word|auto>", "the Sources card's Plan order or Build order changed in state/sources.json (the devboard's presses run it); n counts from 1. build mirror on makes Build follow the Plan order and refuses any other build change; off gives Build its own saved list back. gate-fallback on|off sets whether a source paused by the usage gate falls back to the next subscription (off by default). pin <source word|auto> pins every Auto lane and job to one source with no fallback, or returns to priority order while keeping saved Plan and Build lists untouched. The source words are api, subscription, antigravity-claude-subscription, antigravity-gemini-subscription, antigravity-claude-api and antigravity-gemini-api."),
     ("source", "<runner|bugs|testfix|tools|refactor> <order|subscription|api|antigravity>", "what a runner's sessions run on, as the board's Settings radio sets it (the maintainer, 2026-10-25); \"runner\" is the feature runner."),
     ("session-size-reminder", "", "the dev session's UserPromptSubmit hook: from 250,000 tokens of chat it asks the session to save progress and run /handover, again at every 25,000 more; from 300,000 it asks for /handover in that reply. Never blocks."),
@@ -301,6 +302,7 @@ fn early(name: &str, args: &[String]) -> Option<i32> {
         }
         "changelog-merge" => Some(MergeDriver::main(name, &args[1..])),
         "lints" => Some(Lints::main(&args[1..])),
+        "app-bundle" => Some(devsetup::app::AppBundle::main_bundle(&args[1..])),
         _ => None,
     }
 }

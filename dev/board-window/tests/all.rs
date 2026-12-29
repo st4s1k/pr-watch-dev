@@ -21,6 +21,7 @@ mod watchkit;
 mod agentspan;
 mod agylog;
 mod answerfile;
+mod appbundle;
 mod artifact;
 mod autoscale;
 mod batch;

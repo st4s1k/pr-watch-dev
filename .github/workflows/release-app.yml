@@ -1,0 +1,161 @@
+name: release-app
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version label (for example v0.1.0; optional)"
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: "1.99.1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build macOS app
+    runs-on: macos-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - name: Resolve version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            ver="$INPUT_VERSION"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            ver="$REF_NAME"
+          else
+            ver="v0.0.0-${SHA:0:7}"
+          fi
+          [[ "$ver" =~ ^v[0-9A-Za-z._-]+$ ]] || { echo "invalid version: $ver"; exit 1; }
+          echo "value=$ver" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pr-watch-dev
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: pr-watch-dev
+          persist-credentials: false
+
+      - name: Checkout sibling pr-watch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: st4s1k/pr-watch
+          path: pr-watch
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | RUSTUP_INIT_SKIP_PATH_CHECK=yes sh -s -- -y --profile minimal --no-modify-path
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install "$RUST_VERSION" --profile minimal
+          "$HOME/.cargo/bin/rustup" default "$RUST_VERSION"
+
+      - name: Build release binaries
+        run: |
+          cargo build --release --locked \
+            --manifest-path pr-watch-dev/dev/board-window/Cargo.toml \
+            --bin prw-dev \
+            --bin prw-dev-board
+
+      - name: Create and sign app bundle
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          mkdir -p dist
+          pr-watch-dev/dev/board-window/target/release/prw-dev run app-bundle \
+            --bins pr-watch-dev/dev/board-window/target/release \
+            --out dist \
+            --version "$VERSION"
+          plutil -lint "dist/PR Watch Devboard.app/Contents/Info.plist"
+          codesign --force --deep --sign - "dist/PR Watch Devboard.app"
+          codesign --verify --deep --strict "dist/PR Watch Devboard.app"
+
+      - name: Pack DMG, zip, and checksums
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          stage="stage/dmg"
+          mkdir -p "$stage"
+          ditto "dist/PR Watch Devboard.app" "$stage/PR Watch Devboard.app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create \
+            -volname "PR Watch Devboard" \
+            -srcfolder "$stage" \
+            -ov \
+            -format UDZO \
+            "dist/PR-Watch-Devboard-$VERSION.dmg"
+          ditto -c -k --sequesterRsrc --keepParent \
+            "dist/PR Watch Devboard.app" \
+            "dist/PR-Watch-Devboard-$VERSION.zip"
+          (
+            cd dist
+            shasum -a 256 "PR-Watch-Devboard-$VERSION.dmg" > "PR-Watch-Devboard-$VERSION.dmg.sha256"
+            shasum -a 256 "PR-Watch-Devboard-$VERSION.zip" > "PR-Watch-Devboard-$VERSION.zip.sha256"
+          )
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pr-watch-devboard-${{ steps.version.outputs.value }}
+          path: |
+            dist/PR-Watch-Devboard-${{ steps.version.outputs.value }}.dmg
+            dist/PR-Watch-Devboard-${{ steps.version.outputs.value }}.dmg.sha256
+            dist/PR-Watch-Devboard-${{ steps.version.outputs.value }}.zip
+            dist/PR-Watch-Devboard-${{ steps.version.outputs.value }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pr-watch-devboard-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          files=(
+            "dist/PR-Watch-Devboard-$VERSION.dmg"
+            "dist/PR-Watch-Devboard-$VERSION.dmg.sha256"
+            "dist/PR-Watch-Devboard-$VERSION.zip"
+            "dist/PR-Watch-Devboard-$VERSION.zip.sha256"
+          )
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "${files[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "PR Watch Devboard $TAG" \
+              --generate-notes
+          fi

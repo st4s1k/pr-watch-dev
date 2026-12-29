@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod app;
 pub mod board;
 pub mod builds;
 pub mod compilers;
@@ -12,6 +13,7 @@ pub mod ticketboard;
 
 use crate::cmds::devhome::DevHome;
 use agent::LaunchAgent;
+use app::AppBundle;
 use board::BoardTools;
 use builds::BuildsPart;
 use folders::Folders;
@@ -24,12 +26,13 @@ use ticketboard::TicketBoard;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const PARTS: [(&str, &str); 14] = [
+const PARTS: [(&str, &str); 15] = [
     ("work", "the work folders, together in pr-watch-work.noindex beside the clone (Spotlight skips a name ending in .noindex), pr-watch-work a link to it (PR_WATCH_WORK names another place), each a worktree of this clone at origin/main; and ~/.pr-watch-dev/queue, the worktree of the branch queue"),
     ("builds", "the builds volume prw-work at /Volumes/prw-work (an APFS volume made once by hand): its fsevents log and Spotlight off, the work root pr-watch-work.noindex on it with its compiler config and the lane folders made anew, pr-watch-work a link to it once no runner builds in the old main-disk folder, that folder emptied into it as its builds end, then a link too; the marks of the old builds image removed from state"),
     ("state", "~/.pr-watch-dev/state/ given the defaults in dev/defaults/ (gate.json, sessions.json) where it has none; a Mac whose runner never ran also gets STOPPED, its runner waits for Start on the dev board"),
     ("agent", "the LaunchAgent local.pr-watch-runner: at login prw-dev run boot, which starts the runners unless you stopped them; this shell's PATH, so it finds node, claude and agy"),
     ("board", "the dev board: node 22.18 or newer, TypeScript's tsc, one link for each skill folder of dev/skills/ and for each agent file of dev/agents/ (the dev chat's agent types), and the board's window built (board-window/, cargo)"),
+    ("app", "the standalone /Applications/PR Watch Devboard.app bundle built from release prw-dev, prw-dev-board, AppIcon.icns and Info.plist, ad-hoc signed so Spotlight, Applications and Dock open the latest local devboard"),
     ("hooks", "the dev session's hooks in the clone's .claude/settings.local.json: the usage gate, the guard, the topic check, the session size reminder, the compaction hold, the chat's room, the open topics, the settle mod, the open-choice check, and the runner's commands allowed"),
     ("ticketboard", "the ticket board (dev/ticketboard): its program built with cargo (crates/ticketboard) and linked as ~/.local/bin/ticketboard, ~/.claude/skills/ticketboard a link to its plugin folder, the ticket-tools marketplace pointed at dev/ticketboard, and PR Watch's tickets_dir moved to the board's own config (~/.config/ticketboard/config.json)"),
     ("memory", "Claude Code memory notes for this clone: linked to dev/memory"),
@@ -41,7 +44,7 @@ const PARTS: [(&str, &str); 14] = [
     ("check", "GitHub token in the Keychain for origin's host, Claude Code or Antigravity logged in, the strings check's words file there (~/.pr-watch-dev/strings.txt, copied by hand from another Mac); for each one missing, the one command that fixes it"),
 ];
 
-const AUTO_PARTS: [(&str, &[&str]); 6] = [
+const AUTO_PARTS: [(&str, &[&str]); 7] = [
     ("builds", &["dev/board-window/src/cmds/devsetup/builds.rs"]),
     ("agent", &["dev/board-window/src/cmds/devsetup/agent.rs"]),
     (
@@ -53,6 +56,13 @@ const AUTO_PARTS: [(&str, &[&str]); 6] = [
             "dev/cargo-slot/src/lib.rs",
             "dev/cargo-slot/src/main.rs",
             "dev/cargo-slot/src/slots.rs",
+        ],
+    ),
+    (
+        "app",
+        &[
+            "dev/board-window/src/cmds/devsetup/app.rs",
+            "dev/board-window/assets/icons/icon-dev.svg",
         ],
     ),
     (
@@ -233,6 +243,7 @@ impl Setup {
                 "state" => Folders::state(&mut s),
                 "agent" => LaunchAgent::ensure(&mut s),
                 "board" => BoardTools::board(&mut s),
+                "app" => AppBundle::ensure(&mut s),
                 "hooks" => SessionHooks::ensure(&mut s),
                 "ticketboard" => TicketBoard::ensure(&mut s),
                 "memory" => Folders::memory(&mut s),

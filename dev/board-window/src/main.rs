@@ -30,6 +30,11 @@ fn main() {
     let nvm_bin = std::env::var("NVM_BIN").ok();
     std::env::set_var("PATH", DockPath::fixed(&path, &home, nvm_bin.as_deref()));
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if std::env::current_exe()
+        .is_ok_and(|exe| prw_dev::cmds::devsetup::app::AppBundle::should_launch_board(&exe, &args))
+    {
+        std::process::exit(run_board(&[]));
+    }
     let word = args.first().map(String::as_str);
     let code = match word {
         Some("help" | "--help" | "-h") => {
