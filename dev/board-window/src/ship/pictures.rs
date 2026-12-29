@@ -16,7 +16,6 @@ use std::time::Instant;
 
 const APP_SCENES: &str = "test(=docs::docs_pictures)";
 const STANDARD_SCENES: &str = "test(=docs::standard::standard_pictures)";
-const DEV_SCENES: &str = "test(=docs::developer::dev_pictures)";
 const DRAWN: &str = "target/docs-pictures";
 pub const MANIFEST: &str = "docs/screenshots.json";
 pub const PICTURES_FAILED: &str = "docs-pictures.failed";
@@ -139,24 +138,6 @@ impl WindowTests {
             return Err(Error::Failed(format!(
                 "the standard scenes failed ({standard})"
             )));
-        }
-        let mut dev = Command::new(cargo_bin);
-        dev.args([
-            "nextest",
-            "run",
-            "-p",
-            "prw-window",
-            "--features",
-            "dev",
-            "-E",
-            DEV_SCENES,
-        ])
-        .current_dir(repo)
-        .env("PRW_PICTURES", into);
-        Process::own_env(&mut dev);
-        let dev = dev.status()?;
-        if !dev.success() {
-            return Err(Error::Failed(format!("the dev scenes failed ({dev})")));
         }
         Ok(())
     }
@@ -362,14 +343,11 @@ impl DocsPictures {
     }
 
     fn scene_for(path: &str, existing: Option<&Entry>, drawn: &BTreeSet<String>) -> String {
-        if path == "docs/development/devboard.png" {
-            return "dev".to_string();
-        }
         if path == "docs/using/pr-watch-standard.png" {
             return "standard".to_string();
         }
         if let Some(entry) = existing {
-            if matches!(entry.scene.as_str(), "app" | "standard" | "dev" | "hand") {
+            if matches!(entry.scene.as_str(), "app" | "standard" | "hand") {
                 return entry.scene.clone();
             }
         }

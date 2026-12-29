@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const PICTURE: &str = "docs/using/picture.png";
 const STANDARD_PICTURE: &str = "docs/using/pr-watch-standard.png";
-const DEV_PICTURE: &str = "docs/development/devboard.png";
 const HAND_PICTURE: &str = "docs/how-it-works/ticket-states/states.svg";
 
 struct Folders {
@@ -114,7 +113,6 @@ impl Scenes for Draws {
 struct CountingDraws {
     red: u8,
     standard_red: Option<u8>,
-    dev_red: Option<u8>,
     calls: AtomicUsize,
 }
 
@@ -123,18 +121,12 @@ impl CountingDraws {
         Self {
             red,
             standard_red: None,
-            dev_red: None,
             calls: AtomicUsize::new(0),
         }
     }
 
     fn with_standard(mut self, standard_red: u8) -> Self {
         self.standard_red = Some(standard_red);
-        self
-    }
-
-    fn with_dev(mut self, dev_red: u8) -> Self {
-        self.dev_red = Some(dev_red);
         self
     }
 
@@ -153,10 +145,6 @@ impl Scenes for CountingDraws {
             shade(standard_red)
                 .save(into.join(STANDARD_PICTURE))
                 .unwrap();
-        }
-        if let Some(dev_red) = self.dev_red {
-            fs::create_dir_all(into.join(DEV_PICTURE).parent().unwrap())?;
-            shade(dev_red).save(into.join(DEV_PICTURE)).unwrap();
         }
         Ok(())
     }
@@ -277,18 +265,18 @@ fn a_changed_picture_that_cannot_be_staged_is_a_stuck_row() {
 fn full_release_redraws_and_updates_manifest() {
     let folders = Folders::new("full-release");
     shade(10).save(folders.repo.join(PICTURE)).unwrap();
-    fs::create_dir_all(folders.repo.join(DEV_PICTURE).parent().unwrap()).unwrap();
-    shade(20).save(folders.repo.join(DEV_PICTURE)).unwrap();
+    fs::create_dir_all(folders.repo.join(STANDARD_PICTURE).parent().unwrap()).unwrap();
+    shade(20).save(folders.repo.join(STANDARD_PICTURE)).unwrap();
     fs::create_dir_all(folders.repo.join(HAND_PICTURE).parent().unwrap()).unwrap();
     fs::write(folders.repo.join(HAND_PICTURE), "<svg/>").unwrap();
     folders.seed_manifest(&[
         (PICTURE, "v1.432.0", "app"),
-        (DEV_PICTURE, "v1.432.0", "dev"),
+        (STANDARD_PICTURE, "v1.432.0", "standard"),
         (HAND_PICTURE, "v1.400.0", "hand"),
     ]);
     folders.init_git();
 
-    let scenes = CountingDraws::new(200).with_dev(150);
+    let scenes = CountingDraws::new(200).with_standard(150);
     let rows = folders.step_with(Some("v1.433.0"), false, &scenes);
 
     assert!(rows.is_empty(), "{rows:?}");
@@ -300,11 +288,11 @@ fn full_release_redraws_and_updates_manifest() {
         manifest[PICTURE].sha256,
         DocsPictures::sha256_file(&folders.repo.join(PICTURE)).unwrap()
     );
-    assert_eq!(manifest[DEV_PICTURE].version, "v1.433.0");
-    assert_eq!(manifest[DEV_PICTURE].scene, "dev");
+    assert_eq!(manifest[STANDARD_PICTURE].version, "v1.433.0");
+    assert_eq!(manifest[STANDARD_PICTURE].scene, "standard");
     assert_eq!(
-        manifest[DEV_PICTURE].sha256,
-        DocsPictures::sha256_file(&folders.repo.join(DEV_PICTURE)).unwrap()
+        manifest[STANDARD_PICTURE].sha256,
+        DocsPictures::sha256_file(&folders.repo.join(STANDARD_PICTURE)).unwrap()
     );
     assert_eq!(manifest[HAND_PICTURE].version, "v1.400.0");
     assert_eq!(manifest[HAND_PICTURE].scene, "hand");
@@ -367,16 +355,16 @@ fn patch_release_redraws_when_an_entry_is_stale_or_missing() {
     let manifest = DocsPictures::read_manifest(&folders.repo).unwrap().unwrap();
     assert_eq!(manifest[PICTURE].version, "v1.433.1");
 
-    fs::create_dir_all(folders.repo.join(DEV_PICTURE).parent().unwrap()).unwrap();
-    shade(30).save(folders.repo.join(DEV_PICTURE)).unwrap();
-    let scenes_missing = CountingDraws::new(200).with_dev(180);
+    fs::create_dir_all(folders.repo.join(STANDARD_PICTURE).parent().unwrap()).unwrap();
+    shade(30).save(folders.repo.join(STANDARD_PICTURE)).unwrap();
+    let scenes_missing = CountingDraws::new(200).with_standard(180);
     let rows = folders.step_with(Some("v1.433.2"), false, &scenes_missing);
 
     assert!(rows.is_empty(), "{rows:?}");
     assert_eq!(scenes_missing.calls(), 1);
     let manifest = DocsPictures::read_manifest(&folders.repo).unwrap().unwrap();
-    assert_eq!(manifest[DEV_PICTURE].version, "v1.433.2");
-    assert_eq!(manifest[DEV_PICTURE].scene, "dev");
+    assert_eq!(manifest[STANDARD_PICTURE].version, "v1.433.2");
+    assert_eq!(manifest[STANDARD_PICTURE].scene, "standard");
 }
 
 #[test]
@@ -422,15 +410,18 @@ fn window_tests_takes_cargo_slot_only_during_draw_when_unheld() {
     fs::create_dir_all(&cargo_home).unwrap();
     let slot = Cargo::slots_in(&cargo_home)[0].clone();
     let log = folders.root.join("cargo.log");
+    let args_log = folders.root.join("cargo-args.log");
     let fake_cargo = folders.root.join("fake-cargo.sh");
     fs::write(
         &fake_cargo,
         format!(
             "#!/bin/sh\n\
              if [ -d \"{}\" ]; then locked=yes; else locked=no; fi\n\
-             printf '%s:%s\\n' \"$locked\" \"${{PRW_CARGO_SLOT_HELD-unset}}\" >> \"{}\"\n",
+             printf '%s:%s\\n' \"$locked\" \"${{PRW_CARGO_SLOT_HELD-unset}}\" >> \"{}\"\n\
+             printf '%s\\n' \"$*\" >> \"{}\"\n",
             slot.display(),
             log.display(),
+            args_log.display(),
         ),
     )
     .unwrap();
@@ -445,7 +436,17 @@ fn window_tests_takes_cargo_slot_only_during_draw_when_unheld() {
     )
     .unwrap();
     assert!(!slot.exists());
-    assert_eq!(fs::read_to_string(&log).unwrap(), "yes:1\nyes:1\nyes:1\n");
+    assert_eq!(fs::read_to_string(&log).unwrap(), "yes:1\nyes:1\n");
+    let ran_args = fs::read_to_string(&args_log).unwrap();
+    assert!(ran_args.contains("docs::docs_pictures"), "{ran_args}");
+    assert!(
+        ran_args.contains("docs::standard::standard_pictures"),
+        "{ran_args}"
+    );
+    assert!(
+        !ran_args.contains("--features dev") && !ran_args.contains("dev_pictures"),
+        "{ran_args}"
+    );
 
     fs::write(&log, "").unwrap();
     WindowTests::draw_in(
@@ -457,7 +458,7 @@ fn window_tests_takes_cargo_slot_only_during_draw_when_unheld() {
     )
     .unwrap();
     assert!(!slot.exists());
-    assert_eq!(fs::read_to_string(&log).unwrap(), "no:1\nno:1\nno:1\n");
+    assert_eq!(fs::read_to_string(&log).unwrap(), "no:1\nno:1\n");
 }
 
 #[test]
