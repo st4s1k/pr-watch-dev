@@ -5,7 +5,7 @@ use crate::control::worker::LaneWorker;
 use crate::reader::hang::hours_minutes;
 use crate::reader::items::{self, dots_off};
 use crate::reader::{lanes, parts};
-use crate::standing::WaitWhy;
+use crate::standing::{Stage, Standing, WaitWhy};
 use num_traits::ToPrimitive;
 use regex::Regex;
 use std::collections::HashSet;
@@ -33,15 +33,17 @@ fn lane_lines(log: &[String], state: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+fn standing_for_lane(file: &str, s: &Standing, state: &str) -> bool {
+    let worker = file
+        .strip_prefix("standing-")
+        .and_then(|r| r.strip_suffix(".json"))
+        .map_or(s.worker.as_str(), |r| r.strip_suffix("-ship").unwrap_or(r));
+    worker == state || LaneWorker::of_key(worker).is_some_and(|b| b.row.1 == state)
+}
+
 fn waits_for_room(w: &World, state: &str) -> bool {
     w.standings.iter().any(|(file, s)| {
-        let worker = file
-            .strip_prefix("standing-")
-            .and_then(|r| r.strip_suffix(".json"))
-            .unwrap_or(&s.worker);
-        let for_lane =
-            worker == state || LaneWorker::of_key(worker).is_some_and(|b| b.row.1 == state);
-        for_lane
+        standing_for_lane(file, s, state)
             && s.stop.is_none()
             && (s.pid <= 0 || files::alive(s.pid))
             && s.waits.is_some_and(|wait| {
@@ -58,6 +60,20 @@ fn waits_for_room(w: &World, state: &str) -> bool {
                 )
             })
     })
+}
+
+fn standing_building(w: &World, state: &str) -> Option<(String, i64)> {
+    w.standings
+        .iter()
+        .filter(|(file, s)| {
+            standing_for_lane(file, s, state)
+                && s.stop.is_none()
+                && (s.pid <= 0 || files::alive(s.pid))
+                && s.stage != Stage::Idle
+                && !s.item.trim().is_empty()
+        })
+        .map(|(_, s)| (s.item.clone(), s.since))
+        .max_by_key(|(_, since)| *since)
 }
 
 pub fn started(log: &[String], state: &str) -> Option<(String, i64)> {
@@ -159,7 +175,9 @@ pub fn looks(w: &World, now: i64) -> Vec<Look<'_>> {
                 .filter(|e| w.unmet(&e.item.needs).is_empty())
                 .count();
             let done = last_done(&w.log, folder);
-            let building = started(&w.log, state).filter(|(_, at)| done.is_none_or(|d| *at >= d));
+            let building = started(&w.log, state)
+                .filter(|(_, at)| done.is_none_or(|d| *at >= d))
+                .or_else(|| standing_building(w, state));
             let head = if !queued.is_empty() && ready == 0 {
                 blocking(w, folder)
             } else {

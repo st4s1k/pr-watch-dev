@@ -269,7 +269,6 @@ fn load_standings(state: &Path) -> BTreeMap<String, Standing> {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("json"))
             && stem.starts_with("standing-")
-            && !stem.ends_with("-ship")
         {
             if let Some(s) = Standing::read(&path) {
                 standings.insert(name, s);

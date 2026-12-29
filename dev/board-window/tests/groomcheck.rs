@@ -1440,3 +1440,69 @@ fn groomcheck_reads_decisions_from_pr_watch_dev_and_notes_when_missing() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_live_standing_ship_file_prevents_false_stuck_flag_when_start_precedes_last_done() {
+    let t = Tools::new("gc-standing-ship");
+    t.item("bugs", "next", json!({"title": "Next bug."}));
+    log_line(
+        &t,
+        4 * 3600,
+        "[bugs] start: Deferring a subtask leaves its session running as rogue.",
+    );
+    log_line(
+        &t,
+        3 * 3600 + 30 * 60,
+        "queue folder: bugs: Prior bug.: queued → done (done 1234567) by the runner",
+    );
+    let stuck_bugs = |t: &Tools| {
+        flags(t)
+            .into_iter()
+            .any(|f| f.0 == "bugs" && f.2.starts_with("finished nothing in 3 h"))
+    };
+    assert!(
+        stuck_bugs(&t),
+        "without a live standing file, start < last_done flags the lane"
+    );
+
+    let ship_path = t.path().join("state/standing-bugs-ship.json");
+    let mut ship = prw_dev::standing::Standing::new(
+        "bugs",
+        "bugs",
+        prw_dev::standing::Stage::Check,
+        T0 - 20 * 60,
+    );
+    ship.item = "Deferring a subtask leaves its session running as rogue".to_string();
+    ship.write(&ship_path).unwrap();
+    assert!(
+        !stuck_bugs(&t),
+        "live standing-bugs-ship.json prevents false stuck flag"
+    );
+    assert!(
+        check(&t, &[], T0)
+            .contains("builds Deferring a subtask leaves its session running as rogue since "),
+        "{}",
+        check(&t, &[], T0)
+    );
+
+    let mut idle = ship.clone();
+    idle.stage = prw_dev::standing::Stage::Idle;
+    idle.write(&ship_path).unwrap();
+    assert!(stuck_bugs(&t), "idle standing does not count as building");
+
+    let mut stopped = ship.clone();
+    stopped.set_stop(prw_dev::standing::Stop::Done, T0 - 10 * 60);
+    stopped.write(&ship_path).unwrap();
+    assert!(
+        stuck_bugs(&t),
+        "stopped standing does not count as building"
+    );
+
+    let mut dead = ship;
+    dead.pid = 999_999;
+    dead.write(&ship_path).unwrap();
+    assert!(
+        stuck_bugs(&t),
+        "dead pid standing does not count as building"
+    );
+}
