@@ -65,6 +65,7 @@ impl RemoteCargo {
         };
         let stubs = stubs_setup_snippet();
         let checkout = GcpCi::checkout_workspace(kind, &run_dir, sha, app_sha).join("\n");
+        let release_dir = GcpCi::release_dir(kind, &run_dir);
         format!(
             "set -euo pipefail\n\
              touch {REMOTE_HEARTBEAT}\n\
@@ -73,6 +74,7 @@ impl RemoteCargo {
              {checkout}\n\
              {apply_patch}\n\
              export PATH=\"$HOME/.cargo/bin:$PATH:{REMOTE_STUBS_DIR}\"\n\
+             export PRW_RELEASE_DIR={release_dir}\n\
              export CARGO_INCREMENTAL=0\n\
              export RUSTFLAGS=\"-C link-arg=-fuse-ld=lld\"\n\
              export TMPDIR=/dev/shm\n\

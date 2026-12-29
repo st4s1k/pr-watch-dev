@@ -460,7 +460,19 @@ fn gce_create_payload_and_firewall_enforce_security_spot_and_startup_timer() {
         .as_str()
         .unwrap();
     assert!(startup.contains("1.99.1"));
+    assert!(startup.contains("gdb"));
+    assert!(startup.contains("ppa:git-core/ppa"));
+    assert!(startup.contains("software-properties-common"));
     assert!(startup.contains("cargo-nextest"));
+    let syntax = std::process::Command::new("bash")
+        .args(["-n", "-c", startup])
+        .output()
+        .unwrap();
+    assert!(
+        syntax.status.success(),
+        "startup_script bash syntax error: {}",
+        String::from_utf8_lossy(&syntax.stderr)
+    );
     assert!(startup.contains("OnUnitActiveSec=2min"));
     assert!(startup.contains("LIMIT_SECS=780"));
     assert!(startup.contains("/sbin/poweroff"));

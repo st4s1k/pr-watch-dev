@@ -156,6 +156,13 @@ impl GcpCi {
         }
     }
 
+    pub fn release_dir(kind: RepoKind, run_dir: &str) -> String {
+        match kind {
+            RepoKind::App => run_dir.to_string(),
+            RepoKind::Dev => format!("{run_dir}/pr-watch"),
+        }
+    }
+
     pub fn check_script(
         kind: RepoKind,
         sha: &str,
@@ -164,6 +171,7 @@ impl GcpCi {
     ) -> String {
         let short_sha = short(sha);
         let run_dir = format!("{REMOTE_ROOT}/work/{short_sha}");
+        let release_dir = Self::release_dir(kind, &run_dir);
         let mut steps: Vec<String> = vec![
             format!("touch {REMOTE_HEARTBEAT}"),
             format!("trap 'touch {REMOTE_HEARTBEAT}; rm -rf {run_dir}' EXIT"),
@@ -171,10 +179,27 @@ impl GcpCi {
             format!(
                 "if ! cargo fmt --version >/dev/null 2>&1 || ! cargo clippy --version >/dev/null 2>&1 || ! cargo nextest --version >/dev/null 2>&1; then echo 'GCP VM toolchain still provisioning' >&2; exit {PROVISIONING_EXIT}; fi"
             ),
+            format!(
+                "if ! command -v gdb >/dev/null 2>&1 && ! command -v eu-stack >/dev/null 2>&1; then \
+                 if sudo -n true >/dev/null 2>&1; then \
+                 (sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get update -o Acquire::Retries=3 && sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y --no-install-recommends gdb) || true; \
+                 fi; \
+                 if ! command -v gdb >/dev/null 2>&1 && ! command -v eu-stack >/dev/null 2>&1; then echo 'GCP VM missing gdb/eu-stack' >&2; exit {PROVISIONING_EXIT}; fi; \
+                 fi"
+            ),
+            format!(
+                "if command -v dpkg >/dev/null 2>&1 && dpkg --compare-versions \"$(git --version | awk '{{print $3}}')\" lt 2.44; then \
+                 if sudo -n true >/dev/null 2>&1; then \
+                 (sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get update -o Acquire::Retries=3 && sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y --no-install-recommends software-properties-common && sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 add-apt-repository -y ppa:git-core/ppa && sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get update -o Acquire::Retries=3 && sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y --no-install-recommends git) || true; \
+                 fi; \
+                 if dpkg --compare-versions \"$(git --version | awk '{{print $3}}')\" lt 2.44; then echo 'GCP VM git older than 2.44' >&2; exit {PROVISIONING_EXIT}; fi; \
+                 fi"
+            ),
             stubs_setup_snippet(),
         ];
         steps.extend(Self::checkout_workspace(kind, &run_dir, sha, app_sha));
         steps.extend([
+            format!("export PRW_RELEASE_DIR={release_dir}"),
             "export CARGO_INCREMENTAL=0".to_string(),
             "export CARGO_BUILD_JOBS=8".to_string(),
             "export RUSTFLAGS=\"-C link-arg=-fuse-ld=lld\"".to_string(),

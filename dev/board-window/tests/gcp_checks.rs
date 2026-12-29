@@ -669,7 +669,20 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
     assert!(!script.contains("libsqlite3-sys-*"));
     assert!(!script.contains("aws-lc-sys-*"));
     assert!(script.contains("ln -sfn /var/lib/prw-check/target-app target"));
+    assert!(script.contains("export PRW_RELEASE_DIR=/var/lib/prw-check/work/1234567"));
+    assert!(script.contains("command -v gdb"));
+    assert!(script.contains("command -v eu-stack"));
+    assert!(script.contains("ppa:git-core/ppa"));
     assert!(!script.contains("CARGO_TARGET_DIR"));
+    let syntax = std::process::Command::new("bash")
+        .args(["-n", "-c", &script])
+        .output()
+        .unwrap();
+    assert!(
+        syntax.status.success(),
+        "check_script bash syntax error: {}",
+        String::from_utf8_lossy(&syntax.stderr)
+    );
     assert!(script.contains("/var/lib/prw-check/stubs/win-ar"));
     assert!(script.contains("/var/lib/prw-check/stubs/claude"));
     assert!(script.contains("/var/lib/prw-check/stubs/agy"));
@@ -707,6 +720,7 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
     assert!(!remote_script.contains("libsqlite3-sys-*"));
     assert!(!remote_script.contains("aws-lc-sys-*"));
     assert!(remote_script.contains("ln -sfn /var/lib/prw-check/target-app target"));
+    assert!(remote_script.contains("export PRW_RELEASE_DIR=/var/lib/prw-check/work/rc-1234567"));
     assert!(!remote_script.contains("CARGO_TARGET_DIR"));
     assert!(remote_script.contains("/var/lib/prw-check/stubs/win-ar"));
     assert!(
@@ -824,6 +838,7 @@ fn gcp_ci_and_remote_cargo_for_dev_push_sibling_pr_watch_and_build_session_host(
     assert!(script.contains(
         "ln -sfn /var/lib/prw-check/target-tb dev/ticketboard/crates/ticketboard/target"
     ));
+    assert!(script.contains("export PRW_RELEASE_DIR=/var/lib/prw-check/work/deadbee/pr-watch"));
     assert!(!script.contains("CARGO_TARGET_DIR"));
     assert!(script.contains(
         "cargo clippy --manifest-path dev/board-window/Cargo.toml --lib --bins -- -D warnings"
@@ -909,6 +924,8 @@ fn gcp_ci_and_remote_cargo_for_dev_push_sibling_pr_watch_and_build_session_host(
     assert!(remote_script.contains(
         "ln -sfn /var/lib/prw-check/target-tb dev/ticketboard/crates/ticketboard/target"
     ));
+    assert!(remote_script
+        .contains("export PRW_RELEASE_DIR=/var/lib/prw-check/work/rc-1234567/pr-watch"));
     assert!(!remote_script.contains("CARGO_TARGET_DIR"));
     assert!(remote_script.contains("git apply --allow-empty -"));
 }

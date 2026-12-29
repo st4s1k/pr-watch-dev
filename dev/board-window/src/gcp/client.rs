@@ -223,10 +223,13 @@ chown -R {SSH_USER}:{SSH_USER} {REMOTE_ROOT}
 touch {REMOTE_HEARTBEAT}
 chown {SSH_USER}:{SSH_USER} {REMOTE_HEARTBEAT}
 
-if ! command -v lld >/dev/null 2>&1 || ! dpkg -s libssl-dev libfontconfig1-dev >/dev/null 2>&1; then
+if ! command -v lld >/dev/null 2>&1 || ! command -v gdb >/dev/null 2>&1 || ! dpkg -s libssl-dev libfontconfig1-dev >/dev/null 2>&1 || ! ls /etc/apt/sources.list.d/*git-core* >/dev/null 2>&1; then
+  apt-get update -o Acquire::Retries=3
+  apt-get install -y --no-install-recommends software-properties-common
+  add-apt-repository -y ppa:git-core/ppa
   apt-get update -o Acquire::Retries=3
   apt-get install -y --no-install-recommends \
-    build-essential curl git lld lsof pkg-config procps rsync libssl-dev libfontconfig1-dev zsh
+    build-essential curl gdb git lld lsof pkg-config procps rsync libssl-dev libfontconfig1-dev zsh
 fi
 
 su - {SSH_USER} -c '
