@@ -2,7 +2,7 @@ use crate::cmds::devhome::DevHome;
 use crate::gcp::auth::{SystemStore, TokenCache};
 use crate::gcp::client::{
     stubs_setup_snippet, ComputeClient, GcpClient, ReqwestGceHttp, REMOTE_HEARTBEAT,
-    REMOTE_REPO_APP, REMOTE_ROOT, REMOTE_STUBS_DIR, REMOTE_TARGET_DIR,
+    REMOTE_REPO_APP, REMOTE_ROOT, REMOTE_STUBS_DIR,
 };
 use crate::gcp::config::GcpVmConfig;
 use crate::gcp::spend::SpendGuard;
@@ -73,7 +73,6 @@ impl RemoteCargo {
              {checkout}\n\
              {apply_patch}\n\
              export PATH=\"$HOME/.cargo/bin:$PATH:{REMOTE_STUBS_DIR}\"\n\
-             export CARGO_TARGET_DIR={REMOTE_TARGET_DIR}\n\
              export CARGO_INCREMENTAL=0\n\
              export RUSTFLAGS=\"-C link-arg=-fuse-ld=lld\"\n\
              export TMPDIR=/dev/shm\n\

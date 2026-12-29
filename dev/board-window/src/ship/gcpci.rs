@@ -11,7 +11,7 @@ use crate::gcp::auth::{SystemStore, TokenCache};
 use crate::gcp::client::{
     checkout_snippet, stubs_setup_snippet, ComputeClient, GcpClient, ReqwestGceHttp,
     REMOTE_HEARTBEAT, REMOTE_REPO_APP, REMOTE_REPO_DEV, REMOTE_ROOT, REMOTE_STUBS_DIR,
-    REMOTE_TARGET_DIR,
+    REMOTE_TARGET_APP, REMOTE_TARGET_DEV, REMOTE_TARGET_SLOT, REMOTE_TARGET_TB,
 };
 use crate::gcp::config::GcpVmConfig;
 use crate::gcp::spend::SpendGuard;
@@ -131,19 +131,26 @@ impl GcpCi {
     ) -> Vec<String> {
         match kind {
             RepoKind::App => vec![
-                format!("rm -rf {run_dir} && mkdir -p {REMOTE_ROOT}/work"),
+                format!("rm -rf {run_dir} && mkdir -p {REMOTE_ROOT}/work {REMOTE_TARGET_APP}"),
                 checkout_snippet(REMOTE_REPO_APP, run_dir, sha),
                 format!("cd {run_dir}"),
+                format!("ln -sfn {REMOTE_TARGET_APP} target"),
             ],
             RepoKind::Dev => {
                 let sibling_sha = app_sha.unwrap_or("HEAD");
                 let dev_dir = format!("{run_dir}/pr-watch-dev");
                 let app_dir = format!("{run_dir}/pr-watch");
                 vec![
-                    format!("rm -rf {run_dir} && mkdir -p {run_dir}"),
+                    format!(
+                        "rm -rf {run_dir} && mkdir -p {run_dir} {REMOTE_TARGET_APP} {REMOTE_TARGET_DEV} {REMOTE_TARGET_SLOT} {REMOTE_TARGET_TB}"
+                    ),
                     checkout_snippet(REMOTE_REPO_DEV, &dev_dir, sha),
                     checkout_snippet(REMOTE_REPO_APP, &app_dir, sibling_sha),
                     format!("cd {dev_dir}"),
+                    format!("ln -sfn {REMOTE_TARGET_APP} ../pr-watch/target"),
+                    format!("ln -sfn {REMOTE_TARGET_DEV} dev/board-window/target"),
+                    format!("ln -sfn {REMOTE_TARGET_SLOT} dev/cargo-slot/target"),
+                    format!("ln -sfn {REMOTE_TARGET_TB} dev/ticketboard/crates/ticketboard/target"),
                 ]
             }
         }
@@ -168,7 +175,6 @@ impl GcpCi {
         ];
         steps.extend(Self::checkout_workspace(kind, &run_dir, sha, app_sha));
         steps.extend([
-            format!("export CARGO_TARGET_DIR={REMOTE_TARGET_DIR}"),
             "export CARGO_INCREMENTAL=0".to_string(),
             "export CARGO_BUILD_JOBS=8".to_string(),
             "export RUSTFLAGS=\"-C link-arg=-fuse-ld=lld\"".to_string(),
@@ -217,7 +223,7 @@ impl GcpCi {
                 );
                 steps.push("mkdir -p \"$HOME/.pr-watch-dev/bin\"".to_string());
                 steps.push(
-                    "install -m 755 \"$CARGO_TARGET_DIR/debug/pr-watch-session\" \"$HOME/.pr-watch-dev/bin/pr-watch-session\""
+                    "install -m 755 ../pr-watch/target/debug/pr-watch-session \"$HOME/.pr-watch-dev/bin/pr-watch-session\""
                         .to_string(),
                 );
                 steps.push(format!("touch {REMOTE_HEARTBEAT}"));
@@ -234,8 +240,13 @@ impl GcpCi {
                             "cargo clippy --manifest-path {dir}/Cargo.toml --lib --bins -- -D warnings"
                         ));
                         steps.push(format!("cargo clippy --manifest-path {dir}/Cargo.toml --all-targets -- -D warnings -A clippy::unwrap_used -A clippy::expect_used"));
+                        let prefix = if *dir == "dev/ticketboard/crates/ticketboard" {
+                            "TZ=Etc/GMT-3 "
+                        } else {
+                            ""
+                        };
                         steps.push(format!(
-                            "cargo nextest run --no-fail-fast --manifest-path {dir}/Cargo.toml"
+                            "{prefix}cargo nextest run --no-fail-fast --manifest-path {dir}/Cargo.toml"
                         ));
                     }
                 }

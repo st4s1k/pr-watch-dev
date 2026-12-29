@@ -15,15 +15,28 @@ pub const RESOURCE_LABEL_COMPONENT: &str = "linux-check";
 pub const REMOTE_ROOT: &str = "/var/lib/prw-check";
 pub const REMOTE_HEARTBEAT: &str = "/var/lib/prw-check/heartbeat";
 pub const REMOTE_TARGET_DIR: &str = "/var/lib/prw-check/target";
+pub const REMOTE_TARGET_APP: &str = "/var/lib/prw-check/target-app";
+pub const REMOTE_TARGET_DEV: &str = "/var/lib/prw-check/target-dev";
+pub const REMOTE_TARGET_SLOT: &str = "/var/lib/prw-check/target-slot";
+pub const REMOTE_TARGET_TB: &str = "/var/lib/prw-check/target-tb";
+pub const REMOTE_TARGET_DIRS: [&str; 4] = [
+    REMOTE_TARGET_APP,
+    REMOTE_TARGET_DEV,
+    REMOTE_TARGET_SLOT,
+    REMOTE_TARGET_TB,
+];
 pub const REMOTE_STUBS_DIR: &str = "/var/lib/prw-check/stubs";
 pub const REMOTE_REPO_APP: &str = "/var/lib/prw-check/pr-watch.git";
 pub const REMOTE_REPO_DEV: &str = "/var/lib/prw-check/pr-watch-dev.git";
 
 pub fn stubs_setup_snippet() -> String {
+    let target_dirs = REMOTE_TARGET_DIRS.join(" ");
     format!(
         "mkdir -p {REMOTE_STUBS_DIR}\n\
          rm -f {REMOTE_STUBS_DIR}/ar\n\
-         for d in {REMOTE_TARGET_DIR}/debug/build/libsqlite3-sys-*; do if [ -d \"$d\" ] && [ ! -s \"$d/out/libsqlite3.a\" ]; then rm -rf \"$d\"; fi; done\n\
+         if [ -d {REMOTE_TARGET_DIR} ]; then if [ ! -e {REMOTE_TARGET_DEV} ]; then mv {REMOTE_TARGET_DIR} {REMOTE_TARGET_DEV}; else rm -rf {REMOTE_TARGET_DIR}; fi; fi\n\
+         mkdir -p {target_dirs}\n\
+         for t in {target_dirs}; do for d in \"$t\"/debug/build/libsqlite3-sys-*; do if [ -d \"$d\" ] && [ ! -s \"$d/out/libsqlite3.a\" ]; then rm -rf \"$d\"; fi; done; for d in \"$t\"/debug/build/aws-lc-sys-*; do if [ -d \"$d\" ] && ! find \"$d/out\" -maxdepth 1 -name 'libaws_lc*.a' -size +0c 2>/dev/null | grep -q .; then rm -rf \"$d\"; fi; done; done\n\
          if [ ! -x {REMOTE_STUBS_DIR}/win-ar ]; then printf '#!/bin/sh\\nfor a in \"$@\"; do case \"$a\" in -out:*) : > \"${{a#-out:}}\" ;; esac; done\\nexit 0\\n' > {REMOTE_STUBS_DIR}/win-ar && chmod +x {REMOTE_STUBS_DIR}/win-ar; fi\n\
          if [ ! -x {REMOTE_STUBS_DIR}/claude ]; then printf '#!/bin/sh\\nexit 0\\n' > {REMOTE_STUBS_DIR}/claude && chmod +x {REMOTE_STUBS_DIR}/claude; fi\n\
          if [ ! -x {REMOTE_STUBS_DIR}/agy ]; then printf '#!/bin/sh\\necho \"stub\"\\nexit 0\\n' > {REMOTE_STUBS_DIR}/agy && chmod +x {REMOTE_STUBS_DIR}/agy; fi"
@@ -176,7 +189,7 @@ if ! id -u {SSH_USER} >/dev/null 2>&1; then
   useradd -m -s /bin/bash {SSH_USER}
 fi
 
-mkdir -p {REMOTE_ROOT} {REMOTE_TARGET_DIR} {REMOTE_ROOT}/work
+mkdir -p {REMOTE_ROOT} {REMOTE_TARGET_APP} {REMOTE_TARGET_DEV} {REMOTE_TARGET_SLOT} {REMOTE_TARGET_TB} {REMOTE_ROOT}/work
 if [ ! -d {REMOTE_REPO_APP} ]; then
   git init --bare {REMOTE_REPO_APP}
 fi

@@ -661,8 +661,13 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
         "trap 'touch /var/lib/prw-check/heartbeat; rm -rf /var/lib/prw-check/work/1234567' EXIT"
     ));
     assert!(script.contains("rm -f /var/lib/prw-check/stubs/ar"));
-    assert!(script.contains("/var/lib/prw-check/target/debug/build/libsqlite3-sys-*"));
+    assert!(script.contains("if [ -d /var/lib/prw-check/target ]; then if [ ! -e /var/lib/prw-check/target-dev ]; then mv /var/lib/prw-check/target /var/lib/prw-check/target-dev; else rm -rf /var/lib/prw-check/target; fi; fi"));
+    assert!(script.contains("mkdir -p /var/lib/prw-check/target-app /var/lib/prw-check/target-dev /var/lib/prw-check/target-slot /var/lib/prw-check/target-tb"));
+    assert!(script.contains("\"$t\"/debug/build/libsqlite3-sys-*"));
     assert!(script.contains("[ ! -s \"$d/out/libsqlite3.a\" ]"));
+    assert!(script.contains("\"$t\"/debug/build/aws-lc-sys-*"));
+    assert!(script.contains("ln -sfn /var/lib/prw-check/target-app target"));
+    assert!(!script.contains("CARGO_TARGET_DIR"));
     assert!(script.contains("/var/lib/prw-check/stubs/win-ar"));
     assert!(script.contains("/var/lib/prw-check/stubs/claude"));
     assert!(script.contains("/var/lib/prw-check/stubs/agy"));
@@ -695,7 +700,10 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
         "trap 'touch /var/lib/prw-check/heartbeat; rm -rf /var/lib/prw-check/work/rc-1234567' EXIT"
     ));
     assert!(remote_script.contains("rm -f /var/lib/prw-check/stubs/ar"));
-    assert!(remote_script.contains("/var/lib/prw-check/target/debug/build/libsqlite3-sys-*"));
+    assert!(remote_script.contains("\"$t\"/debug/build/libsqlite3-sys-*"));
+    assert!(remote_script.contains("\"$t\"/debug/build/aws-lc-sys-*"));
+    assert!(remote_script.contains("ln -sfn /var/lib/prw-check/target-app target"));
+    assert!(!remote_script.contains("CARGO_TARGET_DIR"));
     assert!(remote_script.contains("/var/lib/prw-check/stubs/win-ar"));
     assert!(
         remote_script.contains("export PATH=\"$HOME/.cargo/bin:$PATH:/var/lib/prw-check/stubs\"")
@@ -806,6 +814,13 @@ fn gcp_ci_and_remote_cargo_for_dev_push_sibling_pr_watch_and_build_session_host(
         "git clone -q --shared --no-checkout /var/lib/prw-check/pr-watch.git /var/lib/prw-check/work/deadbee/pr-watch && git -C /var/lib/prw-check/work/deadbee/pr-watch checkout -q --detach cafebabe98765432"
     ));
     assert!(script.contains("cd /var/lib/prw-check/work/deadbee/pr-watch-dev"));
+    assert!(script.contains("ln -sfn /var/lib/prw-check/target-app ../pr-watch/target"));
+    assert!(script.contains("ln -sfn /var/lib/prw-check/target-dev dev/board-window/target"));
+    assert!(script.contains("ln -sfn /var/lib/prw-check/target-slot dev/cargo-slot/target"));
+    assert!(script.contains(
+        "ln -sfn /var/lib/prw-check/target-tb dev/ticketboard/crates/ticketboard/target"
+    ));
+    assert!(!script.contains("CARGO_TARGET_DIR"));
     assert!(script.contains(
         "cargo clippy --manifest-path dev/board-window/Cargo.toml --lib --bins -- -D warnings"
     ));
@@ -815,13 +830,29 @@ fn gcp_ci_and_remote_cargo_for_dev_push_sibling_pr_watch_and_build_session_host(
         )
         .expect("builds pr-watch-session from sibling pr-watch");
     let install_pos = script
-        .find("install -m 755 \"$CARGO_TARGET_DIR/debug/pr-watch-session\" \"$HOME/.pr-watch-dev/bin/pr-watch-session\"")
-        .expect("installs pr-watch-session from CARGO_TARGET_DIR");
+        .find("install -m 755 ../pr-watch/target/debug/pr-watch-session \"$HOME/.pr-watch-dev/bin/pr-watch-session\"")
+        .expect("installs pr-watch-session from ../pr-watch/target/debug");
     let nextest_pos = script
         .find("cargo nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml")
         .expect("runs board nextest");
     assert!(build_pos < install_pos);
     assert!(install_pos < nextest_pos);
+
+    let extra_checks = Checks::of(&[
+        "dev/ticketboard/crates/ticketboard/src/lib.rs".to_string(),
+        "dev/cargo-slot/src/lib.rs".to_string(),
+    ]);
+    let extra_script = GcpCi::check_script(
+        RepoKind::Dev,
+        "deadbeef12345678",
+        Some("cafebabe98765432"),
+        &extra_checks,
+    );
+    assert!(extra_script.contains(
+        "TZ=Etc/GMT-3 cargo nextest run --no-fail-fast --manifest-path dev/ticketboard/crates/ticketboard/Cargo.toml"
+    ));
+    assert!(extra_script
+        .contains("\ncargo nextest run --no-fail-fast --manifest-path dev/cargo-slot/Cargo.toml"));
 
     let remote_world = FakeRemoteWorld {
         dir,
@@ -868,6 +899,13 @@ fn gcp_ci_and_remote_cargo_for_dev_push_sibling_pr_watch_and_build_session_host(
         "git clone -q --shared --no-checkout /var/lib/prw-check/pr-watch.git /var/lib/prw-check/work/rc-1234567/pr-watch && git -C /var/lib/prw-check/work/rc-1234567/pr-watch checkout -q --detach cafebabe98765432"
     ));
     assert!(remote_script.contains("cd /var/lib/prw-check/work/rc-1234567/pr-watch-dev"));
+    assert!(remote_script.contains("ln -sfn /var/lib/prw-check/target-app ../pr-watch/target"));
+    assert!(remote_script.contains("ln -sfn /var/lib/prw-check/target-dev dev/board-window/target"));
+    assert!(remote_script.contains("ln -sfn /var/lib/prw-check/target-slot dev/cargo-slot/target"));
+    assert!(remote_script.contains(
+        "ln -sfn /var/lib/prw-check/target-tb dev/ticketboard/crates/ticketboard/target"
+    ));
+    assert!(!remote_script.contains("CARGO_TARGET_DIR"));
     assert!(remote_script.contains("git apply --allow-empty -"));
 }
 
