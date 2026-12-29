@@ -224,6 +224,9 @@ impl BugWorld for Real {
     fn fixed_after(&mut self, test: &str, run: &str) -> Option<String> {
         Bugs(&self.ship).fixed_after(test, run)
     }
+    fn on_main(&mut self, test: &str, sha: &str) -> bool {
+        Bugs(&self.ship).on_main(test, sha)
+    }
 }
 
 impl SystemsWorld for Real {

@@ -1720,6 +1720,28 @@ fn a_retry_alone_item_and_a_refactor_item_park_when_the_build_does_not_finish() 
 }
 
 #[test]
+fn a_lifted_retry_alone_item_parks_when_the_build_does_not_finish() {
+    let mut lifted = kit("testfix", &[], vec![ended("FAILED x", "opus")]);
+    let item = lift(tested(1, "Retry alone: no commit. "));
+    lifted.lifted = vec![item.clone()];
+    lifted.raw_work = Some(vec![item]);
+    lifted.on_park = Some(|w| {
+        w.lifted.clear();
+        w.raw_work = Some(vec![]);
+        w.stopping = true;
+    });
+    assert_ne!(run(&mut lifted), LoopEnd::Stopping);
+    assert!(
+        lifted.has(
+            "park -: built alone too, its build did not finish: FAILED x; log /t/sessions/a.txt"
+        ),
+        "{:?}",
+        lifted.steps
+    );
+    assert!(!lifted.says("stopping: the build session did not finish"));
+}
+
+#[test]
 fn a_refactor_l_item_gets_a_plan_session_and_s_and_single_commit_m_do_not() {
     for (size, plans) in [("M", 0), ("L", 1), ("S", 0)] {
         let mut w = kit(
@@ -2298,7 +2320,7 @@ fn an_item_whose_picture_is_missing_is_not_built_and_the_next_one_is() {
 fn a_tests_build_already_green_at_base_drops_the_item_and_parks_nothing() {
     let end = "FAILED First. · already fixed at base abc1234: the test passes";
     let mut w = kit(
-        "tests",
+        "testfix",
         &["First.", "Second.", ""],
         vec![ended(end, "sonnet"), ready("sha2", "Second.")],
     );

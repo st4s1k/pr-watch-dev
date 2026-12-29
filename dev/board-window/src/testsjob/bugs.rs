@@ -54,6 +54,7 @@ pub trait BugWorld: JobWorld {
     fn flaky_log(&mut self) -> String;
     fn flaky(&mut self, line: &str);
     fn fixed_after(&mut self, test: &str, run: &str) -> Option<String>;
+    fn on_main(&mut self, test: &str, sha: &str) -> bool;
 }
 
 impl Failed {
@@ -293,11 +294,21 @@ impl Failed {
     }
 
     pub fn queue_flakes(w: &mut dyn BugWorld, sha: &str, failed: &[String]) {
-        let flakes: Vec<Failed> = failed
+        let mut flakes: Vec<Failed> = Vec::new();
+        for f in failed
             .iter()
             .map(|line| Failed::of(line))
             .filter(|f| Self::names_a_test(&f.test))
-            .collect();
+        {
+            if !w.on_main(&f.test, sha) {
+                w.say(&format!(
+                    "  flaky {}: not on origin/main, skipped",
+                    JobWords::short_test(&f.test)
+                ));
+                continue;
+            }
+            flakes.push(f);
+        }
         let family = flakes.len() > MOST_BUGS;
         let mut family_fixed: Vec<Option<String>> = Vec::new();
         for f in &flakes {

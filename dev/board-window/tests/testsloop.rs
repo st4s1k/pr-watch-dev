@@ -161,6 +161,9 @@ impl BugWorld for Made {
     fn fixed_after(&mut self, _test: &str, _run: &str) -> Option<String> {
         None
     }
+    fn on_main(&mut self, _test: &str, _sha: &str) -> bool {
+        true
+    }
 }
 
 impl SonarWorld for Made {

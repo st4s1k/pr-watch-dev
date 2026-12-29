@@ -917,7 +917,7 @@ impl<'a> Run<'a> {
             if !(self.batch.parts_left && same_title(&self.shipping_title, item)) {
                 self.keep_item.clear();
             }
-        } else if EndWords(&end.result).already_built() && lane == "tests" {
+        } else if EndWords(&end.result).already_built() && lane == "testfix" {
             if !self.finish(false) {
                 return STOPPING;
             }
@@ -930,19 +930,19 @@ impl<'a> Run<'a> {
                 return STOPPING;
             }
         } else {
-            return self.end_failed(end, item, batch, &could_not);
+            return self.end_failed(end, pick, batch, &could_not);
         }
         Next::Nap
     }
 
-    fn end_failed(&mut self, end: &End, item: &str, batch: &[BatchItem], could_not: &str) -> Next {
+    fn end_failed(&mut self, end: &End, pick: &Pick, batch: &[BatchItem], could_not: &str) -> Next {
+        let item = pick.title.as_str();
         let lane = self.queue.lane();
-        if lane == "refactor"
-            || (lane == "testfix"
-                && batch
-                    .first()
-                    .is_some_and(|first| BatchItem::retried(&first.text)))
-        {
+        let retried = BatchItem::retried(&pick.text)
+            || batch
+                .first()
+                .is_some_and(|first| BatchItem::retried(&first.text));
+        if lane == "refactor" || (lane == "testfix" && retried) {
             let whose = if lane == "refactor" {
                 "the build"
             } else {

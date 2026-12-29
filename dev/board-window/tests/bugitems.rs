@@ -33,6 +33,7 @@ struct Made {
     flaky_log: String,
     refuse: bool,
     fixed: BTreeMap<String, String>,
+    not_on_main: Vec<String>,
     added: Vec<(String, String, String)>,
     said: Vec<String>,
     steps: Vec<String>,
@@ -71,6 +72,9 @@ impl BugWorld for Made {
     }
     fn fixed_after(&mut self, test: &str, _run: &str) -> Option<String> {
         self.fixed.get(test).cloned()
+    }
+    fn on_main(&mut self, test: &str, _sha: &str) -> bool {
+        !self.not_on_main.iter().any(|name| name == test)
     }
 }
 
@@ -821,4 +825,74 @@ fn fixed_after_reads_done_commits_and_checks_git_ancestry() {
         bugs.fixed_after("prw::testsuite::none::missing", &first),
         None
     );
+}
+
+#[test]
+fn a_flake_absent_from_origin_main_is_not_queued() {
+    let mut w = Made::default();
+    w.not_on_main
+        .push("prw-dev::all::devsetup::branch_only_test".into());
+    Failed::queue_flakes(
+        &mut w,
+        "ea38321abc",
+        &[
+            fail("prw-dev::all::devsetup::branch_only_test"),
+            fail("prw-dev::all::devsetup::existing_test"),
+        ],
+    );
+    assert_eq!(w.added.len(), 1);
+    assert_eq!(w.added[0].0, "flaky-existing-test");
+    assert_eq!(
+        w.said,
+        [
+            "  flaky branch_only_test: not on origin/main, skipped",
+            "  flaky existing_test: tests place 1 of 1",
+        ]
+    );
+    assert!(!w.flaky_log.contains("branch_only_test"));
+    assert!(w.flaky_log.contains("existing_test"));
+
+    let mut only_unmerged = Made::default();
+    let nine: Vec<String> = (0..=MOST_BUGS)
+        .map(|n| {
+            let name = format!("prw::file{n}::unmerged_{n}");
+            only_unmerged.not_on_main.push(name.clone());
+            fail(&name)
+        })
+        .collect();
+    Failed::queue_flakes(&mut only_unmerged, "ea38321abc", &nine);
+    assert_eq!(only_unmerged.added.len(), 0);
+    assert_eq!(only_unmerged.flaky_log, "");
+}
+
+#[test]
+fn on_main_skips_tests_introduced_only_by_an_unmerged_commit() {
+    let queueworld::World {
+        tmp: _tmp,
+        origin: _origin,
+        clone,
+        q,
+    } = queueworld::ready("on-main");
+    fs::create_dir_all(clone.join("src")).unwrap();
+    fs::write(clone.join("src/lib.rs"), "fn existing_test() {}\n").unwrap();
+    queueworld::git(&clone, &["add", "-A"]);
+    queueworld::git(&clone, &["commit", "-q", "-m", "add existing test"]);
+    queueworld::git(&clone, &["push", "-q", "origin", "main"]);
+    let main_sha = queueworld::git(&clone, &["rev-parse", "HEAD"]);
+
+    fs::write(
+        clone.join("src/lib.rs"),
+        "fn existing_test() {}\nfn branch_only_test() {}\n",
+    )
+    .unwrap();
+    queueworld::git(&clone, &["add", "-A"]);
+    queueworld::git(&clone, &["commit", "-q", "-m", "add branch only test"]);
+    let branch_sha = queueworld::git(&clone, &["rev-parse", "HEAD"]);
+
+    let ship = Ship::on(q, Lane::of("tools", "", "", ""));
+    let mut bugs = Bugs(&ship);
+    assert!(bugs.on_main("prw-dev::all::devsetup::existing_test", &branch_sha));
+    assert!(!bugs.on_main("prw-dev::all::devsetup::branch_only_test", &branch_sha));
+    assert!(bugs.on_main("prw-dev::all::devsetup::branch_only_test", &main_sha));
+    assert!(bugs.on_main("prw-dev::all::devsetup::branch_only_test", ""));
 }

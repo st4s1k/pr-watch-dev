@@ -3,11 +3,12 @@ use super::item::Item;
 use super::state::{JobFile, Step};
 use super::JobWorld;
 use crate::cmds::queueadd;
+use crate::progress::jobwords::JobWords;
 use crate::queue::text::text_of;
 use crate::reader::log::PastLog;
 use crate::reader::Kept;
-use crate::ship::short;
 use crate::ship::world::Real as Ship;
+use crate::ship::{short, MAIN};
 use jiff::Zoned;
 use std::fs;
 use std::io::Write;
@@ -80,5 +81,30 @@ impl BugWorld for Bugs<'_> {
             "",
         );
         (ran.status == 1).then(|| short(&fix))
+    }
+
+    fn on_main(&mut self, test: &str, sha: &str) -> bool {
+        if sha.is_empty() {
+            return true;
+        }
+        let repo = &self.0.q.branch.repo;
+        let ancestor = self
+            .0
+            .q
+            .branch
+            .run(repo, &["merge-base", "--is-ancestor", sha, MAIN], "");
+        if ancestor.status != 1 {
+            return true;
+        }
+        let short_test = JobWords::short_test(test);
+        if short_test.is_empty() {
+            return true;
+        }
+        let found = self.0.q.branch.run(
+            repo,
+            &["grep", "-q", "-F", "-w", short_test, MAIN, "--", "*.rs"],
+            "",
+        );
+        found.status != 1
     }
 }
