@@ -755,3 +755,136 @@ fn gcp_http_error_summarizes_html_and_json_bodies() {
         "GCP API HTTP 400: Invalid machine type"
     );
 }
+
+struct ScriptStore(String);
+
+impl SecretStore for ScriptStore {
+    fn get(&self, service: &str, account: &str) -> Result<Option<String>, GcpError> {
+        prw_dev::gcp::auth::SystemStore::get_with(&self.0, service, account)
+    }
+
+    fn put(&self, service: &str, account: &str, value: &str) -> Result<(), GcpError> {
+        prw_dev::gcp::auth::SystemStore::put_with(&self.0, service, account, value)
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<(), GcpError> {
+        prw_dev::gcp::auth::SystemStore::delete_with(&self.0, service, account)
+    }
+}
+
+#[test]
+fn system_store_round_trips_pretty_2_4kb_gcp_service_account_json_without_security_i_truncation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = temp_dir("system-store-roundtrip");
+    let store_file = dir.join("entry.txt");
+    let security = dir.join("fake-security.sh");
+    let script = format!(
+        r#"#!/bin/sh
+set -eu
+STORE="{store}"
+if [ "${{1:-}}" = "-i" ]; then
+  echo "security: interactive -i must not be used for large secrets" >&2
+  exit 1
+fi
+case "${{1:-}}" in
+  add-generic-password)
+    shift
+    val=""
+    hex=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -w) val="$2"; shift 2 ;;
+        -X) hex="$2"; shift 2 ;;
+        -U) shift ;;
+        -s|-a) shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    if [ -n "$hex" ]; then
+      printf '%s' "$hex" > "$STORE"
+    else
+      printf '%s' "$val" > "$STORE"
+    fi
+    ;;
+  find-generic-password)
+    if [ ! -f "$STORE" ]; then
+      echo "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." >&2
+      exit 44
+    fi
+    cat "$STORE"
+    ;;
+  delete-generic-password)
+    rm -f "$STORE"
+    ;;
+  *)
+    echo "security: unknown command $1" >&2
+    exit 1
+    ;;
+esac
+"#,
+        store = store_file.display()
+    );
+    fs::write(&security, script).unwrap();
+    fs::set_permissions(&security, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let kp = KeyPair::generate(KeySize::Rsa2048).unwrap();
+    let der = AsDer::<Pkcs8V1Der<'static>>::as_der(&kp).unwrap();
+    let b64 = STANDARD.encode(der.as_ref());
+    let wrapped: String = b64
+        .as_bytes()
+        .chunks(64)
+        .map(|c| std::str::from_utf8(c).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let pem = format!("-----BEGIN PRIVATE KEY-----\n{wrapped}\n-----END PRIVATE KEY-----\n");
+    let pretty = serde_json::to_string_pretty(&json!({
+        "type": "service_account",
+        "project_id": "prw-realistic-project-123456",
+        "private_key_id": "0123456789abcdef0123456789abcdef01234567",
+        "private_key": pem,
+        "client_email": "prw-linux-check@prw-realistic-project-123456.iam.gserviceaccount.com",
+        "client_id": "109876543210987654321",
+        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+        "token_uri": OAUTH_TOKEN_URL,
+        "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+        "client_x509_cert_url": "https://www.googleapis.com/robot/v1/metadata/x509/prw-linux-check%40prw-realistic-project-123456.iam.gserviceaccount.com",
+        "universe_domain": "googleapis.com"
+    }))
+    .unwrap();
+    assert!(
+        pretty.len() >= 2200,
+        "realistic GCP SA JSON should be ~2.4 KB, got {} bytes",
+        pretty.len()
+    );
+
+    let ks = KeyStore::new(ScriptStore(security.display().to_string()));
+    let saved = ks.save(&pretty).unwrap();
+    assert_eq!(
+        saved.client_email,
+        "prw-linux-check@prw-realistic-project-123456.iam.gserviceaccount.com"
+    );
+    let stored = fs::read_to_string(&store_file).unwrap();
+    assert!(
+        !stored.contains('\n'),
+        "stored JSON must be compacted to one line"
+    );
+
+    let loaded = ks.load().unwrap().expect("round-trip key loaded");
+    assert_eq!(loaded.client_email, saved.client_email);
+    assert_eq!(loaded.project_id, saved.project_id);
+    assert_eq!(loaded.private_key, saved.private_key);
+    assert!(sign_rs256_jwt(&loaded, COMPUTE_SCOPE, 1_798_000_000).is_ok());
+
+    let legacy_hex = pretty.as_bytes().iter().fold(String::new(), |mut out, b| {
+        let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{b:02x}"));
+        out
+    });
+    fs::write(&store_file, &legacy_hex).unwrap();
+    let legacy_loaded = ks.load().unwrap().expect("legacy hex entry decoded");
+    assert_eq!(legacy_loaded.client_email, saved.client_email);
+
+    ks.clear().unwrap();
+    assert!(ks.load().unwrap().is_none());
+    let _ = fs::remove_dir_all(&dir);
+}

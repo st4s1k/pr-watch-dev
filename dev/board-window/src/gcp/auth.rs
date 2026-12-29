@@ -6,7 +6,6 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
@@ -25,19 +24,18 @@ pub trait SecretStore: Send + Sync {
 
 pub struct SystemStore;
 
-impl SecretStore for SystemStore {
-    fn get(&self, service: &str, account: &str) -> Result<Option<String>, GcpError> {
-        let Some(program) = security_program() else {
-            return Err(GcpError::Keychain(
-                "OS keychain requires macOS /usr/bin/security".to_string(),
-            ));
-        };
-        let out = Command::new(&program)
+impl SystemStore {
+    pub fn get_with(
+        program: &str,
+        service: &str,
+        account: &str,
+    ) -> Result<Option<String>, GcpError> {
+        let out = Command::new(program)
             .args(["find-generic-password", "-s", service, "-a", account, "-w"])
             .stdin(Stdio::null())
             .output()?;
         if out.status.success() {
-            let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let value = decode_keychain_output(&String::from_utf8_lossy(&out.stdout));
             return Ok((!value.is_empty()).then_some(value));
         }
         let code = out.status.code().unwrap_or(1);
@@ -48,26 +46,28 @@ impl SecretStore for SystemStore {
         Err(GcpError::Keychain(first_line(&stderr)))
     }
 
-    fn put(&self, service: &str, account: &str, value: &str) -> Result<(), GcpError> {
-        let Some(program) = security_program() else {
-            return Err(GcpError::Keychain(
-                "OS keychain requires macOS /usr/bin/security".to_string(),
-            ));
-        };
+    pub fn put_with(
+        program: &str,
+        service: &str,
+        account: &str,
+        value: &str,
+    ) -> Result<(), GcpError> {
         check_keychain_arg("service", service)?;
         check_keychain_arg("account", account)?;
-        let hex = encode_hex(value.as_bytes());
-        let line = format!("add-generic-password -U -s {service} -a {account} -X {hex}\n");
-        let mut child = Command::new(&program)
-            .arg("-i")
-            .stdin(Stdio::piped())
+        let payload = compact_if_json(value);
+        let mut cmd = Command::new(program);
+        cmd.args(["add-generic-password", "-U", "-s", service, "-a", account]);
+        if payload.chars().any(char::is_control) {
+            let hex = encode_hex(payload.as_bytes());
+            cmd.args(["-X", &hex]);
+        } else {
+            cmd.args(["-w", &payload]);
+        }
+        let out = cmd
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .spawn()?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(line.as_bytes())?;
-        }
-        let out = child.wait_with_output()?;
+            .output()?;
         if out.status.success() {
             return Ok(());
         }
@@ -76,13 +76,8 @@ impl SecretStore for SystemStore {
         ))))
     }
 
-    fn delete(&self, service: &str, account: &str) -> Result<(), GcpError> {
-        let Some(program) = security_program() else {
-            return Err(GcpError::Keychain(
-                "OS keychain requires macOS /usr/bin/security".to_string(),
-            ));
-        };
-        let out = Command::new(&program)
+    pub fn delete_with(program: &str, service: &str, account: &str) -> Result<(), GcpError> {
+        let out = Command::new(program)
             .args(["delete-generic-password", "-s", service, "-a", account])
             .stdin(Stdio::null())
             .output()?;
@@ -92,6 +87,35 @@ impl SecretStore for SystemStore {
             return Ok(());
         }
         Err(GcpError::Keychain(first_line(&stderr)))
+    }
+}
+
+impl SecretStore for SystemStore {
+    fn get(&self, service: &str, account: &str) -> Result<Option<String>, GcpError> {
+        let Some(program) = security_program() else {
+            return Err(GcpError::Keychain(
+                "OS keychain requires macOS /usr/bin/security".to_string(),
+            ));
+        };
+        Self::get_with(&program, service, account)
+    }
+
+    fn put(&self, service: &str, account: &str, value: &str) -> Result<(), GcpError> {
+        let Some(program) = security_program() else {
+            return Err(GcpError::Keychain(
+                "OS keychain requires macOS /usr/bin/security".to_string(),
+            ));
+        };
+        Self::put_with(&program, service, account, value)
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<(), GcpError> {
+        let Some(program) = security_program() else {
+            return Err(GcpError::Keychain(
+                "OS keychain requires macOS /usr/bin/security".to_string(),
+            ));
+        };
+        Self::delete_with(&program, service, account)
     }
 }
 
@@ -120,6 +144,47 @@ fn check_keychain_arg(label: &str, value: &str) -> Result<(), GcpError> {
         )));
     }
     Ok(())
+}
+
+pub fn compact_if_json(value: &str) -> String {
+    let trimmed = value.trim();
+    serde_json::from_str::<serde_json::Value>(trimmed)
+        .and_then(|parsed| serde_json::to_string(&parsed))
+        .unwrap_or_else(|_| trimmed.to_string())
+}
+
+pub fn decode_keychain_output(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(decoded) = decode_hex_utf8(trimmed) {
+        if decoded.trim_start().starts_with('{') || decoded.contains('\n') {
+            return decoded;
+        }
+    }
+    trimmed.to_string()
+}
+
+fn decode_hex_utf8(text: &str) -> Option<String> {
+    if text.is_empty()
+        || !text.len().is_multiple_of(2)
+        || !text.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(text.len() / 2);
+    let (chunks, _) = text.as_bytes().as_chunks::<2>();
+    for &[hi, lo] in chunks {
+        bytes.push((hex_nibble(hi)? << 4) | hex_nibble(lo)?);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -200,8 +265,8 @@ impl<S: SecretStore> KeyStore<S> {
 
     pub fn save(&self, raw_json: &str) -> Result<ServiceAccountKey, GcpError> {
         let parsed = ServiceAccountKey::parse(raw_json)?;
-        self.store
-            .put(SERVICE_GCP_SA, ACCOUNT_GCP_SA, raw_json.trim())?;
+        let compact = compact_if_json(raw_json);
+        self.store.put(SERVICE_GCP_SA, ACCOUNT_GCP_SA, &compact)?;
         Ok(parsed)
     }
 
