@@ -514,9 +514,14 @@ pub fn read(
                 Some(Ok(Some(r)))
                     if !r.grooming && matches!(r.stage, StageName::Build | StageName::Check) =>
                 {
-                    (Some(r.item.as_str()), vec![])
+                    let batch: Vec<&str> = r.batch.iter().map(String::as_str).collect();
+                    (Some(r.item.as_str()), batch)
                 }
-                Some(Ok(Some(r))) if !r.grooming => (None, vec![r.item.as_str()]),
+                Some(Ok(Some(r))) if !r.grooming => {
+                    let mut batch = vec![r.item.as_str()];
+                    batch.extend(r.batch.iter().map(String::as_str));
+                    (None, batch)
+                }
                 _ => (None, vec![]),
             };
             for (n, rec) in tools_records {
@@ -524,6 +529,7 @@ pub fn read(
                     if let Ok(Some(r)) = rec {
                         if !r.grooming {
                             out.push(r.item.as_str());
+                            out.extend(r.batch.iter().map(String::as_str));
                         }
                     }
                 }
@@ -574,9 +580,11 @@ pub fn read(
                 .and_then(|r| r.ship.as_ref())
                 .filter(|s| !s.parked && s.push != StageState::Done);
             let shipping = shipping_flight_items(kept, &state, id);
+            let batched = standing_batch_items(kept, &state, name, runners);
             let mut others = excluded_for_lane(name, runners);
             others.extend(claims.iter().map(String::as_str));
             others.extend(shipping.iter().map(String::as_str));
+            others.extend(batched.iter().map(String::as_str));
             let mut listed = lane(
                 kept,
                 tools,
@@ -671,6 +679,50 @@ fn collect_shipping_titles(v: &serde_json::Value, out: &mut Vec<String>) {
     if let Some(behind) = v.get("behind") {
         collect_shipping_titles(behind, out);
     }
+}
+
+fn standing_batch_items(
+    kept: &mut Kept,
+    state: &Path,
+    name: &str,
+    runners: &[(&'static str, Result<Runner, Error>)],
+) -> Vec<String> {
+    let mut keys: Vec<&str> = vec![name];
+    for (key, _) in runners {
+        if LaneWorker::of_key(key).is_some_and(|b| b.row.1 == name) && !keys.contains(key) {
+            keys.push(key);
+        }
+    }
+    let lane_known = runners
+        .iter()
+        .any(|(key, _)| *key == name || LaneWorker::of_key(key).is_some_and(|b| b.row.1 == name));
+    let mut out = Vec::new();
+    for key in keys {
+        let active = !lane_known
+            || runners
+                .iter()
+                .find(|(k, _)| *k == key)
+                .and_then(|(_, r)| r.as_ref().ok())
+                .is_some_and(|r| r.running || r.building.is_some() || shipping_title(r).is_some());
+        if !active {
+            continue;
+        }
+        for file in [
+            crate::standing::Standing::worker_file(key),
+            crate::standing::Standing::ship_file(key),
+        ] {
+            let Some(text) = kept.read(&state.join(file)) else {
+                continue;
+            };
+            let Some(s) = crate::standing::Standing::parse(&text) else {
+                continue;
+            };
+            if s.stop.is_none() && s.stage != crate::standing::Stage::Idle && s.batch.len() > 1 {
+                out.extend(s.batch.into_iter().filter(|t| !t.trim().is_empty()));
+            }
+        }
+    }
+    out
 }
 
 fn shipping_flight_items(kept: &mut Kept, state: &Path, folder: &str) -> Vec<String> {

@@ -96,9 +96,18 @@ impl QueueCard {
             .any(|title| crate::reader::queue::matches_in_flight(title, &x.title))
     }
 
+    pub fn waiting_rows<'a>(snap: &Snapshot, l: &'a Lane) -> Vec<&'a QueueRow> {
+        let batch = Self::batch_titles(snap, l);
+        l.queue
+            .rows
+            .iter()
+            .filter(|x| !x.building && !Self::in_active_batch(x, &batch))
+            .collect()
+    }
+
     pub fn show(ui: &mut Ui, b: &mut Board, l: &Lane) {
         let key = format!("{} QUEUE", l.title);
-        let next = QueueRow::by_needs(l.queue.rows.iter().filter(|x| !x.building).collect());
+        let next = QueueRow::by_needs(Self::waiting_rows(&b.snap, l));
         let mut facts = vec![fact(next.len(), "waiting", Tone::Plain)];
         for level in [Priority::Urgent, Priority::High] {
             let count = next.iter().filter(|x| x.priority == level).count();
@@ -118,13 +127,11 @@ impl QueueCard {
         let left_out = held.left_out(l.key, &ids);
         let here_why = held.here_why(l.key).to_string();
         let first = Self::gate_row(&next);
-        let batch = Self::batch_titles(&b.snap, l);
         let home = std::env::var("HOME").unwrap_or_default();
         let rows = next
             .iter()
             .enumerate()
             .map(|(i, x)| {
-                let in_batch = Self::in_active_batch(x, &batch);
                 let builds = Some(i) == first && yours != Some(i) && wait.is_some();
                 let count = x.parts.as_ref().map_or(String::new(), |p| p.words(false).0);
                 let note = [count, x.picture_words().to_string(), x.after_note(&next)]
@@ -162,10 +169,7 @@ impl QueueCard {
                     Links::named("Its spec", Links::file(&x.spec))
                 };
                 let (discuss, picture_url) = LaneCmd::queue_discuss(x, Path::new(&home));
-                let mut more = Self::queued(x, Path::new(&home));
-                if in_batch {
-                    more.insert(0, "Building in active batch.".to_string());
-                }
+                let more = Self::queued(x, Path::new(&home));
                 Row {
                     cells: vec![
                         (i + 1).to_string(),
@@ -195,7 +199,6 @@ impl QueueCard {
                     note,
                     warn: !x.picture.is_empty(),
                     building: x.building,
-                    in_batch,
                     priority: x.priority,
                     priority_by: x.priority_by.clone(),
                     lifter: x.lifted_by.clone(),

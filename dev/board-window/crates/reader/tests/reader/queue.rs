@@ -350,3 +350,123 @@ fn non_tools_lanes_exclude_workers_shipping_and_claims_from_queue_rows() {
     assert_eq!(counts("testfix"), (4, 2));
     assert_eq!(counts("refactor"), (5, 1));
 }
+
+#[test]
+fn hail_mary_batch_excludes_all_five_items_from_waiting_queue_rows() {
+    use crate::common::{at, Tools};
+    use prw_dev_reader::reader::building::{Building, Session};
+    use prw_dev_reader::reader::flight::By;
+    use prw_dev_reader::reader::itemcosts::Costs;
+    use prw_dev_reader::reader::queue::{self, Prices};
+    use prw_dev_reader::reader::sessions::Cost;
+    use prw_dev_reader::reader::stages::StageName;
+    use prw_dev_reader::reader::tools::Record;
+    use prw_dev_reader::reader::Kept;
+    use prw_dev_reader::standing::{Stage as StandingStage, Standing};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    let t = Tools::new("hail-mary-batch-queue");
+    for n in 1..=7 {
+        t.item(
+            "tools",
+            &format!("tool-{n}"),
+            json!({"title": format!("Tool item {n}."), "size": "S", "kind": "bug", "priority": "high"}),
+        );
+        t.item(
+            "bugs",
+            &format!("bug-{n}"),
+            json!({"title": format!("Bug item {n}."), "size": "S", "kind": "bug", "priority": "high"}),
+        );
+    }
+
+    let tools_batch: Vec<String> = (1..=5).map(|n| format!("Tool item {n}")).collect();
+    let tools_records = vec![(
+        1,
+        Ok(Some(Record {
+            item: "Tool item 1".into(),
+            size: None,
+            kind: None,
+            by: By::Runner,
+            stage: StageName::Build,
+            since: None,
+            note: String::new(),
+            at: BTreeMap::new(),
+            held: BTreeMap::new(),
+            failed: None,
+            branch: "tools/tool-1".into(),
+            hail_mary: true,
+            batch: tools_batch,
+            grooming: false,
+        })),
+    )];
+
+    let mut bugs_standing = Standing::new("bugs", "bugs", StandingStage::Build, 100);
+    bugs_standing.item = "Bug item 1".into();
+    bugs_standing.hail_mary = true;
+    bugs_standing.batch = (1..=5).map(|n| format!("Bug item {n}")).collect();
+    t.file(
+        "state/standing-bugs.json",
+        &serde_json::to_string(&bugs_standing).unwrap(),
+    );
+
+    let bugs_runner = Runner {
+        running: true,
+        state: State::Building,
+        paused: None,
+        stopped: None,
+        bugs_wait: 0,
+        building: Some(Building {
+            item: "Bug item 1.".into(),
+            minutes: 2,
+            seconds: 120,
+            ran: 2,
+            stage: Session::Build,
+            label: "build".into(),
+            pid: "1".into(),
+            cost: Ok(Cost::Units(0.1)),
+            note: String::new(),
+        }),
+        ship: None,
+        mac_held: String::new(),
+        wait_for: String::new(),
+        release_suite: false,
+    };
+    let runners: Vec<(&'static str, Result<Runner, Error>)> = vec![("bugs", Ok(bugs_runner))];
+    let prices = Prices {
+        built: &[],
+        items: &Costs::default(),
+        usual: &[],
+        unit: None,
+        tools_ran: None,
+        tools_spent: None,
+        settings: None,
+        log: &[],
+    };
+    let all = queue::read(
+        &mut Kept::default(),
+        t.path(),
+        &runners,
+        &tools_records,
+        &prices,
+        at("2026-10-30 12:00"),
+    );
+
+    let waiting = |key: &str| -> Vec<String> {
+        all.iter()
+            .find(|(k, _)| *k == key)
+            .unwrap()
+            .1
+            .rows
+            .iter()
+            .filter(|r| !r.building)
+            .map(|r| r.title.clone())
+            .collect()
+    };
+    let excluded = |key: &str| all.iter().find(|(k, _)| *k == key).unwrap().1.excluded;
+
+    assert_eq!(waiting("tools"), vec!["Tool item 6", "Tool item 7"]);
+    assert_eq!(excluded("tools"), 4);
+    assert_eq!(waiting("bugs"), vec!["Bug item 6", "Bug item 7"]);
+    assert_eq!(excluded("bugs"), 4);
+}

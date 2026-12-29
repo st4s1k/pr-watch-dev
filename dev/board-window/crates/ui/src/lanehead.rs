@@ -2,6 +2,7 @@ use crate::cards::Head;
 use crate::gatewords::GateWords;
 use crate::parts::{fact, Fact};
 use crate::prioritypill::PriorityPill;
+use crate::queuecard::QueueCard;
 use crate::reader::estimate::{CostUnit, Estimate, SourceTotal};
 use crate::reader::flight::{Flight, InFlight};
 use crate::reader::items::Priority;
@@ -122,12 +123,15 @@ impl LaneHead {
         facts
     }
 
-    fn lane_counts(l: &Lane) -> Counts {
-        let waiting = || l.queue.rows.iter().filter(|x| !x.building);
-        let blocked: Vec<&QueueRow> = waiting().filter(|x| x.held()).collect();
+    fn lane_counts(l: &Lane, snap: &Snapshot) -> Counts {
+        let waiting = QueueCard::waiting_rows(snap, l);
+        let blocked: Vec<&QueueRow> = waiting.iter().copied().filter(|x| x.held()).collect();
         Counts {
-            waiting: waiting().count(),
-            urgent: waiting().filter(|x| x.priority == Priority::Urgent).count(),
+            waiting: waiting.len(),
+            urgent: waiting
+                .iter()
+                .filter(|x| x.priority == Priority::Urgent)
+                .count(),
             done: l.done.as_ref().ok().map(Vec::len),
             parked: l.parked.rows.len(),
             blocked: blocked.len(),
@@ -260,19 +264,23 @@ impl LaneHead {
     }
 
     pub fn done_total(lanes: &[Lane]) -> Option<usize> {
-        lanes.iter().map(|l| Self::lane_counts(l).done).sum()
+        lanes
+            .iter()
+            .map(|l| l.done.as_ref().ok().map(Vec::len))
+            .sum()
     }
 
     pub fn totals(lanes: &[Lane], snap: &Snapshot) -> Vec<Fact> {
-        let each: Vec<_> = lanes.iter().map(Self::lane_counts).collect();
+        let each: Vec<_> = lanes.iter().map(|l| Self::lane_counts(l, snap)).collect();
         let in_flight_urgent = lanes
             .iter()
             .filter(|l| Self::item(l).is_some_and(|f| f.priority == Priority::Urgent))
             .count();
-        let blocked_rows = lanes
+        let waiting_rows: Vec<&QueueRow> = lanes
             .iter()
-            .flat_map(|l| l.queue.rows.iter())
-            .filter(|x| !x.building && x.held());
+            .flat_map(|l| QueueCard::waiting_rows(snap, l))
+            .collect();
+        let blocked_rows = waiting_rows.iter().copied().filter(|x| x.held());
         let counts = Self::counts(&Counts {
             waiting: each.iter().map(|c| c.waiting).sum(),
             urgent: each.iter().map(|c| c.urgent).sum::<usize>() + in_flight_urgent,
@@ -282,10 +290,7 @@ impl LaneHead {
             blocked_tip: Self::blocked_tip(blocked_rows),
             later: each.iter().map(|c| c.later).sum(),
         });
-        let rows: Vec<QueueRow> = lanes
-            .iter()
-            .flat_map(|l| l.queue.rows.iter().cloned())
-            .collect();
+        let rows: Vec<QueueRow> = waiting_rows.into_iter().cloned().collect();
         Self::with_totals(counts, &rows, snap)
     }
 
@@ -342,7 +347,15 @@ impl LaneHead {
                 .filter(|_| Self::idle_tag(l).as_deref() == Some(words.as_str()))
                 .filter(|full| *full != words)
         });
-        let facts = Self::with_totals(Self::counts(&Self::lane_counts(l)), &l.queue.rows, snap);
+        let waiting_owned: Vec<QueueRow> = QueueCard::waiting_rows(snap, l)
+            .into_iter()
+            .cloned()
+            .collect();
+        let facts = Self::with_totals(
+            Self::counts(&Self::lane_counts(l, snap)),
+            &waiting_owned,
+            snap,
+        );
         let urgent_flight = Self::item(l)
             .map(|f| f.priority)
             .filter(|p| *p == Priority::Urgent);
