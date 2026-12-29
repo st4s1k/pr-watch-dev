@@ -596,6 +596,12 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
         script.contains("cargo clippy --target x86_64-pc-windows-msvc --lib --bins -- -D warnings")
     );
     assert!(script.contains(&format!("exit {PROVISIONING_EXIT}")));
+    assert!(!script.contains("archive"));
+    assert!(script.contains(
+        "git clone -q --shared --no-checkout /var/lib/prw-check/pr-watch.git /var/lib/prw-check/work/1234567"
+    ));
+    assert!(script
+        .contains("git -C /var/lib/prw-check/work/1234567 checkout -q --detach 1234567890abcdef"));
 
     let remote_script = RemoteCargo::remote_script(
         RepoKind::App,
@@ -608,6 +614,14 @@ fn gcp_check_and_remote_cargo_scripts_set_stubs_shipped_clippy_and_exit_trap() {
     ));
     assert!(remote_script.contains("CC_x86_64_pc_windows_msvc=/usr/bin/true"));
     assert!(remote_script.contains("/var/lib/prw-check/stubs"));
+    assert!(!remote_script.contains("archive"));
+    assert!(remote_script.contains(
+        "git clone -q --shared --no-checkout /var/lib/prw-check/pr-watch.git /var/lib/prw-check/work/rc-1234567"
+    ));
+    assert!(remote_script.contains(
+        "git -C /var/lib/prw-check/work/rc-1234567 checkout -q --detach 1234567890abcdef"
+    ));
+    assert!(remote_script.contains("git apply --allow-empty -"));
 
     let dir = temp_dir("provisioning-exit");
     let cfg = GcpVmConfig {

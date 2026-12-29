@@ -9,8 +9,9 @@ use crate::control::start::STOPPED;
 use crate::control::stop::StopAll;
 use crate::gcp::auth::{SystemStore, TokenCache};
 use crate::gcp::client::{
-    stubs_setup_snippet, ComputeClient, GcpClient, ReqwestGceHttp, REMOTE_HEARTBEAT,
-    REMOTE_REPO_APP, REMOTE_REPO_DEV, REMOTE_ROOT, REMOTE_STUBS_DIR, REMOTE_TARGET_DIR,
+    checkout_snippet, stubs_setup_snippet, ComputeClient, GcpClient, ReqwestGceHttp,
+    REMOTE_HEARTBEAT, REMOTE_REPO_APP, REMOTE_REPO_DEV, REMOTE_ROOT, REMOTE_STUBS_DIR,
+    REMOTE_TARGET_DIR,
 };
 use crate::gcp::config::GcpVmConfig;
 use crate::gcp::spend::SpendGuard;
@@ -101,8 +102,8 @@ impl GcpCi {
                 "if ! cargo fmt --version >/dev/null 2>&1 || ! cargo clippy --version >/dev/null 2>&1 || ! cargo nextest --version >/dev/null 2>&1; then echo 'GCP VM toolchain still provisioning' >&2; exit {PROVISIONING_EXIT}; fi"
             ),
             stubs_setup_snippet(),
-            format!("rm -rf {work_dir} && mkdir -p {work_dir}"),
-            format!("git --git-dir={remote_repo} archive {sha} | tar -x -C {work_dir}"),
+            format!("rm -rf {work_dir} && mkdir -p {REMOTE_ROOT}/work"),
+            checkout_snippet(remote_repo, &work_dir, sha),
             format!("cd {work_dir}"),
             format!("export CARGO_TARGET_DIR={REMOTE_TARGET_DIR}"),
             "export CARGO_INCREMENTAL=0".to_string(),

@@ -1,8 +1,9 @@
 use crate::cmds::devhome::DevHome;
 use crate::gcp::auth::{SystemStore, TokenCache};
 use crate::gcp::client::{
-    stubs_setup_snippet, ComputeClient, GcpClient, ReqwestGceHttp, REMOTE_HEARTBEAT,
-    REMOTE_REPO_APP, REMOTE_REPO_DEV, REMOTE_ROOT, REMOTE_STUBS_DIR, REMOTE_TARGET_DIR,
+    checkout_snippet, stubs_setup_snippet, ComputeClient, GcpClient, ReqwestGceHttp,
+    REMOTE_HEARTBEAT, REMOTE_REPO_APP, REMOTE_REPO_DEV, REMOTE_ROOT, REMOTE_STUBS_DIR,
+    REMOTE_TARGET_DIR,
 };
 use crate::gcp::config::GcpVmConfig;
 use crate::gcp::spend::SpendGuard;
@@ -57,13 +58,14 @@ impl RemoteCargo {
             "true"
         };
         let stubs = stubs_setup_snippet();
+        let checkout = checkout_snippet(remote_repo, &work_dir, sha);
         format!(
             "set -euo pipefail\n\
              touch {REMOTE_HEARTBEAT}\n\
              trap 'touch {REMOTE_HEARTBEAT}; rm -rf {work_dir}' EXIT\n\
              {stubs}\n\
-             rm -rf {work_dir} && mkdir -p {work_dir}\n\
-             git --git-dir={remote_repo} archive {sha} | tar -x -C {work_dir}\n\
+             rm -rf {work_dir} && mkdir -p {REMOTE_ROOT}/work\n\
+             {checkout}\n\
              cd {work_dir}\n\
              {apply_patch}\n\
              export PATH=\"$HOME/.cargo/bin:{REMOTE_STUBS_DIR}:$PATH\"\n\

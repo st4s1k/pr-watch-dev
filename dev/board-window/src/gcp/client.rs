@@ -27,6 +27,12 @@ pub fn stubs_setup_snippet() -> String {
          if [ ! -x {REMOTE_STUBS_DIR}/agy ]; then printf '#!/bin/sh\\necho \"stub\"\\nexit 0\\n' > {REMOTE_STUBS_DIR}/agy && chmod +x {REMOTE_STUBS_DIR}/agy; fi"
     )
 }
+
+pub fn checkout_snippet(bare_repo: &str, dest_dir: &str, sha: &str) -> String {
+    format!(
+        "git clone -q --shared --no-checkout {bare_repo} {dest_dir} && git -C {dest_dir} checkout -q --detach {sha}"
+    )
+}
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub trait GceHttp: Send + Sync {
