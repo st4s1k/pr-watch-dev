@@ -455,7 +455,23 @@ fn main_moved_with_devboard_rust_runs_its_free_steps() {
         shipkit::push_and_note(&mut w, "tools", "item", None).as_deref(),
         Some("item'")
     );
-    assert_eq!(w.steps_of("cargo"), ["cargo quick dev/board-window item'"]);
+    assert_eq!(
+        w.steps_of("cargo"),
+        [
+            "cargo quick dev/board-window item'",
+            "cargo rest dev/board-window item'",
+        ]
+    );
+
+    let mut wide = moved(&["dev/board-window/src/lib.rs"]);
+    assert_eq!(
+        shipkit::push_and_note(&mut wide, "tools", "item", None).as_deref(),
+        Some("item'")
+    );
+    assert_eq!(
+        wide.steps_of("cargo"),
+        ["cargo quick dev/board-window item'"]
+    );
 }
 
 fn moved_over(main_gained: &str, own: &[&str]) -> Kit {
@@ -507,7 +523,7 @@ fn a_replayed_build_is_checked_again_only_where_the_new_code_and_its_own_meet() 
         ReplayCase {
             main_gained: "crates/ui/src/a.rs",
             own: &["dev/board-window/src/x.rs"],
-            expected: Some("cargo quick dev/board-window item'"),
+            expected: Some("cargo full dev/board-window item'"),
         },
         ReplayCase {
             main_gained: "crates/window/src/a.rs",
@@ -517,22 +533,22 @@ fn a_replayed_build_is_checked_again_only_where_the_new_code_and_its_own_meet() 
         ReplayCase {
             main_gained: "Cargo.toml",
             own: &["dev/board-window/src/x.rs"],
-            expected: Some("cargo quick dev/board-window item'"),
+            expected: Some("cargo full dev/board-window item'"),
         },
         ReplayCase {
             main_gained: "crates/codeguard/tests/code.rs",
             own: &["dev/board-window/src/x.rs"],
-            expected: Some("cargo quick dev/board-window item'"),
+            expected: Some("cargo full dev/board-window item'"),
         },
         ReplayCase {
             main_gained: "crates/codeguard/tests/rules.rs",
             own: &["dev/board-window/src/x.rs"],
-            expected: Some("cargo quick dev/board-window item'"),
+            expected: Some("cargo full dev/board-window item'"),
         },
         ReplayCase {
             main_gained: ".github/workflows/linux-check.yml",
             own: &["dev/board-window/src/x.rs"],
-            expected: Some("cargo quick dev/board-window item'"),
+            expected: Some("cargo full dev/board-window item'"),
         },
         ReplayCase {
             main_gained: ".github/actions/kept-build/action.yml",
@@ -542,12 +558,12 @@ fn a_replayed_build_is_checked_again_only_where_the_new_code_and_its_own_meet() 
         ReplayCase {
             main_gained: "crates/ui/assets/fonts/a.ttf",
             own: &["dev/board-window/src/x.rs"],
-            expected: Some("cargo quick dev/board-window item'"),
+            expected: Some("cargo full dev/board-window item'"),
         },
         ReplayCase {
             main_gained: "dev/board-window/fixtures/a.json",
             own: &["dev/board-window/src/x.rs"],
-            expected: Some("cargo quick dev/board-window item'"),
+            expected: Some("cargo full dev/board-window item'"),
         },
         ReplayCase {
             main_gained: "crates/prw/src/b.rs",
@@ -3157,4 +3173,211 @@ fn replayed_cloud_checked_macos_commit_uses_linux_ci_without_mac_quick_slot() {
         down.steps_of("cargo"),
         ["cargo fmt item'", "cargo full item'"]
     );
+}
+
+#[test]
+fn large_harness_quick_and_rest_are_disjoint_and_equal_all() {
+    use prw_dev::ship::cargo::{Cargo, Checks};
+    use prw_dev::ship::steps::Steps;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("push-large-harness-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let (cargo, calls) = (dir.join("cargo"), dir.join("calls"));
+    let meta = json!({
+        "workspace_root": dir.display().to_string(),
+        "packages": [
+            {
+                "name": "prw-window",
+                "manifest_path": dir.join("crates/window/Cargo.toml").display().to_string(),
+                "features": {"dev": ["dep:prw-dev"]},
+                "dependencies": []
+            },
+            {
+                "name": "prw-app",
+                "manifest_path": dir.join("crates/app/Cargo.toml").display().to_string(),
+                "features": {"dev": ["dep:prw-dev"]},
+                "dependencies": [{"name": "prw-window", "kind": null, "source": null}]
+            },
+            {
+                "name": "ticket-workflow",
+                "manifest_path": dir.join("crates/ticket-workflow/Cargo.toml").display().to_string(),
+                "features": {},
+                "dependencies": []
+            },
+            {
+                "name": "prw-ui",
+                "manifest_path": dir.join("crates/ui/Cargo.toml").display().to_string(),
+                "features": {},
+                "dependencies": []
+            },
+            {
+                "name": "codeguard",
+                "manifest_path": dir.join("crates/codeguard/Cargo.toml").display().to_string(),
+                "features": {},
+                "dependencies": []
+            }
+        ]
+    });
+    fs::write(dir.join("meta.json"), meta.to_string()).unwrap();
+    fs::write(
+        &cargo,
+        "#!/bin/sh\nif [ \"$1\" = metadata ]; then cat \"${0%/*}/meta.json\"; exit 0; fi\necho \"$*\" >> \"${0%/*}/calls\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let old_cargo = std::env::var_os("CARGO");
+    std::env::set_var("CARGO", &cargo);
+    let run_steps = |steps: Steps, files: &[&str]| -> Vec<String> {
+        fs::write(&calls, "").unwrap();
+        let files: Vec<String> = files.iter().map(ToString::to_string).collect();
+        let checks = Checks::of(&files);
+        let bad = Cargo {
+            root: &dir,
+            log: &dir.join("cargo.log"),
+            program: &cargo,
+        }
+        .run_only(steps, &checks, &mut |run| run(), &mut |_| {});
+        assert!(bad.is_empty(), "{bad:?}");
+        fs::read_to_string(&calls)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    };
+
+    let board_test = &["dev/board-window/tests/push.rs"];
+    let bq = run_steps(Steps::Quick, board_test);
+    let br = run_steps(Steps::Rest, board_test);
+    let ba = run_steps(Steps::All, board_test);
+    assert!(
+        bq.iter().any(|c| c
+            == "nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -E test(/^push::/)"),
+        "{bq:?}"
+    );
+    assert_eq!(
+        br,
+        ["nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -E not (test(/^push::/))"]
+    );
+    assert_eq!([bq.clone(), br.clone()].concat(), ba);
+
+    let board_src = &["dev/board-window/src/ship/cargo.rs"];
+    let bsq = run_steps(Steps::Quick, board_src);
+    let bsr = run_steps(Steps::Rest, board_src);
+    let bsa = run_steps(Steps::All, board_src);
+    assert!(
+        bsq.iter().any(|c| c
+            == "nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -E (kind(lib) | kind(bin) | test(/^cargo::/) | test(/^ship::/))"),
+        "{bsq:?}"
+    );
+    assert_eq!(
+        bsr,
+        ["nextest run --no-fail-fast --no-tests=pass --manifest-path dev/board-window/Cargo.toml -E not (kind(lib) | kind(bin) | test(/^cargo::/) | test(/^ship::/))"]
+    );
+    assert_eq!([bsq.clone(), bsr.clone()].concat(), bsa);
+
+    for wide in [
+        "dev/board-window/Cargo.toml",
+        "dev/board-window/.config/nextest.toml",
+        "dev/board-window/src/lib.rs",
+        "dev/board-window/src/main.rs",
+        "dev/board-window/tests/all.rs",
+        "dev/board-window/tests/common/shipkit.rs",
+    ] {
+        let wq = run_steps(Steps::Quick, &[wide]);
+        let wr = run_steps(Steps::Rest, &[wide]);
+        assert!(
+            wq.iter()
+                .any(|c| c
+                    == "nextest run --no-fail-fast --manifest-path dev/board-window/Cargo.toml"),
+            "{wide}: {wq:?}"
+        );
+        assert!(wr.is_empty(), "{wide}: {wr:?}");
+    }
+
+    let win_test = &["crates/window/tests/chat.rs"];
+    let wq = run_steps(Steps::Quick, win_test);
+    let wr = run_steps(Steps::Rest, win_test);
+    let wa = run_steps(Steps::All, win_test);
+    assert!(
+        wq.iter().any(|c| c
+            == "nextest run --no-fail-fast --no-tests=pass -p prw-window -E package(=prw-window) & test(/^chat::/)"),
+        "{wq:?}"
+    );
+    assert!(
+        wr.iter().any(|c| c
+            == "nextest run --no-fail-fast --no-tests=pass -p prw-app -p prw-window -E (rdeps(=prw-window)) & not package(=codeguard) & not (package(=prw-window) & test(/^chat::/))"),
+        "{wr:?}"
+    );
+    assert_eq!([wq.clone(), wr.clone()].concat(), wa);
+
+    let win_src = &["crates/window/src/chat.rs"];
+    let wsq = run_steps(Steps::Quick, win_src);
+    let wsr = run_steps(Steps::Rest, win_src);
+    let wsa = run_steps(Steps::All, win_src);
+    assert!(
+        wsq.iter().any(|c| c
+            == "nextest run --no-fail-fast --no-tests=pass -p prw-window -E package(=prw-window) & (kind(lib) | kind(bin) | test(/^chat::/))"),
+        "{wsq:?}"
+    );
+    assert!(
+        wsr.iter().any(|c| c
+            == "nextest run --no-fail-fast --no-tests=pass -p prw-app -p prw-window -E (rdeps(=prw-window)) & not package(=codeguard) & not (package(=prw-window) & (kind(lib) | kind(bin) | test(/^chat::/)))"),
+        "{wsr:?}"
+    );
+    assert_eq!([wsq.clone(), wsr.clone()].concat(), wsa);
+
+    let tw_test = &["crates/ticket-workflow/tests/testsuite/sessions.rs"];
+    let twq = run_steps(Steps::Quick, tw_test);
+    let twr = run_steps(Steps::Rest, tw_test);
+    let twa = run_steps(Steps::All, tw_test);
+    assert!(
+        twq.iter().any(|c| c
+            == "nextest run --no-fail-fast --no-tests=pass -p ticket-workflow -E package(=ticket-workflow) & test(/^sessions::/)"),
+        "{twq:?}"
+    );
+    assert!(
+        twr.iter().any(|c| c
+            == "nextest run --no-fail-fast --no-tests=pass -p ticket-workflow -E (rdeps(=ticket-workflow)) & not package(=codeguard) & not (package(=ticket-workflow) & test(/^sessions::/))"),
+        "{twr:?}"
+    );
+    assert_eq!([twq.clone(), twr.clone()].concat(), twa);
+
+    for small in [
+        "dev/cargo-slot/src/wrapper.rs",
+        "dev/ticketboard/crates/ticketboard/src/pace.rs",
+    ] {
+        let dir_name = small.rsplit_once("/src/").unwrap().0;
+        let sq = run_steps(Steps::Quick, &[small]);
+        let sr = run_steps(Steps::Rest, &[small]);
+        assert!(
+            sq.iter().any(|c| c
+                == &format!("nextest run --no-fail-fast --manifest-path {dir_name}/Cargo.toml")),
+            "{small}: {sq:?}"
+        );
+        assert!(sr.is_empty(), "{small}: {sr:?}");
+    }
+
+    let small_ws = &["crates/ui/src/kit.rs"];
+    let uiq = run_steps(Steps::Quick, small_ws);
+    let uir = run_steps(Steps::Rest, small_ws);
+    assert!(
+        uiq.iter().any(
+            |c| c == "nextest run --no-fail-fast --no-tests=pass -p prw-ui -E package(=prw-ui)"
+        ),
+        "{uiq:?}"
+    );
+    assert!(
+        uir.iter().any(|c| c
+            == "nextest run --no-fail-fast --no-tests=pass -p prw-ui -E (rdeps(=prw-ui)) & not package(=codeguard)"),
+        "{uir:?}"
+    );
+
+    match old_cargo {
+        Some(v) => std::env::set_var("CARGO", v),
+        None => std::env::remove_var("CARGO"),
+    }
 }

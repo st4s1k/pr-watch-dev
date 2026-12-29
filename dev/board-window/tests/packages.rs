@@ -29,7 +29,7 @@ fn new_dev_packages_are_found() {
         )
     );
     assert_eq!(
-        found.app_test(&[]).join(" "),
+        found.app_test(&[], &BTreeMap::new()).join(" "),
         "nextest run --no-fail-fast -E not package(=codeguard)"
     );
 }
@@ -52,11 +52,14 @@ fn app_tests_run_only_for_the_changed_crates_and_what_uses_them() {
         package("prw-chat", "crates/features/chat"),
     ]});
     let found = Packages::of(&metadata.to_string()).unwrap();
-    let narrow = found.app_test(&touched(&[
-        "crates/ui/src/lib.rs",
-        "crates/features/chat/Cargo.toml",
-        "docs/a.md",
-    ]));
+    let narrow = found.app_test(
+        &touched(&[
+            "crates/ui/src/lib.rs",
+            "crates/features/chat/Cargo.toml",
+            "docs/a.md",
+        ]),
+        &BTreeMap::new(),
+    );
     assert!(
         narrow.contains(&"--no-tests=pass".to_string()),
         "{narrow:?}"
@@ -83,7 +86,7 @@ fn app_tests_run_only_for_the_changed_crates_and_what_uses_them() {
         &["crates/gone/src/lib.rs"][..],
         &["rust/a.rs"][..],
     ] {
-        let args = found.app_test(&touched(wide));
+        let args = found.app_test(&touched(wide), &BTreeMap::new());
         assert!(!args.iter().any(|arg| arg == "-p"), "{args:?}");
         assert!(args.last().unwrap().starts_with("not "), "{args:?}");
     }
@@ -131,7 +134,7 @@ fn app_test_narrows_compilation_to_transitive_reverse_deps_excluding_codeguard()
     });
     let found = Packages::of(&metadata.to_string()).unwrap();
 
-    let args = found.app_test(&touched(&["crates/core/src/lib.rs"]));
+    let args = found.app_test(&touched(&["crates/core/src/lib.rs"]), &BTreeMap::new());
     let e_pos = args.iter().position(|arg| arg == "-E").unwrap();
     let p_flags: Vec<&str> = args[..e_pos]
         .windows(2)
@@ -154,7 +157,7 @@ fn app_test_narrows_compilation_to_transitive_reverse_deps_excluding_codeguard()
         "(rdeps(=prw-core)) & not package(=codeguard)"
     );
 
-    let leaf = found.app_test(&touched(&["crates/unrelated/src/lib.rs"]));
+    let leaf = found.app_test(&touched(&["crates/unrelated/src/lib.rs"]), &BTreeMap::new());
     assert_eq!(
         leaf,
         [
@@ -170,7 +173,7 @@ fn app_test_narrows_compilation_to_transitive_reverse_deps_excluding_codeguard()
     );
 
     assert_eq!(
-        found.app_test(&[]),
+        found.app_test(&[], &BTreeMap::new()),
         [
             "nextest",
             "run",
@@ -351,15 +354,13 @@ fn touched_test_maps_changed_crates_and_skills_and_skips_wide_and_codeguard() {
     ]});
     let found = Packages::of(&metadata.to_string()).unwrap();
 
+    let direct_checks = checks(&[
+        "crates/features/pr/src/lib.rs",
+        "crates/ui/src/kit.rs",
+        "crates/codeguard/tests/code.rs",
+    ]);
     let direct = found
-        .touched_test(
-            &touched(&[
-                "crates/features/pr/src/lib.rs",
-                "crates/ui/src/kit.rs",
-                "crates/codeguard/tests/code.rs",
-            ]),
-            false,
-        )
+        .touched_test(&direct_checks.touched, false, &direct_checks.scopes)
         .expect("direct touched crates");
     assert_eq!(
         direct,
@@ -383,7 +384,11 @@ fn touched_test_maps_changed_crates_and_skills_and_skips_wide_and_codeguard() {
         "{skills_only:?}"
     );
     assert_eq!(
-        found.touched_test(&skills_only.touched, skills_only.skills.is_changed()),
+        found.touched_test(
+            &skills_only.touched,
+            skills_only.skills.is_changed(),
+            &skills_only.scopes,
+        ),
         Some(vec![
             "nextest".into(),
             "run".into(),
@@ -404,6 +409,7 @@ fn touched_test_maps_changed_crates_and_skills_and_skips_wide_and_codeguard() {
         found.touched_test(
             &both_guard_and_skills.touched,
             both_guard_and_skills.skills.is_changed(),
+            &both_guard_and_skills.scopes,
         ),
         Some(vec![
             "nextest".into(),
@@ -417,15 +423,279 @@ fn touched_test_maps_changed_crates_and_skills_and_skips_wide_and_codeguard() {
         ])
     );
 
-    assert_eq!(found.touched_test(&[], false), None);
-    assert_eq!(found.touched_test(&touched(&["Cargo.lock"]), false), None);
+    assert_eq!(found.touched_test(&[], false, &BTreeMap::new()), None);
+    let lock = checks(&["Cargo.lock"]);
+    assert_eq!(found.touched_test(&lock.touched, false, &lock.scopes), None);
+    let guard = checks(&["crates/codeguard/tests/code.rs"]);
     assert_eq!(
-        found.touched_test(&touched(&["crates/codeguard/tests/code.rs"]), false),
+        found.touched_test(&guard.touched, false, &guard.scopes),
         None
     );
     let every = Checks::of_changed(None);
     assert_eq!(
-        found.touched_test(&every.touched, every.skills.is_changed()),
+        found.touched_test(&every.touched, every.skills.is_changed(), &every.scopes),
         None
+    );
+}
+
+#[test]
+fn checks_extracts_src_stems_and_test_modules_and_marks_crate_wide_files() {
+    let board_test = checks(&["dev/board-window/tests/push.rs"]);
+    assert_eq!(
+        board_test.large_quick_filter("dev/board-window").as_deref(),
+        Some("test(/^push::/)")
+    );
+
+    let board_sub = checks(&["dev/board-window/tests/ship/cargo.rs"]);
+    assert_eq!(
+        board_sub.large_quick_filter("dev/board-window").as_deref(),
+        Some("test(/^ship::/)")
+    );
+
+    let board_src = checks(&["dev/board-window/src/ship/cargo.rs"]);
+    assert_eq!(
+        board_src.large_quick_filter("dev/board-window").as_deref(),
+        Some("kind(lib) | kind(bin) | test(/^cargo::/) | test(/^ship::/)")
+    );
+
+    let board_mod = checks(&["dev/board-window/src/tray/mod.rs"]);
+    assert_eq!(
+        board_mod.large_quick_filter("dev/board-window").as_deref(),
+        Some("kind(lib) | kind(bin) | test(/^tray::/)")
+    );
+
+    let board_nested = checks(&["dev/board-window/src/cmds/devsetup/mod.rs"]);
+    assert_eq!(
+        board_nested
+            .large_quick_filter("dev/board-window")
+            .as_deref(),
+        Some("kind(lib) | kind(bin) | test(/^cmds::/) | test(/^devsetup::/)")
+    );
+
+    let board_bin = checks(&["dev/board-window/src/bin/dev-guard.rs"]);
+    assert_eq!(
+        board_bin.large_quick_filter("dev/board-window").as_deref(),
+        Some("kind(lib) | kind(bin)")
+    );
+
+    let board_both = checks(&[
+        "dev/board-window/src/ship/cargo.rs",
+        "dev/board-window/tests/push.rs",
+    ]);
+    assert_eq!(
+        board_both.large_quick_filter("dev/board-window").as_deref(),
+        Some("kind(lib) | kind(bin) | test(/^cargo::/) | test(/^push::/) | test(/^ship::/)")
+    );
+
+    let win = checks(&["crates/window/tests/controls/settings.rs"]);
+    assert_eq!(
+        win.large_quick_filter("crates/window").as_deref(),
+        Some("test(/^controls::/)")
+    );
+
+    let tw = checks(&["crates/ticket-workflow/tests/testsuite/sessions.rs"]);
+    assert_eq!(
+        tw.large_quick_filter("crates/ticket-workflow").as_deref(),
+        Some("test(/^sessions::/)")
+    );
+
+    let small = checks(&["crates/ui/src/kit.rs", "dev/cargo-slot/src/wrapper.rs"]);
+    assert_eq!(small.large_quick_filter("crates/ui"), None);
+    assert_eq!(small.large_quick_filter("dev/cargo-slot"), None);
+    assert!(small.scopes.contains_key("crates/ui"));
+    assert!(small.scopes.contains_key("dev/cargo-slot"));
+
+    for (dir, wide, narrow) in [
+        (
+            "dev/board-window",
+            "dev/board-window/Cargo.toml",
+            "dev/board-window/tests/push.rs",
+        ),
+        (
+            "dev/board-window",
+            "dev/board-window/.config/nextest.toml",
+            "dev/board-window/tests/push.rs",
+        ),
+        (
+            "dev/board-window",
+            "dev/board-window/src/lib.rs",
+            "dev/board-window/tests/push.rs",
+        ),
+        (
+            "dev/board-window",
+            "dev/board-window/src/main.rs",
+            "dev/board-window/tests/push.rs",
+        ),
+        (
+            "dev/board-window",
+            "dev/board-window/tests/all.rs",
+            "dev/board-window/tests/push.rs",
+        ),
+        (
+            "dev/board-window",
+            "dev/board-window/tests/common/shipkit.rs",
+            "dev/board-window/tests/push.rs",
+        ),
+        (
+            "crates/window",
+            "crates/window/tests/common/panelled.rs",
+            "crates/window/tests/chat.rs",
+        ),
+        (
+            "crates/ticket-workflow",
+            "crates/ticket-workflow/tests/testsuite/main.rs",
+            "crates/ticket-workflow/tests/testsuite/sessions.rs",
+        ),
+        (
+            "crates/ticket-workflow",
+            "crates/ticket-workflow/tests/testsuite/common/mod.rs",
+            "crates/ticket-workflow/tests/testsuite/sessions.rs",
+        ),
+        (
+            "crates/ticket-workflow",
+            "crates/ticket-workflow/tests/testsuite/shapes/session_surface.txt",
+            "crates/ticket-workflow/tests/testsuite/sessions.rs",
+        ),
+    ] {
+        let mixed = checks(&[narrow, wide]);
+        assert_eq!(
+            mixed.large_quick_filter(dir),
+            None,
+            "{wide} must disable narrowing for {dir}"
+        );
+    }
+}
+
+#[test]
+fn large_workspace_harnesses_narrow_in_quick_and_exclude_in_rest_while_small_crates_stay_full() {
+    let package = |name: &str, dir: &str, deps: Value| {
+        json!({
+            "name": name,
+            "manifest_path": format!("/r/{dir}/Cargo.toml"),
+            "features": {},
+            "dependencies": deps,
+        })
+    };
+    let metadata = json!({
+        "workspace_root": "/r",
+        "packages": [
+            package("prw-ui", "crates/ui", json!([])),
+            package("prw-pr", "crates/features/pr", json!([])),
+            package("prw-window", "crates/window", json!([
+                {"name": "prw-ui", "kind": null, "source": null},
+            ])),
+            package("prw-app", "crates/app", json!([
+                {"name": "prw-window", "kind": null, "source": null},
+            ])),
+            package("ticket-workflow", "crates/ticket-workflow", json!([])),
+            package("codeguard", "crates/codeguard", json!([])),
+        ]
+    });
+    let found = Packages::of(&metadata.to_string()).unwrap();
+
+    let win_test = checks(&["crates/window/tests/chat.rs", "crates/window/tests/keys.rs"]);
+    assert_eq!(
+        found.touched_test(&win_test.touched, false, &win_test.scopes),
+        Some(vec![
+            "nextest".into(),
+            "run".into(),
+            "--no-fail-fast".into(),
+            "--no-tests=pass".into(),
+            "-p".into(),
+            "prw-window".into(),
+            "-E".into(),
+            "package(=prw-window) & (test(/^chat::/) | test(/^keys::/))".into(),
+        ])
+    );
+    assert_eq!(
+        found
+            .app_test(&win_test.touched, &win_test.scopes)
+            .last()
+            .unwrap(),
+        "(rdeps(=prw-window)) & not package(=codeguard) & not (package(=prw-window) & (test(/^chat::/) | test(/^keys::/)))"
+    );
+
+    let win_src = checks(&["crates/window/src/chat.rs"]);
+    assert_eq!(
+        found
+            .touched_test(&win_src.touched, false, &win_src.scopes)
+            .unwrap()
+            .last()
+            .unwrap(),
+        "package(=prw-window) & (kind(lib) | kind(bin) | test(/^chat::/))"
+    );
+    assert_eq!(
+        found
+            .app_test(&win_src.touched, &win_src.scopes)
+            .last()
+            .unwrap(),
+        "(rdeps(=prw-window)) & not package(=codeguard) & not (package(=prw-window) & (kind(lib) | kind(bin) | test(/^chat::/)))"
+    );
+
+    let mixed = checks(&["crates/window/src/chat.rs", "crates/ui/src/kit.rs"]);
+    assert_eq!(
+        found
+            .touched_test(&mixed.touched, false, &mixed.scopes)
+            .unwrap()
+            .last()
+            .unwrap(),
+        "(package(=prw-window) & (kind(lib) | kind(bin) | test(/^chat::/))) | package(=prw-ui)"
+    );
+    assert_eq!(
+        found
+            .app_test(&mixed.touched, &mixed.scopes)
+            .last()
+            .unwrap(),
+        "(rdeps(=prw-window) | rdeps(=prw-ui)) & not package(=codeguard) & not (package(=prw-window) & (kind(lib) | kind(bin) | test(/^chat::/)))"
+    );
+
+    let both_large = checks(&[
+        "crates/window/tests/chat.rs",
+        "crates/ticket-workflow/tests/testsuite/sessions.rs",
+    ]);
+    assert_eq!(
+        found
+            .touched_test(&both_large.touched, false, &both_large.scopes)
+            .unwrap()
+            .last()
+            .unwrap(),
+        "(package(=prw-window) & test(/^chat::/)) | (package(=ticket-workflow) & test(/^sessions::/))"
+    );
+    assert_eq!(
+        found
+            .app_test(&both_large.touched, &both_large.scopes)
+            .last()
+            .unwrap(),
+        "(rdeps(=prw-window) | rdeps(=ticket-workflow)) & not package(=codeguard) & not ((package(=prw-window) & test(/^chat::/)) | (package(=ticket-workflow) & test(/^sessions::/)))"
+    );
+
+    let win_wide = checks(&["crates/window/src/lib.rs"]);
+    assert_eq!(
+        found
+            .touched_test(&win_wide.touched, false, &win_wide.scopes)
+            .unwrap()
+            .last()
+            .unwrap(),
+        "package(=prw-window)"
+    );
+    assert_eq!(
+        found
+            .app_test(&win_wide.touched, &win_wide.scopes)
+            .last()
+            .unwrap(),
+        "(rdeps(=prw-window)) & not package(=codeguard)"
+    );
+
+    let workspace_wide = checks(&["crates/window/src/chat.rs", "Cargo.lock"]);
+    assert_eq!(
+        found.touched_test(&workspace_wide.touched, false, &workspace_wide.scopes),
+        None
+    );
+    assert_eq!(
+        found
+            .app_test(&workspace_wide.touched, &workspace_wide.scopes)
+            .last()
+            .unwrap(),
+        "not package(=codeguard)"
     );
 }

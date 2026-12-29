@@ -1,3 +1,4 @@
+use super::steps::CrateScope;
 use crate::program::Program;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -145,26 +146,58 @@ impl Packages {
         args
     }
 
-    pub fn touched_test(&self, touched: &[String], skills: bool) -> Option<Vec<String>> {
+    fn large_scope_filter(dir: &str, scopes: &BTreeMap<String, CrateScope>) -> Option<String> {
+        CrateScope::is_large_harness(dir)
+            .then(|| scopes.get(dir).and_then(CrateScope::quick_filter))
+            .flatten()
+    }
+
+    fn join_or(terms: &[String]) -> String {
+        if terms.len() == 1 {
+            terms[0].clone()
+        } else {
+            terms
+                .iter()
+                .map(|term| {
+                    if term.contains(" & ") {
+                        format!("({term})")
+                    } else {
+                        term.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" | ")
+        }
+    }
+
+    pub fn touched_test(
+        &self,
+        touched: &[String],
+        skills: bool,
+        scopes: &BTreeMap<String, CrateScope>,
+    ) -> Option<Vec<String>> {
         let mut names: Vec<String> = Vec::new();
+        let mut terms: Vec<String> = Vec::new();
         for dir in touched {
             if let Some((_, pkg)) = self.crates.iter().find(|(known, _)| known == dir) {
                 if pkg != GUARD_PACKAGE && !names.contains(pkg) {
                     names.push(pkg.clone());
+                    let term = match Self::large_scope_filter(dir, scopes) {
+                        Some(expr) => format!("package(={pkg}) & {}", CrateScope::grouped(&expr)),
+                        None => format!("package(={pkg})"),
+                    };
+                    terms.push(term);
                 }
             }
         }
         if skills && !names.iter().any(|known| known == SKILL_GUARD_PACKAGE) {
             names.push(SKILL_GUARD_PACKAGE.to_string());
+            terms.push(format!("package(={SKILL_GUARD_PACKAGE})"));
         }
         if names.is_empty() {
             return None;
         }
-        let filter = names
-            .iter()
-            .map(|pkg| format!("package(={pkg})"))
-            .collect::<Vec<_>>()
-            .join(" | ");
+        let filter = Self::join_or(&terms);
         let mut args: Vec<String> = ["nextest", "run", "--no-fail-fast", "--no-tests=pass"]
             .map(String::from)
             .to_vec();
@@ -175,7 +208,11 @@ impl Packages {
         Some(args)
     }
 
-    pub fn app_test(&self, touched: &[String]) -> Vec<String> {
+    pub fn app_test(
+        &self,
+        touched: &[String],
+        scopes: &BTreeMap<String, CrateScope>,
+    ) -> Vec<String> {
         let mut args: Vec<String> = ["nextest", "run", "--no-fail-fast"]
             .map(String::from)
             .to_vec();
@@ -186,6 +223,17 @@ impl Packages {
                 args.extend(["-p".to_string(), name]);
             }
             filter = format!("({}) & {filter}", narrowed.filter);
+            let excluded: Vec<String> = touched
+                .iter()
+                .filter_map(|dir| {
+                    let expr = Self::large_scope_filter(dir, scopes)?;
+                    let (_, pkg) = self.crates.iter().find(|(known, _)| known == dir)?;
+                    Some(format!("package(={pkg}) & {}", CrateScope::grouped(&expr)))
+                })
+                .collect();
+            if !excluded.is_empty() {
+                filter = format!("{filter} & not ({})", Self::join_or(&excluded));
+            }
         }
         args.extend(["-E".to_string(), filter]);
         args

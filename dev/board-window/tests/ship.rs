@@ -262,6 +262,13 @@ fn a_devboard_commit_runs_its_fmt_and_clippy_and_the_guard_for_src() {
     let src = "dev/board-window/src/ship/cargo.rs";
     assert_eq!(
         cargo_steps(&[src]),
+        [
+            "cargo quick dev/board-window abc1234def",
+            "cargo rest dev/board-window abc1234def",
+        ]
+    );
+    assert_eq!(
+        cargo_steps(&["dev/board-window/src/lib.rs"]),
         ["cargo quick dev/board-window abc1234def"]
     );
     assert_eq!(
@@ -274,11 +281,17 @@ fn a_devboard_commit_runs_its_fmt_and_clippy_and_the_guard_for_src() {
     );
     assert_eq!(
         cargo_steps(&["dev/board-window/tests/ship.rs"]),
-        ["cargo quick dev/board-window abc1234def"]
+        [
+            "cargo quick dev/board-window abc1234def",
+            "cargo rest dev/board-window abc1234def",
+        ]
     );
     assert_eq!(
         cargo_steps(&["dev/board-window/tests/x.rs"]),
-        ["cargo quick dev/board-window abc1234def"]
+        [
+            "cargo quick dev/board-window abc1234def",
+            "cargo rest dev/board-window abc1234def",
+        ]
     );
     assert_eq!(
         cargo_steps(&["dev/other/src/z.rs"]),

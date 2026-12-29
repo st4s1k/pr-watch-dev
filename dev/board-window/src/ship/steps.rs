@@ -1,8 +1,126 @@
-use super::cargo::{Checks, BOARD_CRATE, CARGO_MISSING};
+use super::cargo::{Checks, BOARD_CRATE, CARGO_MISSING, CRATES};
 use super::lints::Lints;
 use super::packages::{Packages, GUARD_PACKAGE};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::Path;
+
+const LARGE_HARNESSES: [&str; 3] = [BOARD_CRATE, "crates/window", "crates/ticket-workflow"];
+
+fn is_mod_ident(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn is_wide_file(rest: &str) -> bool {
+    matches!(
+        rest,
+        "Cargo.toml"
+            | "Cargo.lock"
+            | "clippy.toml"
+            | ".config/nextest.toml"
+            | "build.rs"
+            | "src/lib.rs"
+            | "src/main.rs"
+            | "tests/all.rs"
+            | "tests/testsuite/main.rs"
+    ) || rest.starts_with("tests/common/")
+        || rest.starts_with("tests/testsuite/common/")
+        || Path::new(rest).extension() != Some(OsStr::new("rs"))
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CrateScope {
+    pub wide: bool,
+    pub src: bool,
+    pub modules: BTreeSet<String>,
+}
+
+impl CrateScope {
+    pub fn is_large_harness(dir: &str) -> bool {
+        LARGE_HARNESSES.contains(&dir)
+    }
+
+    pub fn record(&mut self, rest: &str) {
+        if is_wide_file(rest) {
+            self.wide = true;
+            return;
+        }
+        if let Some(inside) = rest.strip_prefix("src/") {
+            self.src = true;
+            let without_ext = inside.strip_suffix(".rs").unwrap_or(inside);
+            let parts: Vec<&str> = without_ext.split('/').collect();
+            for (i, part) in parts.iter().enumerate() {
+                let is_last = i + 1 == parts.len();
+                if i == 0 && !is_last && *part == "bin" {
+                    continue;
+                }
+                if is_last && *part == "mod" {
+                    continue;
+                }
+                if is_mod_ident(part) {
+                    self.modules.insert((*part).to_string());
+                }
+            }
+            return;
+        }
+        if let Some(inside) = rest.strip_prefix("tests/") {
+            let rel = inside.strip_prefix("testsuite/").unwrap_or(inside);
+            let first = rel.split('/').next().unwrap_or("");
+            let name = first.strip_suffix(".rs").unwrap_or(first);
+            if is_mod_ident(name) {
+                self.modules.insert(name.to_string());
+            } else {
+                self.wide = true;
+            }
+            return;
+        }
+        self.wide = true;
+    }
+
+    pub fn quick_filter(&self) -> Option<String> {
+        if self.wide || (!self.src && self.modules.is_empty()) {
+            return None;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if self.src {
+            parts.push("kind(lib)".to_string());
+            parts.push("kind(bin)".to_string());
+        }
+        for module in &self.modules {
+            parts.push(format!("test(/^{module}::/)"));
+        }
+        Some(parts.join(" | "))
+    }
+
+    pub fn grouped(expr: &str) -> String {
+        if expr.contains(" | ") {
+            format!("({expr})")
+        } else {
+            expr.to_string()
+        }
+    }
+}
+
+fn crate_relative(path: &str) -> Option<(String, &str)> {
+    for dir in CRATES {
+        if let Some(rest) = path.strip_prefix(dir).and_then(|r| r.strip_prefix('/')) {
+            return Some((dir.to_string(), rest));
+        }
+    }
+    let dir = Checks::crate_dir(path)?;
+    let rest = path.strip_prefix(&dir)?.strip_prefix('/')?;
+    Some((dir, rest))
+}
+
+pub(super) fn scopes_of(files: &[String]) -> BTreeMap<String, CrateScope> {
+    let mut scopes: BTreeMap<String, CrateScope> = BTreeMap::new();
+    for path in files {
+        if let Some((dir, rest)) = crate_relative(path) {
+            scopes.entry(dir).or_default().record(rest);
+        }
+    }
+    scopes
+}
 
 const MACOS_FILES: [&str; 8] = [
     "notifier.rs",
@@ -132,6 +250,21 @@ fn crate_test(name: &'static str, dir: &str) -> Step {
     owned((name, &words))
 }
 
+fn filtered_crate_test(name: &'static str, dir: &str, filter: &str) -> Step {
+    let manifest = format!("{dir}/Cargo.toml");
+    let words = [
+        "nextest",
+        "run",
+        "--no-fail-fast",
+        "--no-tests=pass",
+        "--manifest-path",
+        &manifest,
+        "-E",
+        filter,
+    ];
+    owned((name, &words))
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct RepoLayout {
     pub guard: bool,
@@ -197,22 +330,28 @@ pub(super) fn phases_with(
         .cloned()
         .collect();
     let quick_skills = checks.skills.is_changed() && !checks.skip_quick.skills;
-    if let Some(args) = packages.touched_test(&quick_touched, quick_skills) {
+    if let Some(args) = packages.touched_test(&quick_touched, quick_skills, &checks.scopes) {
         quick.push(("touched test", args));
     }
     for dir in &checks.crates {
-        if checks.skip_quick.crates.contains(dir) {
-            continue;
-        }
+        let filter = checks.large_quick_filter(dir);
         let name = if *dir == BOARD_CRATE {
             "devboard test"
         } else {
             "crate test"
         };
-        quick.push(crate_test(name, dir));
+        if !checks.skip_quick.crates.contains(dir) {
+            quick.push(match &filter {
+                Some(expr) => filtered_crate_test(name, dir, &CrateScope::grouped(expr)),
+                None => crate_test(name, dir),
+            });
+        }
+        if let Some(expr) = filter {
+            slow.push(filtered_crate_test(name, dir, &format!("not ({expr})")));
+        }
     }
     if checks.app {
-        slow.push(("test", packages.app_test(&checks.touched)));
+        slow.push(("test", packages.app_test(&checks.touched, &checks.scopes)));
         if !packages.dev.is_empty() {
             slow.push(("dev test", packages.dev_test()));
         }

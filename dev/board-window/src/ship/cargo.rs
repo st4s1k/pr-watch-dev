@@ -4,12 +4,13 @@ use super::packages::Packages;
 use super::process::Process;
 use super::release::ShipRelease;
 use super::steps::{phases, phases_with, RepoLayout, Step, Steps};
-pub use super::steps::{CargoEnd, Platform, QuickSkip, SlotWait};
+pub use super::steps::{CargoEnd, CrateScope, Platform, QuickSkip, SlotWait};
 use super::{short, wait_for_room, ShipWorld};
 use crate::diskfull::DiskFull;
 use crate::program::Program;
 use crate::whole::Whole;
 use regex::Regex;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -96,6 +97,7 @@ pub struct Checks {
     pub skills: Skills,
     pub crates: Vec<&'static str>,
     pub touched: Box<[String]>,
+    pub scopes: BTreeMap<String, CrateScope>,
     pub platform: Platform,
     pub skip_quick: QuickSkip,
 }
@@ -103,6 +105,12 @@ pub struct Checks {
 impl Checks {
     pub fn needs_macos(&self) -> bool {
         self.platform.needs_macos()
+    }
+
+    pub fn large_quick_filter(&self, dir: &str) -> Option<String> {
+        CrateScope::is_large_harness(dir)
+            .then(|| self.scopes.get(dir).and_then(CrateScope::quick_filter))
+            .flatten()
     }
 
     pub fn of(files: &[String]) -> Checks {
@@ -120,6 +128,7 @@ impl Checks {
                 .filter(|dir| files.iter().any(|path| Checks::touches(dir, path)))
                 .collect(),
             touched: Checks::touched(files),
+            scopes: super::steps::scopes_of(files),
             platform: Platform::of(files.iter().any(|path| super::steps::is_macos_path(path))),
             ..Checks::default()
         }
@@ -176,7 +185,7 @@ impl Checks {
         dirs.into()
     }
 
-    fn crate_dir(path: &str) -> Option<String> {
+    pub(super) fn crate_dir(path: &str) -> Option<String> {
         let mut parts = path.strip_prefix("crates/")?.split('/');
         let mut dir = format!("crates/{}", parts.next()?);
         if dir == "crates/features" {
