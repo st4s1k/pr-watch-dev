@@ -470,3 +470,40 @@ fn hail_mary_batch_excludes_all_five_items_from_waiting_queue_rows() {
     assert_eq!(waiting("bugs"), vec!["Bug item 6", "Bug item 7"]);
     assert_eq!(excluded("bugs"), 4);
 }
+
+#[test]
+fn is_blocked_distinguishes_active_queued_chains_from_parked_missing_or_picture_waits() {
+    let chained = QueueRow {
+        id: "b".into(),
+        after: vec!["a".into()],
+        waits: "waits for Title of a.".into(),
+        ..QueueRow::default()
+    };
+    assert!(chained.held());
+    assert!(!chained.is_blocked());
+
+    let missing = QueueRow {
+        id: "c".into(),
+        after: vec!["gone".into()],
+        after_blocked: vec!["gone".into()],
+        waits: "waits for gone: not in the queue".into(),
+        ..QueueRow::default()
+    };
+    assert!(missing.is_blocked());
+
+    let parked = QueueRow {
+        id: "d".into(),
+        after: vec!["p".into()],
+        after_parked: vec!["p".into()],
+        waits: "waits for Title of p. (parked)".into(),
+        ..QueueRow::default()
+    };
+    assert!(parked.is_blocked());
+
+    let pic = QueueRow {
+        id: "e".into(),
+        picture: vec!["shot.png".into()],
+        ..QueueRow::default()
+    };
+    assert!(pic.is_blocked());
+}

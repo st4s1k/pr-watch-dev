@@ -233,6 +233,84 @@ fn blocked_tooltip_joins_multiple_blocked_items_with_newlines_and_skips_building
 }
 
 #[test]
+fn queued_chain_does_not_count_as_blocked_while_parked_or_missing_dep_does() {
+    let chained = lane_with_rows(vec![
+        QueueRow {
+            id: "a".into(),
+            title: "First".into(),
+            ..QueueRow::default()
+        },
+        QueueRow {
+            id: "b".into(),
+            title: "Chained".into(),
+            after: vec!["a".into()],
+            waits: "waits for First".into(),
+            ..QueueRow::default()
+        },
+    ]);
+    let snap = prw_dev_ui::snapshot::Snapshot::empty();
+    let head = LaneHead::of(&chained, &snap);
+    let blocked = head
+        .facts
+        .iter()
+        .find(|f| f.what == "blocked")
+        .expect("blocked fact");
+    assert_eq!(blocked.value, "0");
+    assert_eq!(blocked.tone, Tone::Plain);
+    assert!(!blocked.lit);
+    assert_eq!(blocked.tip, None);
+
+    let parked_lane = lane_with_rows(vec![
+        QueueRow {
+            id: "c".into(),
+            title: "Chained".into(),
+            after: vec!["a".into()],
+            waits: "waits for First".into(),
+            ..QueueRow::default()
+        },
+        QueueRow {
+            id: "d".into(),
+            title: "On parked".into(),
+            after: vec!["p".into()],
+            after_parked: vec!["p".into()],
+            after_blocked: vec!["p".into()],
+            waits: "waits for P (parked)".into(),
+            ..QueueRow::default()
+        },
+        QueueRow {
+            id: "e".into(),
+            title: "On missing".into(),
+            after: vec!["gone".into()],
+            after_blocked: vec!["gone".into()],
+            waits: "waits for gone: not in the queue".into(),
+            ..QueueRow::default()
+        },
+    ]);
+    let head = LaneHead::of(&parked_lane, &snap);
+    let blocked = head
+        .facts
+        .iter()
+        .find(|f| f.what == "blocked")
+        .expect("blocked fact");
+    assert_eq!(blocked.value, "2");
+    assert_eq!(blocked.tone, Tone::Amber);
+    assert!(blocked.lit);
+    assert_eq!(
+        blocked.tip.as_deref(),
+        Some("On parked · waits for P (parked)\nOn missing · waits for gone: not in the queue")
+    );
+
+    let totals = LaneHead::totals(&[chained, parked_lane], &snap);
+    let total_blocked = totals
+        .iter()
+        .find(|f| f.what == "blocked")
+        .expect("total blocked fact");
+    assert_eq!(total_blocked.value, "2");
+    assert_eq!(total_blocked.tone, Tone::Amber);
+    assert!(total_blocked.lit);
+}
+
+#[test]
 fn held_lane_with_shipped_commit_shows_wait_reason_instead_of_shipping() {
     let mut ship = prw_dev_ui::reader::shipping::Ship::begun(
         "abc1234".into(),

@@ -230,10 +230,10 @@ fn a_held_row_with_an_after_note_shows_after_without_gate_tail() {
         }
     });
     let h = drawn(r);
-    assert!(shows(&h, "after other-lane-item"));
+    assert!(shows(&h, "After other-lane-item"));
     assert!(!shows(
         &h,
-        "after other-lane-item · Waits for room until 17:35"
+        "After other-lane-item · Waits for room until 17:35"
     ));
 }
 
@@ -258,11 +258,11 @@ fn a_queue_row_shows_its_name_and_after_jumps_to_the_row_it_names() {
         "the Name column does not show {}",
         names[0]
     );
-    let note = format!("after {}", names[0]);
+    let note = format!("After {}", names[0]);
     h.state_mut().selected = Some("BUGS QUEUE".into());
     h.get_all_by_label_contains(&note)
         .next()
-        .expect("no after note")
+        .expect("no after pill")
         .click();
     settle(&mut h);
     assert!(

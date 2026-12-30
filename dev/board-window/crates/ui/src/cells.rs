@@ -7,14 +7,14 @@ use crate::rowmenu::{RowMenu, STOPS};
 use crate::tables::{jump_to, Cell, DrawerWords, PauseMark, Row};
 use prw_ui::codespan;
 use prw_ui::icons::Icon;
-use prw_ui::parts::pill_width;
+use prw_ui::parts::{pill_width, pill_within};
 use prw_ui::theme::{self, regular, Palette, Tone, BODY, GAP, SMALL};
 
 use crate::widths::{name_font, Widths, MIN_TITLE};
 use crate::Board;
 use eframe::egui::{
-    self, accesskit::Role, vec2, Align, Color32, CursorIcon, FontId, Label, Layout, RichText,
-    Sense, TextWrapMode, Ui, WidgetInfo,
+    self, accesskit::Role, vec2, Align, Color32, FontId, Label, Layout, RichText, Sense,
+    TextWrapMode, Ui, WidgetInfo,
 };
 
 pub const ROW_HIGH: f32 = prw_ui::tables::TableParts::ROW_HIGH;
@@ -144,17 +144,41 @@ impl<'a> Cells<'a> {
     }
 
     fn note(&self, ui: &mut Ui, t: &Palette) {
-        let r = self.row;
-        let words = RichText::new(&r.note)
+        let words = RichText::new(&self.row.note)
             .font(regular(SMALL))
             .color(self.note_ink(t));
-        if r.after.is_empty() {
-            ui.add(Label::new(words).truncate());
-        } else if ui
-            .add(Label::new(words).truncate().sense(Sense::click()))
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .clicked()
-        {
+        ui.add(Label::new(words).truncate());
+    }
+
+    fn after_pill(&self) -> Option<(String, Tone)> {
+        if self.row.after.is_empty() {
+            return None;
+        }
+        if self.row.after_blocked {
+            Some((format!("Blocked · after {}", self.row.after), Tone::Amber))
+        } else {
+            Some((format!("After {}", self.row.after), Tone::Muted))
+        }
+    }
+
+    fn draw_after_pill(&self, ui: &mut Ui, words: &str, tone: Tone, room: f32, full: f32) {
+        let r = self.row;
+        let res = pill_within(ui, words, tone, false, room, Sense::click());
+        let tip = if !r.after_tip.is_empty() {
+            Some(r.after_tip.as_str())
+        } else if room < full {
+            Some(words)
+        } else {
+            None
+        };
+        let res = if let Some(tip) = tip {
+            let res = res.on_hover_text(tip);
+            RowMenu::own_tip(&res);
+            res
+        } else {
+            res
+        };
+        if res.clicked() {
             jump_to(ui.ctx(), &r.after);
         }
     }
@@ -200,18 +224,42 @@ impl<'a> Cells<'a> {
     fn titled(&self, ui: &mut Ui, col: usize, t: &Palette, words: &str) {
         let r = self.row;
         let ink = Self::fade(self.title_ink(t), self.faded);
+        let gap = 6.0;
+        let line = Layout::left_to_right(Align::Center);
+        if let Some((pill_words, tone)) = self.after_pill() {
+            let pill_full = pill_width(ui.ctx(), &pill_words).ceil() + 1.0;
+            let room = ui.available_width();
+            let (max_title, _) = Self::side_by_side(room, gap, pill_full, MIN_TITLE);
+            let title_natural = Widths::text(ui.ctx(), words, regular(BODY)).ceil() + 1.0;
+            let title_w = title_natural.min(max_title);
+            let pill_room = (room - gap - title_w).max(0.0).min(pill_full);
+            ui.allocate_ui_with_layout(vec2(title_w, ui.available_height()), line, |ui| {
+                Self::cut_here(ui, words, regular(BODY), ink);
+            });
+            ui.add_space(gap - ui.spacing().item_spacing.x);
+            self.draw_after_pill(ui, &pill_words, tone, pill_room, pill_full);
+            if !r.note.is_empty() {
+                let full = Widths::text(ui.ctx(), &r.note, regular(SMALL));
+                let left = (ui.available_width() - gap).max(0.0);
+                if left >= full.min(NOTE_LEAST) {
+                    ui.add_space(gap - ui.spacing().item_spacing.x);
+                    ui.allocate_ui_with_layout(
+                        vec2(left.min(NOTE_MOST), ui.available_height()),
+                        line,
+                        |ui| {
+                            self.note(ui, t);
+                        },
+                    );
+                }
+            }
+            return;
+        }
         if r.note.is_empty() {
             return Self::cut_here(ui, words, regular(BODY), ink);
         }
-        let gap = 6.0;
-        let line = Layout::left_to_right(Align::Center);
         let full = Widths::text(ui.ctx(), &r.note, regular(SMALL));
         let room = ui.available_width();
-        let (title, note) = if r.after.is_empty() {
-            Self::title_and_note(room, gap, full)
-        } else {
-            Self::side_by_side(room, gap, full.ceil() + 1.0, MIN_TITLE)
-        };
+        let (title, note) = Self::title_and_note(room, gap, full);
         let min_note = full.min(NOTE_LEAST);
         if note < min_note
             || (note < full
@@ -238,6 +286,10 @@ impl<'a> Cells<'a> {
                 ui,
             );
             codespan::label(ui, job, TextWrapMode::Wrap, false);
+            if let Some((pill_words, tone)) = self.after_pill() {
+                let full = pill_width(ui.ctx(), &pill_words).ceil() + 1.0;
+                self.draw_after_pill(ui, &pill_words, tone, f32::INFINITY, full);
+            }
             if !self.row.note.is_empty() {
                 self.note(ui, t);
             }

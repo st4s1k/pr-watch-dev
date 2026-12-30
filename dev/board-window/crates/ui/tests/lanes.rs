@@ -325,24 +325,24 @@ fn a_waiting_row_has_a_place_and_a_grey_note() {
         "a waiting row has a number too"
     );
     let title = words(&h, "Title of rust-old-files").remove(0).rect;
-    let note = words(&h, "after rust-switch").remove(0);
+    let note = words(&h, "After rust-switch").remove(0);
     assert!(
         (note.rect.center().y - title.center().y).abs() < 3.0,
-        "the note is on the title's line"
+        "the pill is on the title's line"
     );
     assert!(
         note.rect.left() >= title.right(),
-        "the note is right of the title"
+        "the pill is right of the title"
     );
-    let grey = prw_ui::theme::SPRING_NIGHT.faint;
+    let muted = prw_ui::theme::SPRING_NIGHT.muted;
     assert!(
-        note.colour == grey || note.colour == grey.gamma_multiply(0.55),
-        "grey, faded like the rest"
+        note.colour == muted || note.colour == muted.gamma_multiply(0.55),
+        "muted pill on queued chain"
     );
     let h = board(world(false), 2200.0);
     assert!(
-        words(&h, "after rust-switch").is_empty(),
-        "no need, no note"
+        words(&h, "After rust-switch").is_empty(),
+        "no need, no pill"
     );
 }
 
@@ -358,8 +358,8 @@ fn a_need_in_another_lane_does_not_move_the_row() {
         (place(&h, "Title of rust-a"), place(&h, "Title of rust-b")),
         ("1".into(), "2".into())
     );
-    assert_eq!(words(&h, "after x").len(), 1);
-    assert_eq!(words(&h, "after rust-a").len(), 1);
+    assert_eq!(words(&h, "After x").len(), 1);
+    assert_eq!(words(&h, "After rust-a").len(), 1);
 }
 
 #[test]

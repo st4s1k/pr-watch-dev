@@ -125,7 +125,7 @@ impl LaneHead {
 
     fn lane_counts(l: &Lane, snap: &Snapshot) -> Counts {
         let waiting = QueueCard::waiting_rows(snap, l);
-        let blocked: Vec<&QueueRow> = waiting.iter().copied().filter(|x| x.held()).collect();
+        let blocked: Vec<&QueueRow> = waiting.iter().copied().filter(|x| x.is_blocked()).collect();
         Counts {
             waiting: waiting.len(),
             urgent: waiting
@@ -280,7 +280,7 @@ impl LaneHead {
             .iter()
             .flat_map(|l| QueueCard::waiting_rows(snap, l))
             .collect();
-        let blocked_rows = waiting_rows.iter().copied().filter(|x| x.held());
+        let blocked_rows = waiting_rows.iter().copied().filter(|x| x.is_blocked());
         let counts = Self::counts(&Counts {
             waiting: each.iter().map(|c| c.waiting).sum(),
             urgent: each.iter().map(|c| c.urgent).sum::<usize>() + in_flight_urgent,

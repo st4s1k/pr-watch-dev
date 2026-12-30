@@ -46,6 +46,7 @@ pub struct QueueRow {
     pub waits_short: String,
     pub after: Vec<String>,
     pub after_parked: Vec<String>,
+    pub after_blocked: Vec<String>,
     pub spec: String,
     pub picture: Vec<String>,
     pub drawn: bool,
@@ -72,6 +73,13 @@ impl QueueRow {
 
     pub fn held(&self) -> bool {
         !self.waits.is_empty()
+    }
+
+    pub fn is_blocked(&self) -> bool {
+        !self.after_blocked.is_empty()
+            || !self.after_parked.is_empty()
+            || !self.picture.is_empty()
+            || (!self.waits.is_empty() && self.after.is_empty())
     }
 
     pub fn left_cost(&self) -> f64 {
@@ -463,6 +471,14 @@ fn lane(
                 r.after_parked = after
                     .iter()
                     .filter(|a| matches!(known.get(*a), Some((_, At::Parked))))
+                    .cloned()
+                    .collect();
+                r.after_blocked = after
+                    .iter()
+                    .filter(|a| {
+                        let root = blocker(a, known);
+                        !matches!(known.get(root), Some((_, At::Queued)))
+                    })
                     .cloned()
                     .collect();
                 ((r.waits, r.waits_short), r.after) = (

@@ -307,6 +307,52 @@ mod drawn_counts {
     }
 
     #[test]
+    fn queued_chain_keeps_blocked_plain_zero_while_blocked_dep_lights_amber() {
+        let mut r = saved();
+        clear_lanes(&mut r);
+        common::queue(&mut r, "bugs", |q| {
+            q.rows = vec![
+                QueueRow {
+                    id: "a".into(),
+                    title: "A".into(),
+                    ..QueueRow::default()
+                },
+                QueueRow {
+                    id: "b".into(),
+                    title: "B".into(),
+                    after: vec!["a".into()],
+                    waits: "waits for A".into(),
+                    ..QueueRow::default()
+                },
+            ];
+        });
+        common::queue(&mut r, "tools", |q| {
+            q.rows = vec![QueueRow {
+                id: "c".into(),
+                title: "C".into(),
+                after: vec!["p".into()],
+                after_parked: vec!["p".into()],
+                after_blocked: vec!["p".into()],
+                waits: "waits for P (parked)".into(),
+                ..QueueRow::default()
+            }];
+        });
+        let h = drawn_from(Board::new(r), WIDE);
+        let bugs = header_texts(&h, "BUGS");
+        let (n, word) = find_pair(&bugs, "blocked").expect("BUGS blocked count");
+        assert_eq!(n.words, "0");
+        assert_eq!(word.colour, SPRING_NIGHT.faint);
+        let tools = header_texts(&h, "TOOLS");
+        let (n, word) = find_pair(&tools, "blocked").expect("TOOLS blocked count");
+        assert_eq!(n.words, "1");
+        assert_eq!(word.colour, SPRING_NIGHT.amber);
+        let lanes_head = header_texts(&h, "QUEUES");
+        let (n, word) = find_pair(&lanes_head, "blocked").expect("QUEUES blocked count");
+        assert_eq!(n.words, "1");
+        assert_eq!(word.colour, SPRING_NIGHT.amber);
+    }
+
+    #[test]
     fn lanes_counts_urgent_items_in_flight_and_waiting_in_red_and_hides_at_zero() {
         let mut r = saved();
         clear_lanes(&mut r);

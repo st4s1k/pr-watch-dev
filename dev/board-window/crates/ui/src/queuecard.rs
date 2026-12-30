@@ -134,7 +134,15 @@ impl QueueCard {
             .map(|(i, x)| {
                 let builds = Some(i) == first && yours != Some(i) && wait.is_some();
                 let count = x.parts.as_ref().map_or(String::new(), |p| p.words(false).0);
-                let note = [count, x.picture_words().to_string(), x.after_note(&next)]
+                let after = x.after_need(&next);
+                let after_blocked = !after.is_empty()
+                    && (x.after_blocked.contains(&after) || x.after_parked.contains(&after));
+                let after_tip = if after.is_empty() {
+                    String::new()
+                } else {
+                    x.waits.clone()
+                };
+                let note = [count, x.picture_words().to_string()]
                     .into_iter()
                     .filter(|n| !n.is_empty())
                     .collect::<Vec<_>>()
@@ -195,7 +203,9 @@ impl QueueCard {
                     ],
                     title: x.title.clone(),
                     name: x.id.clone(),
-                    after: x.after_need(&next),
+                    after,
+                    after_blocked,
+                    after_tip,
                     note,
                     warn: !x.picture.is_empty(),
                     building: x.building,

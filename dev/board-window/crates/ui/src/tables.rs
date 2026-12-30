@@ -113,6 +113,8 @@ pub struct Row {
     pub note: String,
     pub warn: bool,
     pub after: String,
+    pub after_blocked: bool,
+    pub after_tip: String,
     pub cells: Vec<String>,
     pub title: String,
     pub under: String,

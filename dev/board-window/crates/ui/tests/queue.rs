@@ -239,17 +239,21 @@ fn a_need_waits_and_one_in_no_queue_says_so() {
         (by("b").waits.as_str(), by("b").after.clone()),
         ("waits for Title of a.", vec!["a".to_string()])
     );
+    assert!(!by("b").is_blocked(), "queued dep is chained, not blocked");
     assert_eq!(by("c").waits, "waits for nowhere: not in the queue");
+    assert!(by("c").is_blocked(), "missing dep is blocked");
     assert_eq!(
         by("d").waits,
         "waits for Title of l1.: not in the queue",
         "a need in Later is in no queue"
     );
+    assert!(by("d").is_blocked(), "Later dep is blocked");
     assert_eq!(
         (by("e").waits.as_str(), by("e").after.clone()),
         ("waits for Title of a.", vec!["a".to_string()]),
         "a done need is met"
     );
+    assert!(!by("e").is_blocked());
     assert_eq!(by("a").waits, "", "no need, no wait");
     t.item("app", "dn", json!({"queued": hours_ago(1)}));
     let rows = lane(&t, "queue", &[], &no_prices());
@@ -998,6 +1002,13 @@ fn a_chain_of_needs_names_the_item_that_blocks_and_a_parked_one_says_whose_move(
     );
     assert_eq!(by("action-enum").after_parked, ["machine-shape"]);
     assert_eq!(by("card").after_parked, Vec::<String>::new());
+    assert!(by("action-enum").is_blocked());
+    assert!(by("card").is_blocked(), "transitive parked dep is blocked");
+    assert!(by("after-odd").is_blocked());
+    assert!(
+        !by("after-far").is_blocked(),
+        "queued dep in another lane is chained"
+    );
     assert!(
         !by("loop-a").waits.is_empty(),
         "a loop of needs ends the walk"
@@ -1621,13 +1632,14 @@ fn an_after_note_keeps_its_width_and_its_click_jumps() {
     rows.extend((0..40).map(|n| waiting(&format!("filler-{n}"), &format!("Filler {n}"))));
     rows.push(QueueRow {
         after: vec![need.into()],
+        waits: "waits for The needed item".into(),
         ..waiting("last", "The one that waits")
     });
     let mut h = noted(rows);
     let frame = common::card(&h, "FEATURES QUEUE").frame;
-    let note = format!("after {need}");
-    let (drawn, cut) = painted_text(&h, &note, frame);
-    assert!(!cut && drawn.width() > 140.0, "note {} px", drawn.width());
+    let pill = format!("After {need}");
+    let (drawn, cut) = painted_text(&h, &pill, frame);
+    assert!(!cut && drawn.width() > 140.0, "pill {} px", drawn.width());
     h.hover_at(drawn.center());
     h.drag_at(drawn.center());
     h.drop_at(drawn.center());
@@ -1637,4 +1649,36 @@ fn an_after_note_keeps_its_width_and_its_click_jumps() {
         h.query_by_label("The needed item").is_some(),
         "the click jumps to the needed item"
     );
+}
+
+#[test]
+fn a_blocked_row_shows_an_amber_blocked_after_pill_and_chained_row_shows_muted_after_pill() {
+    let rows = vec![
+        waiting("queued-dep", "Queued dep"),
+        QueueRow {
+            after: vec!["queued-dep".into()],
+            waits: "waits for Queued dep".into(),
+            ..waiting("chained", "Chained item")
+        },
+        QueueRow {
+            after: vec!["parked-dep".into()],
+            after_parked: vec!["parked-dep".into()],
+            after_blocked: vec!["parked-dep".into()],
+            waits: "waits for Parked dep (parked)".into(),
+            ..waiting("blocked", "Blocked item")
+        },
+    ];
+    let h = noted(rows);
+    let frame = common::card(&h, "FEATURES QUEUE").frame;
+    let (texts, _) = common::texts_and_dots(&h);
+    let in_frame = |words: &str| {
+        texts
+            .iter()
+            .find(|t| t.words == words && frame.contains(t.rect.center()))
+            .unwrap_or_else(|| panic!("missing pill {words}"))
+    };
+    let chained = in_frame("After queued-dep");
+    let blocked = in_frame("Blocked · after parked-dep");
+    assert_eq!(chained.colour, prw_ui::theme::SPRING_NIGHT.muted);
+    assert_eq!(blocked.colour, prw_ui::theme::SPRING_NIGHT.amber);
 }
