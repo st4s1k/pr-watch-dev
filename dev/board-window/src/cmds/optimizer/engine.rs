@@ -1,5 +1,5 @@
 use super::analyze::{Analyzer, Finding, FindingKind};
-use super::scorecard::{Scorecard, TrackedFix};
+use super::scorecard::{Scorecard, SuiteRun, TrackedFix};
 use crate::decisionlist::DecisionList;
 use crate::queue::checks::Checks;
 use crate::queue::devbug::DevBug;
@@ -43,6 +43,13 @@ pub struct DigVerdict {
     pub items: Vec<ProposedItem>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TestLog {
+    pub text: String,
+    pub is_suite: bool,
+    pub sha: Option<String>,
+}
+
 pub trait OptimizerWorld {
     fn today(&mut self) -> String;
     fn paused(&mut self) -> bool;
@@ -55,6 +62,12 @@ pub trait OptimizerWorld {
     }
     fn version_holds_fix(&mut self, _item_id: &str, _version: &str) -> Option<bool> {
         None
+    }
+    fn commit_holds_fix(&mut self, _item_id: &str, _commit: &str) -> Option<bool> {
+        None
+    }
+    fn test_exists(&mut self, _what: &str) -> bool {
+        true
     }
     fn open_trace_keys(&mut self) -> Vec<String>;
     fn decisions(&mut self) -> String;
@@ -238,6 +251,7 @@ impl OptimizerEngine {
         card: &mut Scorecard,
         analysis: &super::analyze::Analysis,
         trace_text: &str,
+        test_log: &TestLog,
         day: &str,
         today: &str,
         existing: &[String],
@@ -270,8 +284,17 @@ impl OptimizerEngine {
             w.say(&format!("optimizer: budget tightened {change}"));
         }
         card.drop_closed(existing, shipped);
-        let mut verified =
-            card.verify_shipped(today, &analysis.metrics, &analysis.observed, shipped);
+        let mut verified = card.verify_shipped_with_suite(
+            today,
+            &analysis.metrics,
+            &analysis.observed,
+            shipped,
+            SuiteRun {
+                is_suite: test_log.is_suite,
+                sha: test_log.sha.as_deref(),
+            },
+            |id, sha| w.commit_holds_fix(id, sha),
+        );
         if day == today {
             let same_day: Vec<(String, i64)> = card
                 .tracked
@@ -279,6 +302,7 @@ impl OptimizerEngine {
                 .filter(|fix| {
                     fix.after.is_none()
                         && !fix.key.starts_with("app:")
+                        && !fix.key.starts_with("slow:")
                         && fix.shipped_day.as_deref() == Some(today)
                 })
                 .filter_map(|fix| {
@@ -360,6 +384,22 @@ impl OptimizerEngine {
         app_spans: Option<&Value>,
         cargo_log: &str,
     ) {
+        let log = TestLog {
+            text: cargo_log.to_string(),
+            is_suite: false,
+            sha: None,
+        };
+        Self::pass_with_test_log(w, trace_text, prior_text, day, app_spans, &log);
+    }
+
+    pub fn pass_with_test_log(
+        w: &mut dyn OptimizerWorld,
+        trace_text: &str,
+        prior_text: &str,
+        day: &str,
+        app_spans: Option<&Value>,
+        test_log: &TestLog,
+    ) {
         let mut card = match w.read_scorecard() {
             Ok(card) => card,
             Err(why) => {
@@ -378,7 +418,7 @@ impl OptimizerEngine {
             &card.budgets,
             app_spans,
             &card.judged_spans_day,
-            cargo_log,
+            &test_log.text,
         );
         let mut existing = w.existing_ids();
         let (shipped, shipped_at) = Self::shipped_without_open(w, &existing);
@@ -387,6 +427,7 @@ impl OptimizerEngine {
             &mut card,
             &analysis,
             trace_text,
+            test_log,
             day,
             &today,
             &existing,
@@ -449,6 +490,7 @@ impl OptimizerEngine {
                 && !open_keys.contains(&f.key)
                 && !card.is_tracked_open(&f.key)
                 && !verified_ok.contains(&f.key)
+                && (f.kind != FindingKind::SlowTest || w.test_exists(&f.what))
         }) {
             if card.can_auto_queue(&today) {
                 let places = w.places();

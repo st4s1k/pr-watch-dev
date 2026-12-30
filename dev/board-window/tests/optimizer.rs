@@ -2,14 +2,15 @@ use crate::queueworld;
 use prw_core::trace::Line;
 use prw_dev::cmds::optimizer::analyze::{Analyzer, FindingKind};
 use prw_dev::cmds::optimizer::engine::{
-    AddResult, OptimizerEngine, OptimizerWorld, Places, ProposedItem, DECISION,
+    AddResult, OptimizerEngine, OptimizerWorld, Places, ProposedItem, TestLog, DECISION,
 };
 use prw_dev::cmds::optimizer::scorecard::{
-    BudgetRule, Budgets, DayMetrics, Percentile, Scorecard, TrackedFix,
+    BudgetRule, Budgets, DayMetrics, Percentile, Scorecard, SuiteRun, TrackedFix, TRACKED_LANES,
 };
 use prw_dev::cmds::optimizer::{
     add_item, existing_ids_in, open_topic, open_trace_keys_in, read_test_log_for_day_in,
-    run_rotation, shipped_ids_in, start,
+    read_test_log_meta_for_day_in, run_rotation, shipped_ids_in, shipped_sha_in, start,
+    test_exists_in, version_holds_sha,
 };
 use prw_dev::control::SessionHost;
 use prw_dev::queue::devbug::DevBug;
@@ -31,6 +32,8 @@ struct FakeWorld {
     shipped: BTreeMap<String, String>,
     shipped_at: BTreeMap<String, i64>,
     version_holds: BTreeMap<(String, String), Option<bool>>,
+    commit_holds: BTreeMap<(String, String), Option<bool>>,
+    missing_tests: Vec<String>,
     open_keys: Vec<String>,
     decisions: String,
     dig_reply: Option<String>,
@@ -79,6 +82,15 @@ impl OptimizerWorld for FakeWorld {
             .get(&(item_id.to_string(), version.to_string()))
             .copied()
             .flatten()
+    }
+    fn commit_holds_fix(&mut self, item_id: &str, commit: &str) -> Option<bool> {
+        self.commit_holds
+            .get(&(item_id.to_string(), commit.to_string()))
+            .copied()
+            .flatten()
+    }
+    fn test_exists(&mut self, what: &str) -> bool {
+        !self.missing_tests.iter().any(|missing| missing == what)
     }
     fn open_trace_keys(&mut self) -> Vec<String> {
         self.open_keys.clone()
@@ -1946,4 +1958,546 @@ fn optimizer_read_answer_accepts_only_ready_optimizer_results() {
         assert_eq!(read_answer(&bad), None, "{bad:?}");
     }
     let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn scorecard_track_topic_retarget_and_update_at() {
+    let mut card = Scorecard::default();
+    card.budgets.ensure_defaults();
+    let slow_topic = concat!(
+        "# trace-slow-check-loop\n\n",
+        "Trace of 2026-12-30: ticket-workflow::testsuite check_loop::the_check_loop_runs hit 25 s per test (budget 10).\n",
+        "State: open. Opened: 2026-12-30\n",
+        "Trace: slow:ticket-workflow::testsuite check_loop::the_check_loop_runs\n",
+    );
+    assert!(card.track_topic(slow_topic, "split-the-slow-check-loop-test", "2026-12-31"));
+    assert!(!card.track_topic(slow_topic, "split-the-slow-check-loop-test", "2026-12-31"));
+    assert_eq!(card.tracked.len(), 1);
+    assert_eq!(
+        card.tracked[0],
+        TrackedFix {
+            key: "slow:ticket-workflow::testsuite check_loop::the_check_loop_runs".into(),
+            item_id: "split-the-slow-check-loop-test".into(),
+            queued_day: "2026-12-30".into(),
+            baseline: 25,
+            allowed: 10,
+            shipped_day: None,
+            after: None,
+            reopened: false,
+        }
+    );
+
+    let trace_of_only = concat!(
+        "# trace-step-cargo\n\n",
+        "Trace of 2026-12-29: cargo hit 30 min at p95 (budget 15).\n",
+        "State: open\n",
+        "Trace: step:cargo\n",
+    );
+    assert!(card.track_topic(trace_of_only, "speed-up-cargo", "2026-12-31"));
+    assert_eq!(card.tracked[1].queued_day, "2026-12-29");
+    assert_eq!(card.tracked[1].baseline, 30);
+    assert_eq!(card.tracked[1].allowed, 15);
+
+    let fallback_topic = "# bare-trace\n\nTrace: step:ship\n";
+    assert!(card.track_topic(fallback_topic, "speed-up-ship", "2026-12-31"));
+    assert_eq!(card.tracked[2].queued_day, "2026-12-31");
+    assert_eq!(card.tracked[2].baseline, 0);
+    assert_eq!(card.tracked[2].allowed, 20);
+
+    assert!(!card.track_topic("# no-trace\n\nState: open.\n", "other", "2026-12-31"));
+
+    assert!(card.track_topic(slow_topic, "second-slow-item", "2026-12-31"));
+    card.tracked.push(TrackedFix {
+        key: "slow:old-verified".into(),
+        item_id: "split-the-slow-check-loop-test".into(),
+        queued_day: "2026-12-01".into(),
+        baseline: 20,
+        allowed: 10,
+        shipped_day: Some("2026-12-02".into()),
+        after: Some(3),
+        reopened: false,
+    });
+    assert!(card.retarget_items(
+        &["split-the-slow-check-loop-test", "second-slow-item"],
+        "folded-slow-fix"
+    ));
+    let open_slow: Vec<&TrackedFix> = card
+        .tracked
+        .iter()
+        .filter(|f| f.key == "slow:ticket-workflow::testsuite check_loop::the_check_loop_runs")
+        .collect();
+    assert_eq!(open_slow.len(), 1);
+    assert_eq!(open_slow[0].item_id, "folded-slow-fix");
+    let closed_old = card
+        .tracked
+        .iter()
+        .find(|f| f.key == "slow:old-verified")
+        .unwrap();
+    assert_eq!(closed_old.item_id, "split-the-slow-check-loop-test");
+    assert!(!card.retarget_items(&["missing-item"], "folded-slow-fix"));
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("optimizer-update-at-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    Scorecard::update_at(&dir, |c| {
+        c.track_topic(slow_topic, "ignored-when-absent", "2026-12-31")
+    });
+    assert!(!dir.join("perf-scorecard.json").exists());
+
+    Scorecard::default().write(&dir.join("perf-scorecard.json"));
+    Scorecard::update_at(&dir, |c| {
+        c.track_topic(slow_topic, "tracked-when-present", "2026-12-31")
+    });
+    let updated = Scorecard::read(&dir.join("perf-scorecard.json")).unwrap();
+    assert_eq!(updated.tracked.len(), 1);
+    assert_eq!(updated.tracked[0].item_id, "tracked-when-present");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn trace_topic_tracked_across_queue_add_settle_fold_and_tests_bugs_lanes() {
+    assert_eq!(TRACKED_LANES, ["app", "bugs", "refactor", "tests", "tools"]);
+
+    let w = queueworld::ready("optimizer-trace-lifecycle");
+    let state_dir = w.q.tools.join("state");
+    let topics_dir = w.q.tools.join("topics");
+    fs::create_dir_all(&topics_dir).unwrap();
+    Scorecard::default().write(&state_dir.join("perf-scorecard.json"));
+
+    let topic_text = concat!(
+        "# trace-slow-db-test\n\n",
+        "Trace of 2026-12-30: prw::db concurrent_db_test hit 19 s per test (budget 10).\n",
+        "State: open. Opened: 2026-12-30\n",
+        "Trace: slow:prw::db concurrent_db_test\n",
+    );
+    fs::write(topics_dir.join("trace-slow-db-test.md"), topic_text).unwrap();
+
+    let item1_path = w.tmp.join("item1.md");
+    fs::write(
+        &item1_path,
+        concat!(
+            "**Keep concurrent db test under 10 s** *(S · bug)* Speeds up db test.\n",
+            "Topic: ~/.pr-watch-dev/topics/trace-slow-db-test.md\n",
+            "Files: dev/work.md\n",
+        ),
+    )
+    .unwrap();
+    let said = prw_dev::cmds::queueadd::add_on(
+        &w.q,
+        &[
+            item1_path.display().to_string(),
+            "--force".into(),
+            "--lane".into(),
+            "tests".into(),
+        ],
+    );
+    assert_eq!(said.code, 0, "{}{}", said.out, said.err);
+    let (lane1, id1) = said.added.unwrap();
+    assert_eq!(lane1, "tests");
+
+    let card = Scorecard::read(&state_dir.join("perf-scorecard.json")).unwrap();
+    assert_eq!(card.tracked.len(), 1);
+    assert_eq!(card.tracked[0].key, "slow:prw::db concurrent_db_test");
+    assert_eq!(card.tracked[0].item_id, id1);
+    assert_eq!(card.tracked[0].baseline, 19);
+    assert_eq!(card.tracked[0].allowed, 10);
+
+    let item2_path = w.tmp.join("item2.md");
+    fs::write(
+        &item2_path,
+        "**Trim another test fixture** *(S · bug)* Faster fixture.\nFiles: dev/work.md\n",
+    )
+    .unwrap();
+    let said2 = prw_dev::cmds::queueadd::add_on(
+        &w.q,
+        &[
+            item2_path.display().to_string(),
+            "--force".into(),
+            "--lane".into(),
+            "tests".into(),
+        ],
+    );
+    assert_eq!(said2.code, 0, "{}{}", said2.out, said2.err);
+    let (_, id2) = said2.added.unwrap();
+
+    let folded_id =
+        w.q.fold("tests", "M", "Speed up slow db tests", &[&id1, &id2])
+            .unwrap();
+    let card_after_fold = Scorecard::read(&state_dir.join("perf-scorecard.json")).unwrap();
+    assert_eq!(card_after_fold.tracked.len(), 1);
+    assert_eq!(card_after_fold.tracked[0].item_id, folded_id);
+
+    let settle_topic = concat!(
+        "# trace-slow-check-loop\n\n",
+        "Trace of 2026-12-30: ticket-workflow::testsuite check_loop::slow_loop hit 25 s per test (budget 10).\n",
+        "State: settled. Opened: 2026-12-30\n",
+        "Trace: slow:ticket-workflow::testsuite check_loop::slow_loop\n",
+    );
+    let settle_topic_path = topics_dir.join("trace-slow-check-loop.md");
+    fs::write(&settle_topic_path, settle_topic).unwrap();
+    let bug_item = sample_item("fix-slow-loop-bug");
+    let mut bug_item = bug_item;
+    bug_item.lane = "bugs".into();
+    w.q.pairs
+        .write_pair("queued", &bug_item, "Fixes slow loop.\n")
+        .unwrap();
+    w.q.branch.save("queued bugs item");
+
+    let settle_input = serde_json::json!({
+        "topic": "trace-slow-check-loop",
+        "done": true,
+        "points": ["~/.pr-watch-dev/queue/bugs/fix-slow-loop-bug.json"],
+        "carried": "",
+        "from": "",
+        "lessons": []
+    });
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_prw-dev"))
+        .args(["settle", "save"])
+        .env("PR_WATCH_TOOLS", &w.q.tools)
+        .arg(&w.q.tools)
+        .env("HOME", w.tmp.join("home"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(
+        child.stdin.as_mut().unwrap(),
+        settle_input.to_string().as_bytes(),
+    )
+    .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!settle_topic_path.exists());
+
+    let card_after_settle = Scorecard::read(&state_dir.join("perf-scorecard.json")).unwrap();
+    assert!(card_after_settle.tracked.iter().any(|f| {
+        f.key == "slow:ticket-workflow::testsuite check_loop::slow_loop"
+            && f.item_id == "fix-slow-loop-bug"
+            && f.baseline == 25
+            && f.allowed == 10
+    }));
+
+    let mut real = prw_dev::cmds::optimizer::Real::at(&w.q.tools);
+    let existing = real.existing_ids();
+    assert!(existing.contains(&folded_id));
+    assert!(existing.contains(&"fix-slow-loop-bug".to_string()));
+
+    w.q.done("tests", &folded_id, queueworld::LANDED).unwrap();
+    w.q.done("bugs", "fix-slow-loop-bug", queueworld::LANDED)
+        .unwrap();
+    w.q.branch.save("done tests and bugs");
+
+    let shipped = real.shipped_ids();
+    assert!(shipped.contains_key(&folded_id));
+    assert!(shipped.contains_key("fix-slow-loop-bug"));
+    assert_eq!(
+        shipped_sha_in(&w.q, &TRACKED_LANES, &folded_id).as_deref(),
+        Some(queueworld::LANDED)
+    );
+    assert_eq!(
+        shipped_sha_in(&w.q, &TRACKED_LANES, "fix-slow-loop-bug").as_deref(),
+        Some(queueworld::LANDED)
+    );
+}
+
+#[test]
+fn deleted_slow_test_is_skipped_via_test_exists_and_real_git_grep() {
+    let log = [
+        "PASS [ 25.000s] (1/2) ticket-workflow::testsuite check_loop::deleted_slow_fn",
+        "PASS [ 15.000s] (2/2) ticket-workflow::testsuite check_loop::live_slow_fn",
+    ]
+    .join("\n");
+
+    let mut w = FakeWorld::base();
+    w.missing_tests = vec!["ticket-workflow::testsuite check_loop::deleted_slow_fn".into()];
+    w.dig_reply = Some("SCOPE: needs-maintainer\n".into());
+    OptimizerEngine::pass(&mut w, "", "2026-12-30", None, &log);
+    assert_eq!(w.prompts.len(), 1);
+    assert!(w.prompts[0].contains("live_slow_fn"), "{}", w.prompts[0]);
+    assert!(
+        !w.prompts[0].contains("deleted_slow_fn"),
+        "{}",
+        w.prompts[0]
+    );
+    assert_eq!(w.topics.len(), 1);
+    assert!(w.topics[0].1.contains("live_slow_fn"));
+
+    let mut w_all_gone = FakeWorld::base();
+    w_all_gone.missing_tests = vec![
+        "ticket-workflow::testsuite check_loop::deleted_slow_fn".into(),
+        "ticket-workflow::testsuite check_loop::live_slow_fn".into(),
+    ];
+    w_all_gone.dig_reply = Some("SCOPE: needs-maintainer\n".into());
+    OptimizerEngine::pass(&mut w_all_gone, "", "2026-12-30", None, &log);
+    assert_eq!(w_all_gone.prompts.len(), 0);
+    assert_eq!(w_all_gone.topics.len(), 0);
+
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("optimizer-test-exists-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let app_repo = root.join("app");
+    let dev_repo = root.join("dev-repo");
+    fs::create_dir_all(app_repo.join("src")).unwrap();
+    fs::create_dir_all(dev_repo.join("src")).unwrap();
+    queueworld::git(&app_repo, &["init", "-q", "-b", "main"]);
+    queueworld::identity(&app_repo);
+    fs::write(app_repo.join("src/lib.rs"), "fn live_app_test() {}\n").unwrap();
+    queueworld::git(&app_repo, &["add", "-A"]);
+    queueworld::git(&app_repo, &["commit", "-q", "-m", "app"]);
+
+    queueworld::git(&dev_repo, &["init", "-q", "-b", "main"]);
+    queueworld::identity(&dev_repo);
+    fs::write(dev_repo.join("src/lib.rs"), "fn live_dev_test() {}\n").unwrap();
+    queueworld::git(&dev_repo, &["add", "-A"]);
+    queueworld::git(&dev_repo, &["commit", "-q", "-m", "dev"]);
+
+    assert!(test_exists_in(
+        &app_repo,
+        &dev_repo,
+        "ticket-workflow::testsuite check_loop::live_app_test"
+    ));
+    assert!(test_exists_in(
+        &app_repo,
+        &dev_repo,
+        "prw-dev::all optimizer::live_dev_test"
+    ));
+    assert!(!test_exists_in(
+        &app_repo,
+        &dev_repo,
+        "ticket-workflow::testsuite check_loop::deleted_slow_fn"
+    ));
+
+    let missing_repo = root.join("missing-repo");
+    assert!(test_exists_in(
+        &missing_repo,
+        &missing_repo,
+        "crate::deleted_slow_fn"
+    ));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn read_test_log_meta_extracts_suite_sha_and_version_holds_sha_accepts_hex_commits() {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("optimizer-log-meta-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let tz = jiff::tz::TimeZone::UTC;
+
+    assert_eq!(
+        read_test_log_meta_for_day_in(&base, "2026-12-30", &tz),
+        TestLog::default()
+    );
+
+    write_log_at(
+        &base,
+        "cargo-407357a.log",
+        "PASS [  2.000s] (1/1) prw::cargo_one\n",
+        "2026-12-30T10:00:00Z",
+    );
+    let cargo_meta = read_test_log_meta_for_day_in(&base, "2026-12-30", &tz);
+    assert!(!cargo_meta.is_suite);
+    assert_eq!(cargo_meta.sha, None);
+    assert!(cargo_meta.text.contains("prw::cargo_one"));
+
+    write_log_at(
+        &base,
+        "suite-day.log",
+        "PASS [  2.000s] (1/1) prw::suite_non_hex\n",
+        "2026-12-30T11:00:00Z",
+    );
+    let non_hex = read_test_log_meta_for_day_in(&base, "2026-12-30", &tz);
+    assert!(non_hex.is_suite);
+    assert_eq!(non_hex.sha, None);
+
+    write_log_at(
+        &base,
+        "suite-407357a.log",
+        "PASS [ 25.000s] (1/1) prw::suite_sha_test\n",
+        "2026-12-30T12:00:00Z",
+    );
+    let suite_meta = read_test_log_meta_for_day_in(&base, "2026-12-30", &tz);
+    assert!(suite_meta.is_suite);
+    assert_eq!(suite_meta.sha.as_deref(), Some("407357a"));
+    assert!(suite_meta.text.contains("prw::suite_sha_test"));
+
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    queueworld::git(&repo, &["init", "-q", "-b", "main"]);
+    queueworld::identity(&repo);
+    fs::write(repo.join("a.txt"), "1\n").unwrap();
+    queueworld::git(&repo, &["add", "-A"]);
+    queueworld::git(&repo, &["commit", "-q", "-m", "c1"]);
+    let c1 = queueworld::git(&repo, &["rev-parse", "--short=7", "HEAD"]);
+    queueworld::git(&repo, &["tag", "v1.0.0"]);
+
+    fs::write(repo.join("a.txt"), "2\n").unwrap();
+    queueworld::git(&repo, &["add", "-A"]);
+    queueworld::git(&repo, &["commit", "-q", "-m", "c2"]);
+    let c2 = queueworld::git(&repo, &["rev-parse", "--short=7", "HEAD"]);
+
+    fs::write(repo.join("a.txt"), "3\n").unwrap();
+    queueworld::git(&repo, &["add", "-A"]);
+    queueworld::git(&repo, &["commit", "-q", "-m", "c3"]);
+    let c3 = queueworld::git(&repo, &["rev-parse", "--short=7", "HEAD"]);
+    queueworld::git(&repo, &["tag", "v1.1.0"]);
+
+    assert_eq!(version_holds_sha(&repo, &c2, &c1), Some(false));
+    assert_eq!(version_holds_sha(&repo, &c2, &c2), Some(true));
+    assert_eq!(version_holds_sha(&repo, &c2, &c3), Some(true));
+    assert_eq!(version_holds_sha(&repo, &c2, "0000000"), None);
+    assert_eq!(version_holds_sha(&repo, &c2, "1.0.0"), Some(false));
+    assert_eq!(version_holds_sha(&repo, &c2, "1.1.0"), Some(true));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn slow_test_verification_gates_on_suite_sha_and_closes_absent_as_zero_only_on_full_suite() {
+    let key = "slow:ticket-workflow::testsuite check_loop::old_slow";
+    let item = "split-the-slow-check-loop-test";
+    let make_fix = || TrackedFix {
+        key: key.into(),
+        item_id: item.into(),
+        queued_day: "2026-12-30".into(),
+        baseline: 25,
+        allowed: 10,
+        shipped_day: None,
+        after: None,
+        reopened: false,
+    };
+
+    let mut w_pre = FakeWorld::base();
+    w_pre.today = "2027-01-01".into();
+    w_pre.shipped.insert(item.into(), "2026-12-30".into());
+    w_pre
+        .commit_holds
+        .insert((item.into(), "407357a".into()), Some(false));
+    w_pre.card.tracked.push(make_fix());
+    let pre_log = TestLog {
+        text: "PASS [ 25.000s] (1/1) ticket-workflow::testsuite check_loop::old_slow\n".into(),
+        is_suite: true,
+        sha: Some("407357a".into()),
+    };
+    OptimizerEngine::pass_with_test_log(&mut w_pre, "", "", "2026-12-31", None, &pre_log);
+    assert_eq!(w_pre.card.tracked[0].after, None);
+    assert!(!w_pre.card.tracked[0].reopened);
+
+    let mut w_same_day = FakeWorld::base();
+    w_same_day.today = "2026-12-30".into();
+    w_same_day.shipped.insert(item.into(), "2026-12-30".into());
+    w_same_day
+        .commit_holds
+        .insert((item.into(), "22b4a45".into()), Some(true));
+    w_same_day.card.tracked.push(make_fix());
+    let post_suite_split = TestLog {
+        text: "PASS [  3.000s] (1/2) ticket-workflow::testsuite check_loop::part_one\nPASS [  4.000s] (2/2) ticket-workflow::testsuite check_loop::part_two\n".into(),
+        is_suite: true,
+        sha: Some("22b4a45".into()),
+    };
+    OptimizerEngine::pass_with_test_log(
+        &mut w_same_day,
+        "",
+        "",
+        "2026-12-30",
+        None,
+        &post_suite_split,
+    );
+    assert_eq!(w_same_day.card.tracked[0].after, Some(0));
+    assert!(!w_same_day.card.tracked[0].reopened);
+
+    let mut w_partial = FakeWorld::base();
+    w_partial.today = "2027-01-01".into();
+    w_partial.shipped.insert(item.into(), "2026-12-30".into());
+    w_partial.card.tracked.push(make_fix());
+    let partial_cargo = TestLog {
+        text: "PASS [  1.000s] (1/1) other_crate::unrelated_test\n".into(),
+        is_suite: false,
+        sha: None,
+    };
+    OptimizerEngine::pass_with_test_log(&mut w_partial, "", "", "2026-12-31", None, &partial_cargo);
+    assert_eq!(w_partial.card.tracked[0].after, None);
+
+    let mut w_empty = FakeWorld::base();
+    w_empty.today = "2026-12-30".into();
+    w_empty.shipped.insert(item.into(), "2026-12-30".into());
+    w_empty
+        .commit_holds
+        .insert((item.into(), "22b4a45".into()), Some(true));
+    w_empty.card.tracked.push(make_fix());
+    let empty_suite = TestLog {
+        text: String::new(),
+        is_suite: true,
+        sha: Some("22b4a45".into()),
+    };
+    OptimizerEngine::pass_with_test_log(&mut w_empty, "", "", "2026-12-30", None, &empty_suite);
+    assert_eq!(w_empty.card.tracked[0].after, None);
+
+    let mut card = Scorecard {
+        tracked: vec![make_fix()],
+        ..Scorecard::default()
+    };
+    let shipped = BTreeMap::from([(item.to_string(), "2026-12-30".to_string())]);
+    let day_same = DayMetrics {
+        day: "2026-12-30".into(),
+        ..DayMetrics::default()
+    };
+    let day_next = DayMetrics {
+        day: "2026-12-31".into(),
+        ..DayMetrics::default()
+    };
+    let obs_other = BTreeMap::from([("slow:other::test".to_string(), 2)]);
+    let same_unknown = card.verify_shipped_with_suite(
+        "2027-01-01",
+        &day_same,
+        &obs_other,
+        &shipped,
+        SuiteRun {
+            is_suite: true,
+            sha: Some("deadbee"),
+        },
+        |_, _| None,
+    );
+    assert_eq!(same_unknown, []);
+    let next_unknown = card.verify_shipped_with_suite(
+        "2027-01-01",
+        &day_next,
+        &obs_other,
+        &shipped,
+        SuiteRun {
+            is_suite: true,
+            sha: Some("deadbee"),
+        },
+        |_, _| None,
+    );
+    assert_eq!(next_unknown.len(), 1);
+    assert_eq!(next_unknown[0].after, 0);
+    assert!(!next_unknown[0].still_over);
+
+    let mut card_still_slow = Scorecard {
+        tracked: vec![make_fix()],
+        ..Scorecard::default()
+    };
+    let obs_still_slow = BTreeMap::from([(key.to_string(), 18)]);
+    let verified_slow = card_still_slow.verify_shipped_with_suite(
+        "2026-12-30",
+        &day_same,
+        &obs_still_slow,
+        &shipped,
+        SuiteRun {
+            is_suite: true,
+            sha: Some("22b4a45"),
+        },
+        |_, _| Some(true),
+    );
+    assert_eq!(verified_slow.len(), 1);
+    assert_eq!(verified_slow[0].after, 18);
+    assert!(verified_slow[0].still_over);
 }

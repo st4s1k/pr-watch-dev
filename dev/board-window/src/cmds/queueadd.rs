@@ -11,6 +11,7 @@ use crate::queue::scrub::Scrub;
 use crate::queue::text::unread_needs;
 use crate::queue::Queue;
 use crate::reader::items::{lanes, Priority};
+use prw_dev_reader::cmds::optimizer::scorecard::Scorecard;
 use std::io::Write;
 use std::path::Path;
 
@@ -229,6 +230,17 @@ fn add_checked(q: &Queue, args: &[String], strings: &Strings, need_files: bool) 
     match got {
         Err(why) => told.fail(1, &format!("not queued: {why}")),
         Ok((id, stamped)) => {
+            if let Some(topic_name) = topic_of(&text) {
+                let topic_path = DevHome::of(&q.tools)
+                    .join("topics")
+                    .join(format!("{topic_name}.md"));
+                if let Ok(topic_text) = std::fs::read_to_string(&topic_path) {
+                    let today = jiff::Zoned::now().strftime("%Y-%m-%d").to_string();
+                    Scorecard::update_at(&DevHome::of(&q.tools).join("state"), |card| {
+                        card.track_topic(&topic_text, &id, &today)
+                    });
+                }
+            }
             told.line(&format!("wrote ~/.pr-watch-dev/queue/{lane}/{id}.json"));
             if let Some(line) = &stamped {
                 told.line(line);

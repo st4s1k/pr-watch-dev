@@ -1,5 +1,6 @@
 pub mod analyze;
 pub mod engine;
+pub use engine::TestLog;
 pub use prw_dev_reader::cmds::optimizer::scorecard;
 
 use super::digadd::DigAdd;
@@ -175,8 +176,12 @@ pub fn shipped_sha_in(q: &Queue, lanes: &[&str], item_id: &str) -> Option<String
     None
 }
 
+fn is_hex_commit(value: &str) -> bool {
+    (7..=40).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 pub fn version_holds_sha(repo: &Path, sha: &str, version: &str) -> Option<bool> {
-    let tag = if version.starts_with('v') {
+    let rev = if version.starts_with('v') || is_hex_commit(version) {
         version.to_string()
     } else {
         format!("v{version}")
@@ -184,7 +189,9 @@ pub fn version_holds_sha(repo: &Path, sha: &str, version: &str) -> Option<bool> 
     let status = std::process::Command::new("git")
         .arg("-C")
         .arg(repo)
-        .args(["merge-base", "--is-ancestor", sha, &tag])
+        .args(["merge-base", "--is-ancestor", sha, &rev])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status()
         .ok()?;
     match status.code() {
@@ -192,6 +199,47 @@ pub fn version_holds_sha(repo: &Path, sha: &str, version: &str) -> Option<bool> 
         Some(1) => Some(false),
         _ => None,
     }
+}
+
+fn test_fn_name(what: &str) -> Option<&str> {
+    let trimmed = what.trim();
+    let after_space = trimmed.rsplit([' ', '\t']).next().unwrap_or(trimmed);
+    let name = after_space
+        .rsplit("::")
+        .next()
+        .unwrap_or(after_space)
+        .trim();
+    (!name.is_empty()).then_some(name)
+}
+
+fn git_grep_word_in(repo: &Path, word: &str) -> Option<bool> {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["grep", "-q", "-w", "-F", "-e", word, "--", "*.rs"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .ok()?;
+    match status.code() {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
+pub fn test_exists_in(repo: &Path, dev_repo: &Path, what: &str) -> bool {
+    let Some(name) = test_fn_name(what) else {
+        return true;
+    };
+    match git_grep_word_in(repo, name) {
+        Some(true) | None => return true,
+        Some(false) => {}
+    }
+    if dev_repo != repo {
+        return git_grep_word_in(dev_repo, name).unwrap_or(true);
+    }
+    false
 }
 
 pub fn open_trace_keys_in(tools: &Path) -> Vec<String> {
@@ -330,6 +378,21 @@ impl OptimizerWorld for Real {
         version_holds_sha(&self.0.q.branch.repo, &sha, version)
     }
 
+    fn commit_holds_fix(&mut self, item_id: &str, commit: &str) -> Option<bool> {
+        let sha = shipped_sha_in(&self.0.q, &TRACKED_LANES, item_id)?;
+        version_holds_sha(&self.0.q.branch.repo, &sha, commit).or_else(|| {
+            let dev_repo = Program::dev_repo_of(&self.0.q.tools);
+            (dev_repo != self.0.q.branch.repo)
+                .then(|| version_holds_sha(&dev_repo, &sha, commit))
+                .flatten()
+        })
+    }
+
+    fn test_exists(&mut self, what: &str) -> bool {
+        let dev_repo = Program::dev_repo_of(&self.0.q.tools);
+        test_exists_in(&self.0.q.branch.repo, &dev_repo, what)
+    }
+
     fn open_trace_keys(&mut self) -> Vec<String> {
         open_trace_keys_in(&self.0.q.tools)
     }
@@ -396,11 +459,18 @@ fn read_app_spans(tools: &Path) -> Option<Value> {
     Prw::ask(&Prw::path(tools), &["logs", "spans", "--json"], PRW_LIMIT).ok()
 }
 
-pub fn read_test_log_for_day_in(sessions: &Path, day: &str, tz: &TimeZone) -> String {
+fn suite_sha_of(name: &str) -> Option<String> {
+    let rest = name.strip_prefix("suite-")?;
+    let stem = (rest.len() > 4 && rest[rest.len() - 4..].eq_ignore_ascii_case(".log"))
+        .then(|| &rest[..rest.len() - 4])?;
+    is_hex_commit(stem).then(|| stem.to_string())
+}
+
+pub fn read_test_log_meta_for_day_in(sessions: &Path, day: &str, tz: &TimeZone) -> TestLog {
     let Ok(dir) = fs::read_dir(sessions) else {
-        return String::new();
+        return TestLog::default();
     };
-    let mut logs: Vec<(bool, std::time::SystemTime, PathBuf)> = dir
+    let mut logs: Vec<(bool, std::time::SystemTime, String, PathBuf)> = dir
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -415,20 +485,32 @@ pub fn read_test_log_for_day_in(sessions: &Path, day: &str, tz: &TimeZone) -> St
             let modified = e.metadata().ok()?.modified().ok()?;
             let ts = Timestamp::try_from(modified).ok()?;
             let log_day = ts.to_zoned(tz.clone()).strftime("%Y-%m-%d").to_string();
-            (log_day == day).then_some((is_suite, modified, e.path()))
+            (log_day == day).then_some((is_suite, modified, name, e.path()))
         })
         .collect();
-    logs.sort_by_key(|l| (Reverse(l.0), Reverse(l.1)));
+    logs.sort_by(|a, b| {
+        Reverse(a.0)
+            .cmp(&Reverse(b.0))
+            .then_with(|| Reverse(a.1).cmp(&Reverse(b.1)))
+    });
     logs.iter()
-        .find_map(|(_, _, path)| {
+        .find_map(|(is_suite, _, name, path)| {
             let text = fs::read_to_string(path).ok()?;
-            text.contains("PASS [").then_some(text)
+            text.contains("PASS [").then(|| TestLog {
+                text,
+                is_suite: *is_suite,
+                sha: suite_sha_of(name),
+            })
         })
         .unwrap_or_default()
 }
 
-fn read_test_log_for_day(tools: &Path, day: &str) -> String {
-    read_test_log_for_day_in(
+pub fn read_test_log_for_day_in(sessions: &Path, day: &str, tz: &TimeZone) -> String {
+    read_test_log_meta_for_day_in(sessions, day, tz).text
+}
+
+fn read_test_log_for_day(tools: &Path, day: &str) -> TestLog {
+    read_test_log_meta_for_day_in(
         &DevHome::of(tools).join("sessions"),
         day,
         Zoned::now().time_zone(),
@@ -502,15 +584,15 @@ pub fn start(tools: &Path, day: Option<&str>, host: &dyn SessionHost) -> Result<
 
 fn pass(tools: &Path, day: &str, trace: &str) {
     let app_spans = read_app_spans(tools);
-    let cargo_log = read_test_log_for_day(tools, day);
+    let test_log = read_test_log_for_day(tools, day);
     let prior = TraceViews::archived_prior(&DevHome::of(tools).join("state/archive"), day);
-    OptimizerEngine::pass_with_prior(
+    OptimizerEngine::pass_with_test_log(
         &mut Real(Ship::at(tools, "")),
         trace,
         &prior,
         day,
         app_spans.as_ref(),
-        &cargo_log,
+        &test_log,
     );
     stamp_tried(tools);
 }

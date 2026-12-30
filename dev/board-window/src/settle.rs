@@ -3,6 +3,7 @@ use crate::devchat::DevChat;
 use crate::error::IoAt;
 use crate::topics;
 use crate::Error;
+use prw_dev_reader::cmds::optimizer::scorecard::Scorecard;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -292,6 +293,36 @@ fn table_text(tools: &Path, s: &Settle) -> Option<String> {
     Some(text)
 }
 
+fn queue_item_slug(point: &str) -> Option<&str> {
+    let file = point.split([':', '#']).next().unwrap_or("");
+    let rest = file
+        .strip_prefix("queue/")
+        .or_else(|| file.split_once("/queue/").map(|(_, r)| r))?;
+    let (_, name) = rest.rsplit_once('/')?;
+    let slug = name
+        .strip_suffix(".json")
+        .or_else(|| name.strip_suffix(".md"))?;
+    (!slug.is_empty()).then_some(slug)
+}
+
+fn track_settled_topic(tools: &Path, topic: &Path, points: &[String]) {
+    let slugs: Vec<&str> = points.iter().filter_map(|p| queue_item_slug(p)).collect();
+    if slugs.is_empty() {
+        return;
+    }
+    let Ok(topic_text) = fs::read_to_string(topic) else {
+        return;
+    };
+    let today = jiff::Zoned::now().strftime("%Y-%m-%d").to_string();
+    Scorecard::update_at(&DevHome::of(tools).join("state"), |card| {
+        let mut changed = false;
+        for slug in &slugs {
+            changed |= card.track_topic(&topic_text, slug, &today);
+        }
+        changed
+    });
+}
+
 fn save(tools: &Path) -> Result<(), Error> {
     let tools = &tools.canonicalize().at(tools.display().to_string())?;
     let mut input = String::new();
@@ -321,6 +352,7 @@ fn save(tools: &Path) -> Result<(), Error> {
         .join("topics")
         .join(format!("{}.md", s.topic));
     if s.done && topic.exists() {
+        track_settled_topic(tools, &topic, &s.points);
         fs::remove_file(&topic).at(topic.display().to_string())?;
     }
     write(&DevHome::of(tools).join(FLAG), &flag_owner())

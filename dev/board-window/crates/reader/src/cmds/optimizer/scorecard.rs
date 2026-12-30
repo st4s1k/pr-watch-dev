@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 pub const SCORECARD_FILE: &str = "perf-scorecard.json";
-pub const TRACKED_LANES: [&str; 3] = ["app", "refactor", "tools"];
+pub const TRACKED_LANES: [&str; 5] = ["app", "bugs", "refactor", "tests", "tools"];
 pub const WINDOW_DAYS: usize = 30;
 pub const RATCHET_STREAK: u32 = 3;
 pub const MAX_AUTO_QUEUE_PER_DAY: usize = 2;
@@ -77,6 +77,85 @@ fn measured(key: &str, observed: &BTreeMap<String, u64>, active: bool) -> Option
         .get(key)
         .copied()
         .or_else(|| (active && zero_when_absent(key)).then_some(0))
+}
+
+fn parse_day_token(raw: &str) -> Option<String> {
+    let token = raw
+        .trim_start()
+        .split(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | ';' | ')' | ':'))
+        .next()?;
+    (token.len() == 10 && token.parse::<Date>().is_ok()).then(|| token.to_string())
+}
+
+fn parse_leading_u64(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim_start();
+    let end = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    (end > 0)
+        .then(|| trimmed[..end].parse::<u64>().ok())
+        .flatten()
+}
+
+fn topic_trace_key(topic_text: &str) -> Option<&str> {
+    topic_text.lines().find_map(|line| {
+        let key = line.trim().strip_prefix("Trace:")?.trim();
+        (!key.is_empty()).then_some(key)
+    })
+}
+
+fn topic_day(topic_text: &str, fallback_day: &str) -> String {
+    for line in topic_text.lines() {
+        if let Some(pos) = line.find("Opened:") {
+            if let Some(day) = parse_day_token(&line[pos + "Opened:".len()..]) {
+                return day;
+            }
+        }
+    }
+    for line in topic_text.lines() {
+        if let Some(pos) = line.find("Trace of ") {
+            if let Some(day) = parse_day_token(&line[pos + "Trace of ".len()..]) {
+                return day;
+            }
+        }
+    }
+    fallback_day.to_string()
+}
+
+fn topic_baseline_and_budget(topic_text: &str) -> (Option<u64>, Option<u64>) {
+    let mut baseline = None;
+    let mut allowed = None;
+    for line in topic_text.lines() {
+        if baseline.is_none() {
+            let mut rest = line;
+            if let Some(after) = rest.trim_start().strip_prefix("hit ") {
+                if let Some(n) = parse_leading_u64(after) {
+                    baseline = Some(n);
+                    if let Some(pos) = after.find("(budget ") {
+                        allowed = parse_leading_u64(&after[pos + "(budget ".len()..]);
+                    }
+                }
+            }
+            while baseline.is_none() {
+                let Some(pos) = rest.find(" hit ") else {
+                    break;
+                };
+                let after = &rest[pos + " hit ".len()..];
+                if let Some(n) = parse_leading_u64(after) {
+                    baseline = Some(n);
+                    if let Some(bpos) = after.find("(budget ") {
+                        allowed = parse_leading_u64(&after[bpos + "(budget ".len()..]);
+                    }
+                    break;
+                }
+                rest = after;
+            }
+        }
+        if allowed.is_none() {
+            if let Some(pos) = line.find("(budget ") {
+                allowed = parse_leading_u64(&line[pos + "(budget ".len()..]);
+            }
+        }
+    }
+    (baseline, allowed)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,6 +311,12 @@ pub struct VerifiedFix {
     pub still_over: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SuiteRun<'a> {
+    pub is_suite: bool,
+    pub sha: Option<&'a str>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scorecard {
     #[serde(default)]
@@ -273,6 +358,103 @@ impl Scorecard {
                 eprintln!("scorecard: could not write {}: {err}", path.display());
             }
         }
+    }
+
+    pub fn update_at(state_dir: &Path, f: impl FnOnce(&mut Scorecard) -> bool) {
+        let path = state_dir.join(SCORECARD_FILE);
+        if !path.exists() {
+            return;
+        }
+        let lock = state_dir.join(format!("{SCORECARD_FILE}.lock.d"));
+        if let Err(err) = crate::cmds::files::with_lock(&lock, || {
+            if !path.exists() {
+                return;
+            }
+            match Self::read(&path) {
+                Ok(mut card) => {
+                    if f(&mut card) {
+                        card.write(&path);
+                    }
+                }
+                Err(err) => {
+                    eprintln!("scorecard: could not read {}: {err}", path.display());
+                }
+            }
+        }) {
+            eprintln!("scorecard: could not lock {}: {err}", path.display());
+        }
+    }
+
+    pub fn track_topic(&mut self, topic_text: &str, item_id: &str, fallback_day: &str) -> bool {
+        let item_id = item_id.trim().trim_end_matches(".json");
+        if item_id.is_empty() {
+            return false;
+        }
+        let Some(key) = topic_trace_key(topic_text) else {
+            return false;
+        };
+        if self
+            .tracked
+            .iter()
+            .any(|fix| fix.after.is_none() && fix.key == key && fix.item_id == item_id)
+        {
+            return false;
+        }
+        let queued_day = topic_day(topic_text, fallback_day);
+        let (baseline, allowed) = topic_baseline_and_budget(topic_text);
+        self.tracked.push(TrackedFix {
+            key: key.to_string(),
+            item_id: item_id.to_string(),
+            queued_day,
+            baseline: baseline.unwrap_or(0),
+            allowed: allowed.unwrap_or_else(|| self.budgets.limit_for(key).unwrap_or(0)),
+            shipped_day: None,
+            after: None,
+            reopened: false,
+        });
+        true
+    }
+
+    pub fn retarget_items(&mut self, from: &[&str], to: &str) -> bool {
+        let target = to.trim().trim_end_matches(".json");
+        if target.is_empty() || from.is_empty() {
+            return false;
+        }
+        let old: Vec<&str> = from
+            .iter()
+            .map(|s| s.trim().trim_end_matches(".json"))
+            .filter(|s| !s.is_empty())
+            .collect();
+        if old.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        let mut kept = Vec::with_capacity(self.tracked.len());
+        for mut fix in std::mem::take(&mut self.tracked) {
+            if fix.after.is_none() && old.contains(&fix.item_id.trim_end_matches(".json")) {
+                if fix.item_id != target {
+                    fix.item_id = target.to_string();
+                    changed = true;
+                }
+                if kept.iter().any(|seen: &TrackedFix| {
+                    seen.after.is_none() && seen.key == fix.key && seen.item_id == fix.item_id
+                }) {
+                    changed = true;
+                    continue;
+                }
+            } else if fix.after.is_none()
+                && fix.item_id == target
+                && kept.iter().any(|seen: &TrackedFix| {
+                    seen.after.is_none() && seen.key == fix.key && seen.item_id == fix.item_id
+                })
+            {
+                changed = true;
+                continue;
+            }
+            kept.push(fix);
+        }
+        self.tracked = kept;
+        changed
     }
 
     pub fn judge_day(&mut self, day: &DayMetrics, observed: &BTreeMap<String, u64>) -> Vec<String> {
@@ -382,7 +564,30 @@ impl Scorecard {
         observed: &BTreeMap<String, u64>,
         shipped_ids: &BTreeMap<String, String>,
     ) -> Vec<VerifiedFix> {
+        self.verify_shipped_with_suite(
+            today,
+            metrics,
+            observed,
+            shipped_ids,
+            SuiteRun::default(),
+            |_, _| None,
+        )
+    }
+
+    pub fn verify_shipped_with_suite<F>(
+        &mut self,
+        today: &str,
+        metrics: &DayMetrics,
+        observed: &BTreeMap<String, u64>,
+        shipped_ids: &BTreeMap<String, String>,
+        suite: SuiteRun<'_>,
+        mut commit_holds: F,
+    ) -> Vec<VerifiedFix>
+    where
+        F: FnMut(&str, &str) -> Option<bool>,
+    {
         let day = metrics.day.as_str();
+        let full_suite = suite.is_suite && observed.keys().any(|k| k.starts_with("slow:"));
         let mut verified = Vec::new();
         for fix in &mut self.tracked {
             if fix.after.is_some() || fix.key.starts_with("app:") {
@@ -390,6 +595,26 @@ impl Scorecard {
             }
             if fix.shipped_day.is_none() {
                 fix.shipped_day = shipped_ids.get(&fix.item_id).cloned();
+            }
+            if fix.key.starts_with("slow:") {
+                let Some(shipped_day) = fix.shipped_day.as_deref() else {
+                    continue;
+                };
+                let ready = match suite.sha.and_then(|sha| commit_holds(&fix.item_id, sha)) {
+                    Some(holds) => holds,
+                    None => day > shipped_day && day <= today,
+                };
+                if !ready {
+                    continue;
+                }
+                let after = observed
+                    .get(&fix.key)
+                    .copied()
+                    .or_else(|| full_suite.then_some(0));
+                if let Some(after) = after {
+                    verified.push(Self::finish_fix(&self.budgets, fix, after));
+                }
+                continue;
             }
             let ready = fix.shipped_day.as_deref().is_some_and(|s| day > s)
                 && (day < today || metrics.active);
@@ -413,7 +638,10 @@ impl Scorecard {
             return None;
         }
         let fix = self.tracked.iter_mut().find(|fix| {
-            fix.item_id == item_id && fix.after.is_none() && !fix.key.starts_with("app:")
+            fix.item_id == item_id
+                && fix.after.is_none()
+                && !fix.key.starts_with("app:")
+                && !fix.key.starts_with("slow:")
         })?;
         let after = measured(&fix.key, observed, true)?;
         Some(Self::finish_fix(&self.budgets, fix, after))

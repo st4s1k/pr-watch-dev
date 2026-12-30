@@ -1,9 +1,11 @@
 use super::pairs::Pairs;
 use super::text::{from_text, slug, text_of};
 use super::Queue;
+use crate::cmds::devhome::DevHome;
 use crate::reader::items::{dots_off, Item};
 use crate::reader::parts::{join_parts, lines_of, list_line, need_of, split_parts};
 use crate::Error;
+use prw_dev_reader::cmds::optimizer::scorecard::Scorecard;
 use std::collections::HashSet;
 
 pub struct Fold;
@@ -224,6 +226,9 @@ impl Fold {
         if let Err(why) = crate::topics::retarget_tracks(&q.tools, ids, &id) {
             q.say(&format!("topics: {why}"));
         }
+        Scorecard::update_at(&DevHome::of(&q.tools).join("state"), |card| {
+            card.retarget_items(ids, &id)
+        });
         q.say(&format!(
             "{lane}: folded {} items into {title} by {}",
             ids.len(),
