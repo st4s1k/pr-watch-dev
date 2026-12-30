@@ -2,7 +2,7 @@ use crate::common::Tools;
 use prw_dev::buildsdisk::BuildsDisk;
 use prw_dev::cmds::setsetting::SetSetting;
 use prw_dev::reader::items::Listed;
-use prw_dev::reader::settings;
+use prw_dev::reader::settings::{self, auto_scale_warnings, AutoScaleConfig};
 use prw_dev::reader::{Kept, Moment};
 use prw_dev::snapshot::Snapshot as BoardSnapshot;
 use prw_dev::watchdog::autoscale::{
@@ -41,6 +41,7 @@ fn base_snapshot(lanes: Vec<LaneSnapshot>) -> Snapshot {
         builds_free_gb: Some(50.0),
         release_busy: false,
         source_gated: false,
+        config: AutoScaleConfig::default(),
     }
 }
 
@@ -164,8 +165,11 @@ fn scale_up_borrows_from_idle_lanes_up_to_cap_of_eight() {
     tools.buildable_waiting = 10;
     tools.in_flight = 1;
 
+    let mut snap = base_snapshot(lanes.clone());
+    snap.config.max_per_lane = 8;
     for expected in 2..=8 {
-        let decision = AutoScale::decide(&base_snapshot(lanes.clone()), 0);
+        snap.lanes = lanes.clone();
+        let decision = AutoScale::decide(&snap, 0);
         assert_eq!(
             decision.actions,
             vec![ScaleAction::Up {
@@ -180,7 +184,8 @@ fn scale_up_borrows_from_idle_lanes_up_to_cap_of_eight() {
             .workers = expected;
     }
 
-    let capped = AutoScale::decide(&base_snapshot(lanes), 0);
+    snap.lanes = lanes;
+    let capped = AutoScale::decide(&snap, 0);
     assert_eq!(capped.actions, []);
 }
 
@@ -1095,6 +1100,191 @@ fn unserved_urgent_lane_scales_before_served_urgent_lanes_non_urgent_items() {
         AutoScale::decide(&base_snapshot(lanes), 0).actions,
         vec![ScaleAction::Up {
             lane: lane_info("refactor"),
+            workers: 2,
+        }]
+    );
+}
+
+#[test]
+fn auto_scale_config_bounds_validation_and_set_setting_allow_contradictory_pairs() {
+    let t = Tools::new("autoscale-config-set");
+    let home = t.path().join("home");
+    let read = || {
+        settings::read(
+            &mut Kept::default(),
+            &t.path().join("state"),
+            &t.path().join("sessions"),
+            &home,
+        )
+    };
+    assert_eq!(read().auto_scale, AutoScaleConfig::default());
+
+    for bad in [
+        &["autoScale", "maxWorkers", "0"][..],
+        &["autoScale", "maxWorkers", "17"][..],
+        &["autoScale", "maxPerLane", "9"][..],
+        &["autoScale", "scaleUpLoad", "0.4"][..],
+        &["autoScale", "scaleDownLoad", "12.5"][..],
+        &["autoScale", "minDiskGb", "4.0"][..],
+        &["autoScale", "priorityOrder", "bugs,tests,app"][..],
+        &["autoScale", "priorityOrder", "bugs,bugs,app,tools,refactor"][..],
+    ] {
+        let args: Vec<String> = bad.iter().map(|s| (*s).into()).collect();
+        assert!(SetSetting::run(t.path(), &args, false).is_err(), "{bad:?}");
+    }
+
+    SetSetting::run(
+        t.path(),
+        &["autoScale".into(), "maxWorkers".into(), "3".into()],
+        false,
+    )
+    .unwrap();
+    SetSetting::run(
+        t.path(),
+        &["autoScale".into(), "maxPerLane".into(), "6".into()],
+        false,
+    )
+    .unwrap();
+    SetSetting::run(
+        t.path(),
+        &["autoScale".into(), "scaleUpLoad".into(), "4.0".into()],
+        false,
+    )
+    .unwrap();
+    SetSetting::run(
+        t.path(),
+        &["autoScale".into(), "scaleDownLoad".into(), "3.0".into()],
+        false,
+    )
+    .unwrap();
+    SetSetting::run(
+        t.path(),
+        &["autoScale".into(), "minDiskGb".into(), "8".into()],
+        false,
+    )
+    .unwrap();
+    SetSetting::run(
+        t.path(),
+        &[
+            "autoScale".into(),
+            "priorityOrder".into(),
+            "refactor,tools,app,tests,bugs".into(),
+        ],
+        false,
+    )
+    .unwrap();
+
+    let cfg = read().auto_scale;
+    assert_eq!(cfg.max_workers, 3);
+    assert_eq!(cfg.max_per_lane, 6);
+    assert_eq!(cfg.effective_max_per_lane(), 3);
+    assert!((cfg.scale_up_load - 4.0).abs() < f64::EPSILON);
+    assert!((cfg.scale_down_load - 3.0).abs() < f64::EPSILON);
+    assert!((cfg.min_disk_gb - 8.0).abs() < f64::EPSILON);
+    assert_eq!(
+        cfg.priority_order,
+        vec!["refactor", "tools", "app", "tests", "bugs"]
+    );
+}
+
+#[test]
+fn auto_scale_warnings_cover_all_six_conditions_and_clean_defaults_are_empty() {
+    assert_eq!(
+        auto_scale_warnings(&AutoScaleConfig::default(), true, 10),
+        Vec::<String>::new()
+    );
+
+    let thrash = AutoScaleConfig {
+        scale_up_load: 3.0,
+        scale_down_load: 3.2,
+        ..AutoScaleConfig::default()
+    };
+    assert_eq!(auto_scale_warnings(&thrash, true, 10).len(), 1);
+
+    let low_up = AutoScaleConfig {
+        scale_up_load: 1.0,
+        scale_down_load: 3.5,
+        ..AutoScaleConfig::default()
+    };
+    assert_eq!(auto_scale_warnings(&low_up, true, 10).len(), 1);
+
+    let over_cores = AutoScaleConfig {
+        max_workers: 12,
+        ..AutoScaleConfig::default()
+    };
+    assert_eq!(auto_scale_warnings(&over_cores, true, 8).len(), 1);
+
+    let per_lane_over_total = AutoScaleConfig {
+        max_workers: 3,
+        max_per_lane: 5,
+        ..AutoScaleConfig::default()
+    };
+    assert_eq!(auto_scale_warnings(&per_lane_over_total, true, 8).len(), 1);
+
+    let low_disk = AutoScaleConfig {
+        min_disk_gb: 8.0,
+        ..AutoScaleConfig::default()
+    };
+    assert_eq!(auto_scale_warnings(&low_disk, true, 10).len(), 1);
+
+    let capped_at_one = AutoScaleConfig {
+        max_workers: 4,
+        max_per_lane: 1,
+        ..AutoScaleConfig::default()
+    };
+    assert_eq!(auto_scale_warnings(&capped_at_one, true, 10).len(), 1);
+    assert_eq!(
+        auto_scale_warnings(&capped_at_one, false, 10),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn watchdog_autoscale_honors_custom_thresholds_and_priority_order() {
+    let mut lanes: Vec<LaneSnapshot> = PRIORITY_LANES.iter().map(|l| idle_lane(l.id)).collect();
+    for id in ["bugs", "refactor"] {
+        let l = lanes.iter_mut().find(|l| l.info.id == id).unwrap();
+        l.buildable_waiting = 6;
+    }
+
+    let mut snap = base_snapshot(lanes.clone());
+    snap.config = AutoScaleConfig {
+        max_workers: 6,
+        max_per_lane: 2,
+        scale_up_load: 1.5,
+        scale_down_load: 2.5,
+        min_disk_gb: 40.0,
+        priority_order: vec![
+            "refactor".into(),
+            "tools".into(),
+            "app".into(),
+            "tests".into(),
+            "bugs".into(),
+        ],
+    };
+    snap.free_disk_gb = 39.0;
+    assert_eq!(AutoScale::decide(&snap, 0).actions, []);
+    assert!(snap.disk_cap_reason().unwrap().contains("< 40 GB"));
+
+    snap.free_disk_gb = 60.0;
+    snap.builds_free_gb = Some(60.0);
+    assert_eq!(
+        AutoScale::decide(&snap, 0).actions,
+        vec![ScaleAction::Up {
+            lane: lane_info("refactor"),
+            workers: 2,
+        }]
+    );
+
+    snap.lanes
+        .iter_mut()
+        .find(|l| l.info.id == "refactor")
+        .unwrap()
+        .workers = 2;
+    assert_eq!(
+        AutoScale::decide(&snap, 0).actions,
+        vec![ScaleAction::Up {
+            lane: lane_info("bugs"),
             workers: 2,
         }]
     );

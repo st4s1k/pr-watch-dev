@@ -1,5 +1,6 @@
 pub mod agentspan;
 pub mod artifact;
+pub mod autopick;
 pub mod branchrun;
 pub mod brokentests;
 pub mod buildcost;
@@ -109,7 +110,8 @@ pub const HELP: &[(&str, &str, &str)] = &[
     ("mode", "[normal|auto|away]", "the dev chat's mode in ~/.pr-watch/dev-mode.json: normal asks before decisions; auto decides reversible choices alone with no quiz or open question; away does the same, sends no phone push, and writes away notes. No word prints the mode and, when away, the notes file ~/.pr-watch-dev/topics/away.md."),
     ("lane-mark", "<lane> <kind> <text>", "the devboard's Mark all seen: that lane's mark of that kind kept in state/lane-<lane>.json."),
     ("endsession", "<pid> <session id|runner> [<pid> <session id|runner> ...]", "the devboard's End and Clean up on its Sessions card: each pid ended only while it is still that session."),
-    ("set-setting", "<runner|bugs|testfix|tools|refactor> <part> [value] | <groom|dig|docsweep|docsfull|doctor|triage|finder|optimizer|security|ux|retry|queue-add> <model|effort|source> <value> | <groom|dig|docsweep|docsfull|doctor|triage|finder|optimizer|security|ux|retry|queue-add> <source word> <model|effort> <value> | keep-logs-days <7 to 365> | by-size <source word> <plan|build|review> <S|M|L|XL> <model|effort> <value> | autoScaleWorkers <true|false>", "one runner or job setting changed in state/sessions.json (the devboard's presses run it); workflows and hailMary take true or false; cache-ttl takes 5m, 1h or default (the lane's Claude sessions' prompt cache time). The source words of by-size and job cells are the six of set-order."),
+    ("set-setting", "<runner|bugs|testfix|tools|refactor> <part> [value] | <groom|dig|docsweep|docsfull|doctor|triage|finder|optimizer|security|ux|retry|queue-add> <model|effort|source> <value> | <groom|dig|docsweep|docsfull|doctor|triage|finder|optimizer|security|ux|retry|queue-add> <source word> <model|effort> <value> | keep-logs-days <7 to 365> | by-size <source word> <plan|build|review> <S|M|L|XL> <model|effort> <value> | autoScaleWorkers <true|false> | autoScale <maxWorkers|maxPerLane|scaleUpLoad|scaleDownLoad|minDiskGb|priorityOrder> <value>", "one runner, job, or Auto-scale setting changed in state/sessions.json (the devboard's presses run it); workflows and hailMary take true or false; cache-ttl takes 5m, 1h or default (the lane's Claude sessions' prompt cache time). The source words of by-size and job cells are the six of set-order."),
+    ("auto-pick", autopick::ARGS, autopick::HELP),
     ("source-switch", "<source word> on|off", "one source's switch on the devboard's Sources card, kept in state/sources-on.json; Claude API credit on starts the dollar count."),
     ("dev-edition", devedition::ARGS, devedition::HELP),
     ("overlap", "<item id | title start>", "each queued or later item, in any lane, that names a file the item names, with the shared files (the dev chat folds them by hand)."),
@@ -223,6 +225,7 @@ pub fn run(tools: &Path, args: &[String], board: bool) -> Option<Result<String, 
         "usage" => usage::World::run(tools, rest),
         "trace" => trace::TraceViews::run(tools, rest),
         "set-setting" => SetSetting::run(tools, rest, board),
+        "auto-pick" => autopick::run(tools, rest, board),
         "side-by-side" => sidebyside::run(tools, rest),
         "set-order" => SetOrder::run(tools, rest, board),
         "source" => source(tools, rest, board),

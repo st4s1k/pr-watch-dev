@@ -7,7 +7,7 @@ use crate::run::cmd;
 use crate::session::chain::Chain;
 use crate::settings::{
     effort, head_name, model, model_key, picked_source, red_pick, row_name, source_models,
-    source_pick, text_width,
+    source_pick_bar, text_width,
 };
 use crate::sources::Sources;
 use crate::tables::{inset, HEAD_HIGH};
@@ -55,7 +55,7 @@ pub fn settings(ui: &mut Ui, b: &mut Board) {
             ui.set_max_width(room);
             inset(ui, |ui| {
                 let step = picked_source(b, &set, JOBS_SOURCE);
-                if source_pick(ui, b, &set, JOBS_SOURCE, "", step) {
+                if source_pick_bar(ui, b, &set, JOBS_SOURCE, "", step, "jobs") {
                     b.picks.retain(|id, _| {
                         !JOB_SETTINGS.iter().any(|(k, ..)| {
                             id == &format!("{k} model") || id == &format!("{k} effort")

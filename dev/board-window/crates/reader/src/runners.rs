@@ -19,6 +19,19 @@ pub fn session_name(lane: &str, label: &str) -> String {
     if lane == "handover" {
         return "Dev chat hand-over".to_string();
     }
+    if let Some(tab) = lane
+        .strip_prefix("auto-pick-")
+        .or_else(|| label.strip_prefix("auto-pick-"))
+    {
+        let title = match tab {
+            "by-size" => "By size",
+            "jobs" => "Jobs",
+            "runners" => "Runners",
+            "autoscale" => "Auto-scale",
+            other => other,
+        };
+        return format!("Auto-pick · {title}");
+    }
     if let Some((_, name, _)) = crate::reader::settings::JOBS
         .iter()
         .find(|(key, ..)| *key == label)

@@ -124,6 +124,7 @@ pub struct Snapshot {
     pub settings: Arc<Settings>,
     pub watchdog: Arc<Watchdog>,
     pub auto_scale_cap: Option<String>,
+    pub auto_pick: Arc<crate::cmds::autopick::AutoPickState>,
     pub health: Arc<Result<Option<Vec<Found>>, Error>>,
     pub github_alerts: Arc<Vec<AlertNotice>>,
     pub security_notices: Arc<Vec<AlertNotice>>,
@@ -371,6 +372,7 @@ impl Snapshot {
             settings: Arc::new(Settings::default()),
             watchdog: Arc::new(Watchdog::default()),
             auto_scale_cap: None,
+            auto_pick: Arc::new(crate::cmds::autopick::AutoPickState::default()),
             health: Arc::new(Ok(None)),
             github_alerts: Arc::new(vec![]),
             security_notices: Arc::new(vec![]),
@@ -483,6 +485,7 @@ impl Snapshot {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(String::from),
+            auto_pick: Arc::new(typed(r, "auto_pick")),
             health: Arc::new(health_of(r)),
             github_alerts: Arc::new(typed(r, "github_alerts")),
             security_notices: Arc::new(typed(r, "security_notices")),
@@ -580,6 +583,7 @@ impl Snapshot {
             && same_arc(&self.settings, &other.settings)
             && same_arc(&self.watchdog, &other.watchdog)
             && self.auto_scale_cap == other.auto_scale_cap
+            && same_arc(&self.auto_pick, &other.auto_pick)
             && (Arc::ptr_eq(&self.health, &other.health) || same_res(&self.health, &other.health))
             && same_arc(&self.github_alerts, &other.github_alerts)
             && same_arc(&self.security_notices, &other.security_notices)

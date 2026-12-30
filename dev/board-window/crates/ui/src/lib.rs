@@ -3,6 +3,7 @@ mod boardstore;
 pub mod boardwindow;
 pub use prw_dev_reader::away;
 pub use prw_ui::area;
+pub mod autoscale_ui;
 pub mod badges;
 pub mod buildsdisk;
 pub mod cards;

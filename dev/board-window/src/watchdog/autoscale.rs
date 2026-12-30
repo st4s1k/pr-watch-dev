@@ -9,7 +9,7 @@ use crate::control::World as ControlWorld;
 use crate::diskfull::DiskFull;
 use crate::progress::Progress;
 use crate::reader::items::{Listed, Priority};
-use crate::reader::settings::Settings;
+use crate::reader::settings::{AutoScaleConfig, Settings};
 use crate::ship::world::Real as Ship;
 use crate::snapshot::Snapshot as BoardSnapshot;
 use num_traits::ToPrimitive;
@@ -121,16 +121,16 @@ impl LaneSnapshot {
         }
     }
 
-    fn wants_more(&self) -> bool {
+    fn wants_more(&self, max_per_lane: u32) -> bool {
         self.running
             && !self.holds.paused
             && !self.holds.stopped
             && self.buildable_waiting >= 2
-            && self.workers < self.buildable_waiting.min(MAX_WORKERS)
+            && self.workers < self.buildable_waiting.min(max_per_lane)
     }
 
-    fn wants_urgent(&self) -> bool {
-        self.wants_more() && self.workers < self.urgent_waiting
+    fn wants_urgent(&self, max_per_lane: u32) -> bool {
+        self.wants_more(max_per_lane) && self.workers < self.urgent_waiting
     }
 }
 
@@ -143,6 +143,7 @@ pub struct Snapshot {
     pub builds_free_gb: Option<f64>,
     pub release_busy: bool,
     pub source_gated: bool,
+    pub config: AutoScaleConfig,
 }
 
 impl Snapshot {
@@ -152,7 +153,8 @@ impl Snapshot {
     }
 
     pub fn disk_cap_reason(&self) -> Option<String> {
-        if self.effective_free_gb() >= MIN_DISK_GB {
+        let floor = self.config.min_disk_gb;
+        if self.effective_free_gb() >= floor {
             return None;
         }
         let (disk, free) = match self.builds_free_gb {
@@ -161,7 +163,7 @@ impl Snapshot {
         };
         let gb = free.floor().max(0.0);
         Some(format!(
-            "Auto-scale held: {disk} {gb:.0} GB free (< {MIN_DISK_GB:.0} GB)"
+            "Auto-scale held: {disk} {gb:.0} GB free (< {floor:.0} GB)"
         ))
     }
 }
@@ -216,10 +218,11 @@ pub trait ScaleWorld {
 pub struct AutoScale;
 
 impl AutoScale {
-    fn priority_rank(id: &str) -> usize {
-        PRIORITY_LANES
+    fn priority_rank(order: &[String], id: &str) -> usize {
+        order
             .iter()
-            .position(|l| l.id == id)
+            .position(|lane| lane == id)
+            .or_else(|| PRIORITY_LANES.iter().position(|l| l.id == id))
             .unwrap_or(PRIORITY_LANES.len())
     }
 
@@ -234,15 +237,23 @@ impl AutoScale {
     }
 
     pub fn decide(snap: &Snapshot, prev_high_load_ticks: u32) -> Decision {
+        let cfg = &snap.config;
+        let max_workers = cfg.max_workers;
+        let max_per_lane = cfg.effective_max_per_lane();
         let cores = snap.cores.to_f64().unwrap_or(0.0);
-        let high_load = snap.cores > 0 && snap.load_1m > HIGH_LOAD_FACTOR * cores;
+        let high_load = snap.cores > 0 && snap.load_1m > cfg.scale_down_load * cores;
         let mut ticks = if high_load {
             prev_high_load_ticks.saturating_add(1)
         } else {
             0
         };
         let mut lanes = snap.lanes.clone();
-        lanes.sort_by_key(|l| (l.urgent_waiting == 0, Self::priority_rank(l.info.id)));
+        lanes.sort_by_key(|l| {
+            (
+                l.urgent_waiting == 0,
+                Self::priority_rank(&cfg.priority_order, l.info.id),
+            )
+        });
         let mut actions = Vec::new();
         for lane in &mut lanes {
             if !lane.unread && lane.workers > 1 && lane.buildable_waiting < lane.workers {
@@ -254,7 +265,7 @@ impl AutoScale {
                 });
             }
         }
-        if snap.effective_free_gb() < SCALE_DOWN_DISK_GB {
+        if snap.effective_free_gb() < cfg.scale_down_disk_gb() {
             if let Some(lane) = lanes.iter_mut().rev().find(|l| {
                 l.workers > 1
                     && l.in_flight < l.workers
@@ -284,7 +295,7 @@ impl AutoScale {
             }
         }
         let active = Self::total_active(&lanes);
-        if active > MAX_WORKERS {
+        if active > max_workers {
             if let Some(lane) = lanes
                 .iter_mut()
                 .rev()
@@ -297,11 +308,11 @@ impl AutoScale {
                     reason: DownReason::HigherPriorityNeedsSlot,
                 });
             }
-        } else if active == MAX_WORKERS {
+        } else if active == max_workers {
             let wanting = lanes
                 .iter()
-                .position(LaneSnapshot::wants_urgent)
-                .or_else(|| lanes.iter().position(LaneSnapshot::wants_more));
+                .position(|l| l.wants_urgent(max_per_lane))
+                .or_else(|| lanes.iter().position(|l| l.wants_more(max_per_lane)));
             if let Some(hi) = wanting {
                 if let Some(lane) = lanes[hi + 1..]
                     .iter_mut()
@@ -318,17 +329,17 @@ impl AutoScale {
             }
         }
         let can_scale_up = actions.is_empty()
-            && Self::total_active(&lanes) < MAX_WORKERS
+            && Self::total_active(&lanes) < max_workers
             && snap.cores > 0
-            && snap.load_1m < SCALE_UP_LOAD_FACTOR * cores
-            && snap.effective_free_gb() >= MIN_DISK_GB
+            && snap.load_1m < cfg.scale_up_load * cores
+            && snap.effective_free_gb() >= cfg.min_disk_gb
             && !snap.release_busy
             && !snap.source_gated;
         if can_scale_up {
             let picked = lanes
                 .iter()
-                .position(LaneSnapshot::wants_urgent)
-                .or_else(|| lanes.iter().position(LaneSnapshot::wants_more));
+                .position(|l| l.wants_urgent(max_per_lane))
+                .or_else(|| lanes.iter().position(|l| l.wants_more(max_per_lane)));
             if let Some(idx) = picked {
                 let lane = &mut lanes[idx];
                 lane.workers += 1;
@@ -515,6 +526,7 @@ impl ScaleWorld for RealAutoScale<'_> {
             builds_free_gb,
             release_busy,
             source_gated,
+            config: settings.auto_scale,
         })
     }
 

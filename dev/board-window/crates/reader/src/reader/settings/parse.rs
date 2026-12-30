@@ -1,3 +1,4 @@
+use super::autoscale::AutoScaleConfig;
 use super::defaults::{
     agy_claude_effort, agy_claude_model, field, gemini_job_default, is_gemini, known, model_ok,
     shown, Known, Stage, BY_SIZE, EFFORTS, FILE, JOBS, JOB_EFFORTS, JOB_SETTINGS, LANES,
@@ -188,6 +189,10 @@ pub struct Settings {
     #[serde(default)]
     pub auto_scale_workers: bool,
     #[serde(default)]
+    pub auto_scale: AutoScaleConfig,
+    #[serde(default)]
+    pub auto_scale_unread: Option<String>,
+    #[serde(default)]
     pub rests: BTreeMap<String, Rest>,
     pub used_up: Result<Option<i64>, String>,
     pub antigravity_off_at: Result<Option<i64>, String>,
@@ -242,6 +247,8 @@ impl Default for Settings {
             on: Masters::default(),
             on_unread: None,
             auto_scale_workers: false,
+            auto_scale: AutoScaleConfig::default(),
+            auto_scale_unread: None,
             rests: BTreeMap::new(),
             used_up: Ok(None),
             antigravity_off_at: Ok(None),
@@ -612,6 +619,16 @@ pub fn read(kept: &mut Kept, state: &Path, sessions: &Path, home: &Path) -> Sett
     );
     let models_read = kept.read(&state.join(agy::FILE));
     let sessions_file = kept.json(&state.join("sessions.json"));
+    let (auto_scale, auto_scale_unread) = sessions_file
+        .as_ref()
+        .and_then(Value::as_object)
+        .map_or_else(
+            || (AutoScaleConfig::default(), None),
+            |all| match AutoScaleConfig::parse_from(all) {
+                Ok(cfg) => (cfg, None),
+                Err(why) => (AutoScaleConfig::default(), Some(why.to_string())),
+            },
+        );
     Settings {
         lanes,
         jobs,
@@ -622,6 +639,8 @@ pub fn read(kept: &mut Kept, state: &Path, sessions: &Path, home: &Path) -> Sett
             .as_ref()
             .and_then(|j| j.get("autoScaleWorkers")?.as_bool())
             .unwrap_or(false),
+        auto_scale,
+        auto_scale_unread,
         rests: rests(kept, state),
         used_up: used_up(kept, state).map_err(|why| why.to_string()),
         antigravity_off_at: off_at(kept, state).map_err(|why| why.to_string()),
@@ -995,6 +1014,7 @@ impl Settings {
         bad.extend(self.antigravity_off_at.as_ref().err());
         bad.extend(self.orders_unread.as_ref());
         bad.extend(self.on_unread.as_ref());
+        bad.extend(self.auto_scale_unread.as_ref());
         let mut lines: Vec<String> = vec![];
         for why in bad {
             let line = format!("Settings: {why}");

@@ -3,8 +3,9 @@ use crate::cmds::devhome::DevHome;
 use crate::error::Error;
 use crate::reader::agy;
 use crate::reader::settings::{
-    by_size, by_size_defaults, cell_model, job, lane, model_ok, review_model, sizes_json, LaneSet,
-    RunsWhere, Source, Stage, JOB_EFFORTS, JOB_SETTINGS, LANES, SIZE_EFFORTS,
+    by_size, by_size_defaults, cell_model, job, lane, model_ok, review_model, sizes_json,
+    AutoScaleConfig, LaneSet, RunsWhere, Source, Stage, JOB_EFFORTS, JOB_SETTINGS, LANES,
+    SIZE_EFFORTS,
 };
 use crate::reader::sources::Step;
 use crate::session::agy::Agy;
@@ -35,7 +36,8 @@ pub const USAGE: &str = "usage: set-setting <runner|bugs|testfix|tools|refactor>
 <groom|dig|docsweep|docsfull|doctor|triage|finder|optimizer|security|ux|retry|queue-add> <source word> <model|effort> <value> | \
 keep-logs-days <7 to 365> | \
 by-size <api|antigravity-claude-subscription|antigravity-gemini-subscription|subscription|antigravity-claude-api|antigravity-gemini-api> \
-<plan|build|review> <S|M|L|XL> <model|effort> <value> | autoScaleWorkers <true|false>";
+<plan|build|review> <S|M|L|XL> <model|effort> <value> | autoScaleWorkers <true|false> | \
+autoScale <maxWorkers|maxPerLane|scaleUpLoad|scaleDownLoad|minDiskGb|priorityOrder> <value>";
 
 pub struct SetSetting;
 
@@ -202,6 +204,61 @@ impl SetSetting {
             let word = |b: bool| (if b { "on" } else { "off" }).to_string();
             Some(("auto-scale workers".into(), word(was), word(on)))
         })
+    }
+
+    fn auto_scale_part(
+        tools: &Path,
+        field: &str,
+        value: &str,
+    ) -> Result<Option<(String, String, String)>, Error> {
+        let parsed = match field {
+            "maxWorkers" => json!(AutoScaleConfig::parse_max_workers(value)?),
+            "maxPerLane" => json!(AutoScaleConfig::parse_max_per_lane(value)?),
+            "scaleUpLoad" => json!(AutoScaleConfig::parse_scale_up_load(value)?),
+            "scaleDownLoad" => json!(AutoScaleConfig::parse_scale_down_load(value)?),
+            "minDiskGb" => json!(AutoScaleConfig::parse_min_disk_gb(value)?),
+            "priorityOrder" => json!(AutoScaleConfig::parse_priority_order(value)?),
+            _ => return Err(Self::wrong()),
+        };
+        let now_text = match &parsed {
+            Value::Array(list) => list
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(","),
+            other => other.to_string(),
+        };
+        Self::edit(tools, |all| {
+            let current = AutoScaleConfig::parse_from(all).unwrap_or_default();
+            let mut obj = current.to_json().as_object().cloned().unwrap_or_default();
+            let was = match obj.get(field) {
+                Some(Value::Array(list)) => list
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(","),
+                Some(other) => other.to_string(),
+                None => String::new(),
+            };
+            obj.insert(field.into(), parsed);
+            all.insert("autoScale".into(), Value::Object(obj));
+            Some((format!("auto-scale {field}"), was, now_text))
+        })
+    }
+
+    pub fn apply_auto_scale(tools: &Path, cfg: &AutoScaleConfig, board: bool) -> Result<(), Error> {
+        let said = Self::edit(tools, |all| {
+            let was = AutoScaleConfig::parse_from(all)
+                .unwrap_or_default()
+                .to_json()
+                .to_string();
+            let now = cfg.to_json();
+            let now_str = now.to_string();
+            all.insert("autoScale".into(), now);
+            Some(("auto-scale rules".into(), was, now_str))
+        })?;
+        Self::tell(tools, board, said);
+        Ok(())
     }
 
     fn keep_days(tools: &Path, text: &str) -> Result<Option<(String, String, String)>, Error> {
@@ -527,6 +584,7 @@ impl SetSetting {
         let said = match at(0).unwrap_or("") {
             "keep-logs-days" => Self::keep_days(tools, at(1).unwrap_or(""))?,
             "autoScaleWorkers" => Self::auto_scale_workers(tools, at(1).unwrap_or(""))?,
+            "autoScale" => Self::auto_scale_part(tools, at(1).unwrap_or(""), at(2).unwrap_or(""))?,
             "by-size" => Self::by_size_part(
                 tools,
                 at(1).unwrap_or(""),

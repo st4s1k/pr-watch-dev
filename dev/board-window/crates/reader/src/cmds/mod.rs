@@ -1,3 +1,4 @@
+pub mod autopick;
 pub mod devhome;
 pub mod files;
 pub mod lanemark;

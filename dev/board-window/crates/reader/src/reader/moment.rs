@@ -396,6 +396,11 @@ impl Moment {
             .read(&state.join(crate::watchdog::autoscale::CAP_FILE))
             .and_then(|text| crate::watchdog::autoscale::read_cap(&text));
         read.insert("auto_scale_cap".into(), json!(auto_scale_cap));
+        let auto_pick = kept
+            .read(&state.join(crate::cmds::autopick::AUTO_PICK_FILE))
+            .map(|text| crate::cmds::autopick::AutoPickState::from_text(&text))
+            .unwrap_or_default();
+        read.insert("auto_pick".into(), json!(auto_pick));
         let has_gcp_key = (!DevHome::in_test()
             || std::env::var_os("PRW_SECURITY_COMMAND").is_some())
             && crate::gcp::has_saved_key();

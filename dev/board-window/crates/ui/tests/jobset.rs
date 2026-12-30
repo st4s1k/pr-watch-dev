@@ -381,3 +381,42 @@ fn the_jobs_settings_have_no_when_field() {
     );
     common::picture(&mut h, "jobs-card", Some(frame));
 }
+
+#[test]
+fn jobs_tab_auto_pick_dispatches_and_supports_undo() {
+    use prw_dev_ui::cmds::autopick::{AutoPickEntry, AutoPickState};
+
+    let rec = Recorder::new();
+    let mut r = saved();
+    let mut ap = AutoPickState::default();
+    ap.entries.insert(
+        "jobs:subscription".into(),
+        AutoPickEntry {
+            running: false,
+            summary: "Updated 10 cells for Claude subscription — fresh".into(),
+            has_undo: true,
+            snapshot: None,
+            updated_at: None,
+        },
+    );
+    r["auto_pick"] = json!(ap);
+    let mut h = running(r, &rec, WIDE);
+    fold(&mut h, "Jobs settings");
+    for _ in 0..3 {
+        settle(&mut h);
+    }
+    h.get_by_label("Auto-pick").click();
+    common::wait_for(&mut h, &rec, 1);
+    assert!(
+        rec.calls()[0].starts_with("auto-pick jobs --source "),
+        "{:?}",
+        rec.calls()
+    );
+    h.get_by_label("Undo").click();
+    common::wait_for(&mut h, &rec, 2);
+    assert!(
+        rec.calls()[1].starts_with("auto-pick undo jobs --source "),
+        "{:?}",
+        rec.calls()
+    );
+}

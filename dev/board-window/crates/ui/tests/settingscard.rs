@@ -461,6 +461,14 @@ fn by_size_col_l_fits_orchestrator_neon() {
     ));
     s.orders.plan = vec![Step::Agy(Pool::Gemini, Way::Subscription)];
     s.orders.build = s.orders.plan.clone();
+    s.by_size
+        .tables
+        .get_mut("antigravity-gemini-subscription")
+        .unwrap()
+        .build
+        .get_mut("L")
+        .unwrap()
+        .model = Ok("gemini-pro-orchestrator-neon".into());
     r["settings"] = serde_json::to_value(&s).unwrap();
 
     for width in [WIDE, 624.0] {
@@ -521,5 +529,145 @@ fn narrow_two_rows_does_not_clip_workflows_when_runs_on_is_also_shown() {
         !workflows_text.cut,
         "Workflows label was clipped: {:?}",
         workflows_text.seen
+    );
+}
+
+#[test]
+fn auto_pick_buttons_render_per_tab_absent_on_sources_and_show_running_and_undo() {
+    use crate::paneswidth::draw_card;
+    use prw_dev_ui::cmds::autopick::{AutoPickEntry, AutoPickState};
+    use prw_dev_ui::panes::{DevCard, SettingsTab};
+    use prw_dev_ui::Recorder;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let rec = Arc::new(Recorder::new());
+    let mut r = saved();
+    let mut ap = AutoPickState::default();
+    ap.entries.insert(
+        "by-size:subscription".into(),
+        AutoPickEntry {
+            running: false,
+            summary: "Updated 4 cells for Claude subscription — tuned".into(),
+            has_undo: true,
+            snapshot: None,
+            updated_at: None,
+        },
+    );
+    ap.entries.insert(
+        "runners".into(),
+        AutoPickEntry {
+            running: true,
+            summary: String::new(),
+            has_undo: false,
+            snapshot: None,
+            updated_at: None,
+        },
+    );
+    r["auto_pick"] = json!(ap);
+
+    let mut board = Board::running(r, Arc::clone(&rec) as Arc<_>);
+    board.settings_tab = SettingsTab::Sources;
+    let mut h = draw_card(DevCard::BuildSettings, WIDE, board);
+    for _ in 0..3 {
+        settle(&mut h);
+    }
+    assert_eq!(
+        h.query_all(By::new().role(Role::Button).label("Auto-pick"))
+            .count(),
+        0,
+        "Sources tab must never show Auto-pick"
+    );
+
+    h.state_mut().settings_tab = SettingsTab::BySize;
+    for _ in 0..3 {
+        settle(&mut h);
+    }
+    h.query_all(By::new().role(Role::Button).label("Auto-pick"))
+        .next()
+        .expect("By size Auto-pick button")
+        .click();
+    common::wait_for(&mut h, &rec, 1);
+    assert!(
+        rec.calls()[0].starts_with("auto-pick by-size --source "),
+        "{:?}",
+        rec.calls()
+    );
+    assert!(has_painted_text(
+        &h,
+        "Updated 4 cells for Claude subscription — tuned"
+    ));
+    h.query_all(By::new().role(Role::Button).label("Undo"))
+        .next()
+        .expect("By size Undo button")
+        .click();
+    common::wait_for(&mut h, &rec, 2);
+    assert!(
+        rec.calls()[1].starts_with("auto-pick undo by-size --source "),
+        "{:?}",
+        rec.calls()
+    );
+
+    h.state_mut().settings_tab = SettingsTab::Runners;
+    for _ in 0..3 {
+        settle(&mut h);
+    }
+    let picking = h
+        .query_all(By::new().role(Role::Button).label("Picking…"))
+        .next()
+        .expect("Runners Picking… disabled button");
+    assert!(picking.accesskit_node().is_disabled());
+}
+
+#[test]
+fn runners_tab_renders_auto_scale_controls_priority_arrows_and_inline_warnings() {
+    use crate::paneswidth::draw_card;
+    use prw_dev_ui::panes::{DevCard, SettingsTab};
+    use prw_dev_ui::Recorder;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let rec = Arc::new(Recorder::new());
+    let mut r = saved();
+    r["settings"]["auto_scale_workers"] = json!(true);
+    r["settings"]["auto_scale"] = json!({
+        "maxWorkers": 3,
+        "maxPerLane": 5,
+        "scaleUpLoad": 1.0,
+        "scaleDownLoad": 1.2,
+        "minDiskGb": 8.0,
+        "priorityOrder": ["bugs", "tests", "app", "tools", "refactor"]
+    });
+    let mut board = Board::running(r, Arc::clone(&rec) as Arc<_>);
+    board.settings_tab = SettingsTab::Runners;
+    let mut h = draw_card(DevCard::BuildSettings, WIDE, board);
+    for _ in 0..3 {
+        settle(&mut h);
+    }
+    for label in [
+        "Max total workers",
+        "Max per lane",
+        "Scale up below load",
+        "Scale down above load",
+        "Min free disk",
+    ] {
+        assert!(
+            h.query_all(By::new().role(Role::ComboBox).label(label))
+                .next()
+                .is_some(),
+            "missing Auto-scale control {label}"
+        );
+    }
+    assert!(has_painted_text(&h, "workers will thrash up and down"));
+    assert!(has_painted_text(&h, "risks build-volume stalls"));
+
+    h.query_all(By::new().role(Role::Button).label("Move lane down"))
+        .next()
+        .expect("Move lane down button")
+        .click();
+    common::wait_for(&mut h, &rec, 1);
+    assert_eq!(
+        rec.calls(),
+        ["set-setting autoScale priorityOrder tests,bugs,app,tools,refactor"]
     );
 }

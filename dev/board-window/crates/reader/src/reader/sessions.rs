@@ -323,6 +323,10 @@ fn runner_sessions(
         ("security", crate::watchdog::daily::SECURITY),
         ("ux", crate::watchdog::daily::UX_AUDIT),
         ("docsweep", crate::cmds::docsweep::sweep::DOCS_SWEEP),
+        ("auto-pick-by-size", "pr-watch-auto-pick-by-size"),
+        ("auto-pick-jobs", "pr-watch-auto-pick-jobs"),
+        ("auto-pick-runners", "pr-watch-auto-pick-runners"),
+        ("auto-pick-autoscale", "pr-watch-auto-pick-autoscale"),
     ];
     for (tmux, _) in panes {
         if let Some(b) = LaneWorker::of_tmux(tmux).filter(|b| b.n >= 2) {

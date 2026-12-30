@@ -7,7 +7,7 @@ use prw_dev_ui::{live, Board};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const EXPECTED_LABELS: [&str; 559] = [
+const EXPECTED_LABELS: [&str; 561] = [
     "#",
     "#",
     "#",
@@ -30,6 +30,8 @@ const EXPECTED_LABELS: [&str; 559] = [
     "At first",
     "At first down",
     "At first up",
+    "Auto-pick",
+    "Auto-pick",
     "Auto-scale workers",
     "Auto-scale workers",
     "Billing",

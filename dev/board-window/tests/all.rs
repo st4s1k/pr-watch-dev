@@ -23,6 +23,7 @@ mod agylog;
 mod answerfile;
 mod appbundle;
 mod artifact;
+mod autopick;
 mod autoscale;
 mod batch;
 mod boardwindow;

@@ -1,3 +1,4 @@
+use crate::autoscale_ui::{auto_pick_bar, auto_scale_section};
 use crate::controls::{sized, widest_face, Barred, Controls};
 use crate::jobset::NO_EFFORT;
 use crate::reader::settings::{
@@ -80,8 +81,13 @@ pub fn runners_body(ui: &mut Ui, b: &mut Board) {
         .show(ui, |ui| {
             ui.set_max_width(pick.room);
             inset(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    auto_pick_bar(ui, b, "runners", None, "runners");
+                });
                 let w = wide(ui, &pick.set, pick.by_size_step, pick.any_runs_on);
                 draw_runners(ui, b, &pick, w.as_ref());
+                ui.add_space(BY_SIZE_GAP);
+                auto_scale_section(ui, b, &pick.set);
             });
         });
     if let Some(why) = why {
@@ -509,15 +515,16 @@ pub(crate) fn picked_source(b: &Board, s: &Settings, id: &str) -> Step {
         .unwrap_or_else(|| Sources::in_use(s))
 }
 
-pub(crate) fn source_pick(
+pub(crate) fn source_pick_bar(
     ui: &mut Ui,
     b: &mut Board,
     s: &Settings,
     id: &str,
     prefix: &str,
     step: Step,
+    tab: &str,
 ) -> bool {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let t = theme::tokens(ui.ctx());
         ui.label(RichText::new("Source").color(t.muted));
         let labels = Step::ALL.map(|step| step.label());
@@ -529,14 +536,19 @@ pub(crate) fn source_pick(
             Some(note) => format!("{} \u{b7} {note}", step.label()),
             None => step.label().to_string(),
         };
-        if let Some(label) = Controls::dropdown_face(ui, id, step.label(), &face, &labels, &notes) {
+        let changed = if let Some(label) =
+            Controls::dropdown_face(ui, id, step.label(), &face, &labels, &notes)
+        {
             if !prefix.is_empty() {
                 b.picks.retain(|key, _| !key.starts_with(prefix));
             }
             b.picks.insert(id.into(), label);
-            return true;
-        }
-        false
+            true
+        } else {
+            false
+        };
+        auto_pick_bar(ui, b, tab, Some(step), tab);
+        changed
     })
     .inner
 }
@@ -605,7 +617,7 @@ impl SizeCols {
 
 fn by_size_table(ui: &mut Ui, b: &mut Board, s: &Settings, wide: &SizeCols) {
     let step = picked_source(b, s, BY_SIZE_SOURCE);
-    source_pick(ui, b, s, BY_SIZE_SOURCE, "by size ", step);
+    source_pick_bar(ui, b, s, BY_SIZE_SOURCE, "by size ", step, "by-size");
     let SizeCols {
         first,
         label: label_w,
