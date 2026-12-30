@@ -320,6 +320,7 @@ fn runner_sessions(
         ("dig", crate::loops::digs::DIG),
         ("finder", crate::watchdog::daily::FINDER),
         ("optimizer", crate::watchdog::daily::OPTIMIZER),
+        ("security", crate::watchdog::daily::SECURITY),
         ("docsweep", crate::cmds::docsweep::sweep::DOCS_SWEEP),
     ];
     for (tmux, _) in panes {

@@ -3,6 +3,7 @@ pub mod files;
 pub mod lanemark;
 pub mod livestream;
 pub mod optimizer;
+pub mod securityscan;
 pub mod setsetting;
 pub mod usage;
 

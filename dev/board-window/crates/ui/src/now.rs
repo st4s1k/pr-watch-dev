@@ -306,11 +306,14 @@ impl PressOp {
                     .unwrap_or_default();
                 Some(Self::GateSet { keys })
             }
-            "groom-check" | "docsweep" | "dig" | "optimizer" if word(1) == "start" => {
+            "groom-check" | "docsweep" | "dig" | "optimizer" | "security-scan"
+                if word(1) == "start" =>
+            {
                 let key = match word(0) {
                     "groom-check" => "groom",
                     "dig" => "dig",
                     "optimizer" => "optimizer",
+                    "security-scan" => "security",
                     _ if word(2) == "--full" => "docsfull",
                     _ => "docsweep",
                 };

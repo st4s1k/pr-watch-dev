@@ -45,6 +45,7 @@ pub mod remotecargo;
 pub mod replycheck;
 pub mod say;
 pub mod screenguard;
+pub mod securityscan;
 pub mod sessionmux;
 pub mod setorder;
 pub mod setsetting;
@@ -106,7 +107,7 @@ pub const HELP: &[(&str, &str, &str)] = &[
     ("mode", "[normal|auto|away]", "the dev chat's mode in ~/.pr-watch/dev-mode.json: normal asks before decisions; auto decides reversible choices alone with no quiz or open question; away does the same, sends no phone push, and writes away notes. No word prints the mode and, when away, the notes file ~/.pr-watch-dev/topics/away.md."),
     ("lane-mark", "<lane> <kind> <text>", "the devboard's Mark all seen: that lane's mark of that kind kept in state/lane-<lane>.json."),
     ("endsession", "<pid> <session id|runner> [<pid> <session id|runner> ...]", "the devboard's End and Clean up on its Sessions card: each pid ended only while it is still that session."),
-    ("set-setting", "<runner|bugs|testfix|tools|refactor> <part> [value] | <groom|dig|docsweep|docsfull|doctor|triage|finder|optimizer|retry|queue-add> <model|effort|source> <value> | <groom|dig|docsweep|docsfull|doctor|triage|finder|optimizer|retry|queue-add> <source word> <model|effort> <value> | keep-logs-days <7 to 365> | by-size <source word> <plan|build|review> <S|M|L|XL> <model|effort> <value> | autoScaleWorkers <true|false>", "one runner or job setting changed in state/sessions.json (the devboard's presses run it); workflows and hailMary take true or false; cache-ttl takes 5m, 1h or default (the lane's Claude sessions' prompt cache time). The source words of by-size and job cells are the six of set-order."),
+    ("set-setting", "<runner|bugs|testfix|tools|refactor> <part> [value] | <groom|dig|docsweep|docsfull|doctor|triage|finder|optimizer|security|retry|queue-add> <model|effort|source> <value> | <groom|dig|docsweep|docsfull|doctor|triage|finder|optimizer|security|retry|queue-add> <source word> <model|effort> <value> | keep-logs-days <7 to 365> | by-size <source word> <plan|build|review> <S|M|L|XL> <model|effort> <value> | autoScaleWorkers <true|false>", "one runner or job setting changed in state/sessions.json (the devboard's presses run it); workflows and hailMary take true or false; cache-ttl takes 5m, 1h or default (the lane's Claude sessions' prompt cache time). The source words of by-size and job cells are the six of set-order."),
     ("source-switch", "<source word> on|off", "one source's switch on the devboard's Sources card, kept in state/sources-on.json; Claude API credit on starts the dollar count."),
     ("dev-edition", devedition::ARGS, devedition::HELP),
     ("overlap", "<item id | title start>", "each queued or later item, in any lane, that names a file the item names, with the shared files (the dev chat folds them by hand)."),
@@ -120,6 +121,7 @@ pub const HELP: &[(&str, &str, &str)] = &[
     ("remote-cargo", remotecargo::ARGS, remotecargo::HELP),
     ("refactor-find", "[--now | start]", "the Refactor finder pass: runs a daily code-quality diff scan of the last 24 h on origin/main across crates/ and dev/ (even when the Refactor lane is full), fills the Refactor lane to 3 from code-health measures when under 3, and runs a weekly deep read of the three worst app or dev crates (Refactor finder in Jobs). --now bypasses the 24 h diff cooldown. start: the devboard's Run now in session pr-watch-finder."),
     ("optimizer", "[start]", "the daily Optimizer pass: updates state/perf-scorecard.json, checks shipped fixes, opens S-bug tools items for failing steps and hook refusals, digs the top bottleneck, and auto-queues up to 2 dev-only tools items at high priority (Optimizer in Jobs). start: the devboard's Run now in session pr-watch-optimizer."),
+    ("security-scan", "[start] [--full]", "the Security scanner pass: scans new commits on origin/main and runs a daily full-app audit for CVEs, secrets, static hygiene, GitHub alerts, and cross-crate threat surfaces (Security scanner in Jobs). --full forces a full-app audit. start: the devboard's Run now in session pr-watch-security."),
     ("tests", "[start]", "the tests job: each new release tested beside the builds, one at a time; what still fails in the rerun is queued for the tests runner.\nIts state is in state/tests-job.json. start: the devboard's Run now, triggers an on-demand full suite run, none while one runs."),
     ("watch", "", "the watchdog: every lane's trouble gets a doctor session (specs/watchdog.md). start starts it."),
     ("errors", "", "the errors loop: PR Watch's new error records triaged by one short session per batch (state/errors.json). start starts it."),
@@ -353,6 +355,7 @@ pub fn main(args: &[String]) -> i32 {
         "dev-edition" => return devedition::DevEdition::main(&tools, &args[1..]),
         "refactor-find" => return refactorfind::main(&tools, &args[1..]),
         "optimizer" => return optimizer::main(&tools, &args[1..]),
+        "security-scan" => return securityscan::main(&tools, &args[1..]),
         "tests" => return crate::testsjob::TestsJob::cli(&tools, &args[1..]),
         "watch" => return crate::watchdog::watch::Watch::main(&tools),
         "errors" => return crate::errors::ErrorsLoop::main(&tools),

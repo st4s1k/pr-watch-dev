@@ -128,6 +128,7 @@ impl<'a> Watch<'a> {
         self.guarded("daily look", || {
             Daily::finder_due(self.clock, self.state, self.sessions, self.releases);
             Daily::optimizer_due(self.clock, self.state, self.sessions, self.releases);
+            Daily::security_due(self.clock, self.state, self.sessions, self.releases);
             Daily::docs_due(self.clock, self.state, self.sessions, self.releases);
         });
         self.guarded("groom look", || {

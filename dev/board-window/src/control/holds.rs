@@ -172,7 +172,7 @@ impl Holds {
             Ok(holds) => holds,
             Err(err) => return Some(Bar::Unread(err.to_string())),
         };
-        let own_only = matches!(id, "optimizer" | "finder");
+        let own_only = matches!(id, "optimizer" | "finder" | "security");
         let paused = (!id.is_empty() && holds.paused.contains_key(id))
             || (!own_only && holds.paused.contains_key(ALL));
         paused.then_some(Bar::Paused)

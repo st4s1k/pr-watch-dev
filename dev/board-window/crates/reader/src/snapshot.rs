@@ -126,6 +126,7 @@ pub struct Snapshot {
     pub auto_scale_cap: Option<String>,
     pub health: Arc<Result<Option<Vec<Found>>, Error>>,
     pub github_alerts: Arc<Vec<AlertNotice>>,
+    pub security_notices: Arc<Vec<AlertNotice>>,
     pub gcp_vm: Arc<crate::gcp::state::GcpVmSnap>,
     pub sessions: Arc<Sessions>,
     pub log: Arc<Result<Vec<String>, Error>>,
@@ -372,6 +373,7 @@ impl Snapshot {
             auto_scale_cap: None,
             health: Arc::new(Ok(None)),
             github_alerts: Arc::new(vec![]),
+            security_notices: Arc::new(vec![]),
             gcp_vm: Arc::new(crate::gcp::state::GcpVmSnap::default()),
             sessions: Arc::new(Sessions::default()),
             log: Arc::new(Err(Error::Unread("not read".into()))),
@@ -483,6 +485,7 @@ impl Snapshot {
                 .map(String::from),
             health: Arc::new(health_of(r)),
             github_alerts: Arc::new(typed(r, "github_alerts")),
+            security_notices: Arc::new(typed(r, "security_notices")),
             gcp_vm: Arc::new(typed(r, "gcp_vm")),
             sessions: Arc::new(sessions_of(r)),
             log: Arc::new(made(&r["log"], "log")),
@@ -579,6 +582,7 @@ impl Snapshot {
             && self.auto_scale_cap == other.auto_scale_cap
             && (Arc::ptr_eq(&self.health, &other.health) || same_res(&self.health, &other.health))
             && same_arc(&self.github_alerts, &other.github_alerts)
+            && same_arc(&self.security_notices, &other.security_notices)
             && same_arc(&self.gcp_vm, &other.gcp_vm)
             && same_arc(&self.sessions, &other.sessions)
             && (Arc::ptr_eq(&self.log, &other.log) || same_res(&self.log, &other.log))

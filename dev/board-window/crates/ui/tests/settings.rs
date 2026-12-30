@@ -145,6 +145,7 @@ fn with_nothing_saved_only_the_finder_runs_on_fable() {
     for (key, model) in [
         ("groom", "opus"),
         ("optimizer", "opus"),
+        ("security", "opus"),
         ("finder", "fable"),
     ] {
         let job = &s.jobs[key];
@@ -164,7 +165,7 @@ fn a_job_reads_its_own_key_and_a_missing_one_is_what_it_used_before() {
         &json!({"groom": {"model": "sonnet", "effort": "low", "source": "subscription"}}),
     );
     let s = read_in(&t);
-    assert_eq!(s.jobs.len(), 10);
+    assert_eq!(s.jobs.len(), 11);
     let dig = &s.jobs["dig"];
     assert_eq!(
         (dig.model.as_deref(), dig.effort.as_deref()),
@@ -240,6 +241,7 @@ fn a_job_reads_its_own_key_and_a_missing_one_is_what_it_used_before() {
         "triage",
         "finder",
         "optimizer",
+        "security",
     ] {
         h.get_by_label(&format!("{job} model"));
         h.get_by_label(&format!("{job} effort"));

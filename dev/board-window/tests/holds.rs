@@ -260,6 +260,13 @@ fn control_holds_read_and_bars_cover_missing_empty_paused_and_broken_files() {
             None,
         ),
         (
+            "paused all does not bar security",
+            Input::Bytes(br#"{"paused":{"all":"2026-12-22T05:00:00"}}"#),
+            "security",
+            true,
+            None,
+        ),
+        (
             "paused another id",
             Input::Bytes(br#"{"paused":{"tools":"2026-12-22T05:00:00"}}"#),
             "bugs",

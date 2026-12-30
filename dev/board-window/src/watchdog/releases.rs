@@ -5,14 +5,14 @@ pub trait Releases {
     fn fix_at(&self) -> Option<i64>;
     fn cut_waits(&self) -> Option<String>;
     fn held(&self) -> bool;
-    fn dig_queued(&self) -> bool {
-        false
-    }
-    fn refactor_queued(&self) -> usize {
+    fn queued(&self, _lane: &str) -> usize {
         usize::MAX
     }
     fn optimizer_pending(&self) -> bool {
         true
+    }
+    fn main_head(&self) -> String {
+        String::new()
     }
     fn job_room(&self, _job: &str) -> bool {
         false

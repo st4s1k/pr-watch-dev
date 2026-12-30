@@ -375,19 +375,29 @@ impl Releases for Real {
             || !healthcheck::look(&self.tools, Some(90.0)).green
     }
 
-    fn dig_queued(&self) -> bool {
-        digs::Real::at(&self.tools)
-            .digs()
-            .iter()
-            .any(|d| d.state != digs::Dig::PARKED)
-    }
-
-    fn refactor_queued(&self) -> usize {
-        self.ship.borrow().q.pairs.in_dir("refactor").len()
+    fn queued(&self, lane: &str) -> usize {
+        if lane == "dig" {
+            digs::Real::at(&self.tools)
+                .digs()
+                .iter()
+                .filter(|d| d.state != digs::Dig::PARKED)
+                .count()
+        } else {
+            self.ship.borrow().q.pairs.in_dir(lane).len()
+        }
     }
 
     fn optimizer_pending(&self) -> bool {
         crate::cmds::optimizer::has_pending_bottlenecks(&self.tools, &self.ship.borrow().q.pairs)
+    }
+
+    fn main_head(&self) -> String {
+        self.ship
+            .borrow()
+            .git(&["rev-parse", "origin/main"])
+            .stdout
+            .trim()
+            .to_string()
     }
 
     fn job_room(&self, job: &str) -> bool {

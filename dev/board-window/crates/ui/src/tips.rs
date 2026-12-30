@@ -42,6 +42,8 @@ impl Tips {
         ("Running", "optimizer", "An optimizer pass runs now (session pr-watch-optimizer). Another cannot start until it ends."),
         ("Run now", "finder", "Starts the Refactor finder pass now, in its own session. It runs the daily diff audit, fills the Refactor lane and checks code health."),
         ("Running", "finder", "A refactor finder pass runs now (session pr-watch-finder). Another cannot start until it ends."),
+        ("Run now", "security", "Starts the Security scanner pass now, in its own session. It checks CVEs, secrets, static hygiene, and threat surfaces."),
+        ("Running", "security", "A security scan runs now (session pr-watch-security). Another cannot start until it ends."),
         ("Run now", "tests", "Starts the full test suite now on main, in the tests job."),
         ("Running", "tests", "The full suite runs now (session pr-watch-tests). Another cannot start until it ends."),
         ("Pause", "", ""),

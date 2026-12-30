@@ -353,7 +353,7 @@ pub fn job(all: &Map<String, Value>, key: &str) -> JobSet {
         app.resolved(&sizes, Step::Subscription.word(), stage_name, "M");
     let (default_model, default_effort) = match key {
         "finder" => ("fable", "high"),
-        "groom" | "optimizer" | "dig" | "retry" => ("opus", "high"),
+        "groom" | "optimizer" | "dig" | "retry" | "security" => ("opus", "high"),
         "queue-add" => ("sonnet", "low"),
         _ => (stage_model.as_str(), stage_effort.as_str()),
     };
@@ -387,7 +387,8 @@ pub fn job(all: &Map<String, Value>, key: &str) -> JobSet {
         .map(|step| {
             let word = step.word();
             let (def_m, def_e) = if is_gemini(word) {
-                sizes.cell(word, stage_name, "M")
+                let size = if key == "security" { "XL" } else { "M" };
+                sizes.cell(word, stage_name, size)
             } else if matches!(step, Step::Agy(Pool::Claude, _)) {
                 (
                     agy_claude_model(claude_model).to_string(),

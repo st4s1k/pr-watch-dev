@@ -13,6 +13,8 @@ pub mod daily {
     pub const OPTIMIZER: &str = "pr-watch-optimizer";
     pub const OPTIMIZER_TRIED: &str = ".watchdog-optimizer";
     pub const OPTIMIZER_DEMAND_GAP: i64 = 4 * 3600;
+    pub const SECURITY: &str = "pr-watch-security";
+    pub const SECURITY_TRIED: &str = ".watchdog-security";
 }
 
 pub mod handover {

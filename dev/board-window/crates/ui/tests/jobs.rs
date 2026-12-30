@@ -45,6 +45,7 @@ fn there_is_a_row_for_each_job() {
             ("triage", "Errors triage"),
             ("finder", "Refactor finder"),
             ("optimizer", "Optimizer"),
+            ("security", "Security scanner"),
             ("release", "Release cut"),
             ("tests", "Full suite"),
         ]
@@ -59,6 +60,7 @@ fn there_is_a_row_for_each_job() {
         "Doctors",
         "Errors triage",
         "Optimizer",
+        "Security scanner",
         "Release cut",
         "Full suite",
     ] {
@@ -161,6 +163,7 @@ fn run_now_is_on_every_row_and_a_greyed_one_says_why() {
                 "docsfull",
                 "finder",
                 "optimizer",
+                "security",
                 "tests"
             ]
             .contains(&job.key.as_str()),
@@ -745,4 +748,43 @@ fn clicking_tests_session_in_jobs_pane_opens_and_closes_suite_log_in_jobs() {
     assert!(h.state().suite.is_none());
     assert!(h.state().suite_at.is_none());
     assert!(h.query_by_label("Suite log").is_none());
+}
+
+#[test]
+fn security_scanner_row_run_now_and_hover_tip_work() {
+    assert_eq!(
+        prw_dev_ui::jobs::Jobs::run_now("security", false),
+        Ok(vec![vec!["security-scan".into(), "start".into()]])
+    );
+    assert_eq!(
+        prw_dev_ui::jobs::Jobs::run_now("security", true),
+        Err(prw_dev_ui::tips::Tips::tip("Running", "security"))
+    );
+
+    let t = Tools::new("jobs-security");
+    t.file(
+        "state/security-scan.json",
+        &json!({
+            "last_commit_sha": "deadbeef1234567890",
+            "last_commit_at": local("2026-11-06T13:30:00").unwrap().timestamp().as_second(),
+            "last_full_at": local("2026-11-06T12:00:00").unwrap().timestamp().as_second(),
+            "summary": {"cves": 1, "secrets": 0, "static_hits": 2, "gh_alerts": 1, "ai_queued": 1, "ai_topics": 0},
+            "missing_tools": ["gitleaks"],
+            "notices": []
+        })
+        .to_string(),
+    );
+    let rows = jobs_of(&t, "2026-11-06T14:00:00", vec![]);
+    let sec = rows.iter().find(|j| j.key == "security").unwrap();
+    assert_eq!(sec.name, "Security scanner");
+    assert_eq!(sec.next, "every commit · daily full");
+    assert!(sec.tip.contains("deadbeef1234"), "{}", sec.tip);
+    assert!(sec.tip.contains("1 CVEs"), "{}", sec.tip);
+    assert!(sec.tip.contains("gitleaks"), "{}", sec.tip);
+    let rec = Recorder::new();
+    let mut h = running(board_with_jobs(&rows), &rec, WIDE);
+    run_now_of(&h, "Security scanner").click();
+    common::settle(&mut h);
+    common::wait_for(&mut h, &rec, 1);
+    assert_eq!(rec.calls(), ["security-scan start"]);
 }

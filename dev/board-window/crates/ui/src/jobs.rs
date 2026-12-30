@@ -58,7 +58,8 @@ impl Jobs {
 
     pub fn run_now(key: &str, running: bool) -> Result<Cmd, &'static str> {
         match key {
-            "groom" | "docsweep" | "docsfull" | "dig" | "optimizer" | "finder" | "tests"
+            "groom" | "docsweep" | "docsfull" | "dig" | "optimizer" | "finder" | "security"
+            | "tests"
                 if running =>
             {
                 Err(Tips::tip("Running", key))
@@ -69,6 +70,7 @@ impl Jobs {
             "dig" => Ok(cmd(&["dig", "start"])),
             "optimizer" => Ok(cmd(&["optimizer", "start"])),
             "finder" => Ok(cmd(&["refactor-find", "start"])),
+            "security" => Ok(cmd(&["security-scan", "start"])),
             "tests" => Ok(cmd(&["tests", "start"])),
             "doctor" => Err("Doctors start on trouble, never by hand."),
             "release" => Err("The cut starts by itself on a feature, or a fix 24 h old."),

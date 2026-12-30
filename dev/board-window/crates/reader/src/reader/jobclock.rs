@@ -16,7 +16,7 @@ use std::path::Path;
 pub const DAY: i64 = 24 * 3600;
 pub const WEEK: i64 = 7 * DAY;
 
-pub const EVENT: [(&str, &str); 10] = [
+pub const EVENT: [(&str, &str); 11] = [
     ("groom", "after an add · DECISIONS news · weekly"),
     ("dig", "when a dig is queued"),
     ("docsweep", "after each release · blocks nothing"),
@@ -28,6 +28,7 @@ pub const EVENT: [(&str, &str); 10] = [
         "when Refactor <= 1 (2 h) · daily max · deep crate read",
     ),
     ("optimizer", "when fixes clear (4 h) · daily max"),
+    ("security", "every commit · daily full"),
     ("release", "on a feature, or a fix 24 h old"),
     ("tests", "in each release cut, before the tag"),
 ];

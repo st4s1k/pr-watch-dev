@@ -387,6 +387,11 @@ impl Moment {
             .map(|text| crate::watchdog::alerts::AlertState::of(&text).notices)
             .unwrap_or_default();
         read.insert("github_alerts".into(), json!(github_alerts));
+        let security_notices = kept
+            .read(&state.join(crate::cmds::securityscan::SECURITY_FILE))
+            .map(|text| crate::cmds::securityscan::SecurityState::of(&text).notices)
+            .unwrap_or_default();
+        read.insert("security_notices".into(), json!(security_notices));
         let auto_scale_cap = kept
             .read(&state.join(crate::watchdog::autoscale::CAP_FILE))
             .and_then(|text| crate::watchdog::autoscale::read_cap(&text));

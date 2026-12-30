@@ -388,6 +388,7 @@ fn a_runners_resume_under_the_top_pause_pauses_the_others_on_their_own() {
         "doctor",
         "errors",
         "optimizer",
+        "security",
     ] {
         assert_eq!(
             paused[id],
@@ -469,6 +470,7 @@ fn a_jobs_resume_under_the_top_pause_pauses_every_other_runner_and_job() {
         "doctor",
         "errors",
         "optimizer",
+        "security",
     ] {
         assert_eq!(
             paused[id],

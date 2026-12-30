@@ -124,6 +124,14 @@ pub fn settings(ui: &mut Ui, b: &mut Board) {
                                     "docsfull" | "finder" | "optimizer" => {
                                         drop(ui.label(RichText::new("once a day").color(t.faint)));
                                     }
+                                    "security" => {
+                                        drop(
+                                            ui.label(
+                                                RichText::new("every commit · daily full")
+                                                    .color(t.faint),
+                                            ),
+                                        );
+                                    }
                                     "retry" => {
                                         drop(ui.label(RichText::new("on retry").color(t.faint)));
                                     }

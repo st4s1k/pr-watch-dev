@@ -619,3 +619,71 @@ fn an_unread_holds_file_holds_a_due_cut_says_so_once_and_starts_when_good() {
         ]
     );
 }
+
+#[test]
+fn security_scanner_triggers_per_commit_and_daily_full_and_respects_holds() {
+    use prw_dev::cmds::securityscan::state::{SecurityState, SECURITY_FILE};
+    use prw_dev::watchdog::daily::SECURITY;
+
+    let mut w = world();
+    w.demand.security_room = true;
+    w.demand.main_head = "sha2".into();
+    w.set(
+        SECURITY_FILE,
+        &SecurityState {
+            last_commit_sha: "sha1".into(),
+            last_commit_at: NOW - 60,
+            last_full_at: NOW - 3600,
+            ..SecurityState::default()
+        }
+        .to_json(),
+    );
+    watchkit::security_due(&mut w);
+    assert_eq!(w.started.len(), 1);
+    assert!(w.started[0].starts_with(SECURITY), "{:?}", w.started);
+    assert!(
+        w.started[0].ends_with("security-scan"),
+        "per-commit scan omits --full: {:?}",
+        w.started
+    );
+
+    let mut full = world();
+    full.demand.security_room = true;
+    full.demand.main_head = "sha1".into();
+    full.set(
+        SECURITY_FILE,
+        &SecurityState {
+            last_commit_sha: "sha1".into(),
+            last_commit_at: NOW - 60,
+            last_full_at: NOW - DAY.cast_signed(),
+            ..SecurityState::default()
+        }
+        .to_json(),
+    );
+    watchkit::security_due(&mut full);
+    assert_eq!(full.started.len(), 1);
+    assert!(
+        full.started[0].ends_with("security-scan --full"),
+        "daily full scan passes --full: {:?}",
+        full.started
+    );
+
+    let mut running = world();
+    running.demand.security_room = true;
+    running.demand.main_head = "sha2".into();
+    running.tmux.insert(SECURITY.into());
+    watchkit::security_due(&mut running);
+    assert!(running.started.is_empty());
+
+    let mut held_pause = paused("security", world());
+    held_pause.demand.security_room = true;
+    held_pause.demand.main_head = "sha2".into();
+    watchkit::security_due(&mut held_pause);
+    assert!(held_pause.started.is_empty());
+
+    let mut no_room = world();
+    no_room.demand.security_room = false;
+    no_room.demand.main_head = "sha2".into();
+    watchkit::security_due(&mut no_room);
+    assert!(no_room.started.is_empty());
+}

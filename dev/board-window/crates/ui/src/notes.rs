@@ -180,7 +180,11 @@ fn notes(b: &Board) -> Vec<Note> {
             Tone::Amber,
         ));
     }
-    for alert in snap.github_alerts.iter() {
+    for alert in snap
+        .github_alerts
+        .iter()
+        .chain(snap.security_notices.iter())
+    {
         let links = alert
             .url
             .iter()

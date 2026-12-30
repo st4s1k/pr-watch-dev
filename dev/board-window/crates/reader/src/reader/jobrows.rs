@@ -10,11 +10,13 @@ use super::Kept;
 use crate::cmds::devhome::DevHome;
 use crate::cmds::optimizer::scorecard::{Scorecard, SCORECARD_FILE, TRACKED_LANES};
 use crate::cmds::refactorfind::RefactorAudit;
+use crate::cmds::securityscan::{SecurityState, SECURITY_FILE};
 use crate::queue::text::slug_of;
 use crate::said::Said;
 use crate::standing::{Stage, Standing};
 use crate::watchdog::daily::{
     FINDER, FINDER_DEMAND_GAP, FINDER_TRIED, OPTIMIZER, OPTIMIZER_DEMAND_GAP, OPTIMIZER_TRIED,
+    SECURITY, SECURITY_TRIED,
 };
 use crate::watchdog::trouble::CUT;
 use jiff::civil::DateTime;
@@ -363,6 +365,49 @@ fn optimizer(
     )
 }
 
+fn security(
+    kept: &mut Kept,
+    tools: &Path,
+    now: &Zoned,
+    panes: &[(String, String)],
+    session_runs: bool,
+) -> Job {
+    let state = kept
+        .read(&DevHome::of(tools).join("state").join(SECURITY_FILE))
+        .map(|text| SecurityState::of(&text))
+        .unwrap_or_default();
+    let tried = started(kept, tools, SECURITY_TRIED).map(Timestamp::as_second);
+    let last_at = match (state.last_run_at(), tried) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    let last = last_at.map_or("not yet".to_string(), |t| JobClock::seen(t, now));
+    let last_tone = if state.summary.has_findings() {
+        LastTone::Bad
+    } else if last_at.is_some() {
+        LastTone::Good
+    } else {
+        LastTone::Plain
+    };
+    let running = session_runs || panes.iter().any(|(s, _)| s == SECURITY);
+    Job {
+        state: if running {
+            "Running".into()
+        } else {
+            "Idle".into()
+        },
+        running,
+        last,
+        last_tone,
+        ..idle(
+            "security",
+            "Security scanner",
+            JobClock::event("security"),
+            state.summary_tip(now),
+        )
+    }
+}
+
 pub fn read(
     kept: &mut Kept,
     tools: &Path,
@@ -395,6 +440,7 @@ pub fn read(
             ),
             "finder" => finder(kept, tools, now, panes, session_runs),
             "optimizer" => optimizer(kept, tools, now, panes, session_runs),
+            "security" => security(kept, tools, now, panes, session_runs),
             _ => Job {
                 state: if session_runs {
                     "Running".into()

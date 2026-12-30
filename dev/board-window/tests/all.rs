@@ -130,6 +130,7 @@ mod room;
 mod runnererrors;
 mod runnerstate;
 mod screenguard;
+mod securityscan;
 mod selfwatch;
 mod session;
 mod sessionreal;

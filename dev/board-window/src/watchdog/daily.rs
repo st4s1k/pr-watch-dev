@@ -6,6 +6,7 @@ use super::trouble::CUT;
 use crate::cmds::devhome::DevHome;
 use crate::cmds::docsweep::sweep::DOCS_SWEEP;
 pub use crate::cmds::groomcheck::SWEEP;
+use crate::cmds::securityscan::state::{SecurityState, SECURITY_FILE};
 use crate::loops::digs::DIG;
 use crate::program::Program;
 use crate::reader::holds::pause_id;
@@ -20,6 +21,7 @@ const CUT_WAIT: &str = ".watchdog-cut-wait";
 pub const GAP: i64 = 3600;
 pub use prw_dev_reader::watchdog::daily::{
     FINDER, FINDER_DEMAND_GAP, FINDER_TRIED, OPTIMIZER, OPTIMIZER_DEMAND_GAP, OPTIMIZER_TRIED,
+    SECURITY, SECURITY_TRIED,
 };
 
 pub struct Daily;
@@ -159,7 +161,7 @@ impl Daily {
         let tried = Daily::tried(state, FINDER_TRIED);
         let daily = tried + DAY <= now;
         let demand = tried + FINDER_DEMAND_GAP <= now
-            && releases.refactor_queued() <= 1
+            && releases.queued("refactor") <= 1
             && releases.job_room("finder");
         if !daily && !demand {
             return;
@@ -197,6 +199,38 @@ impl Daily {
             OPTIMIZER,
             &format!(
                 "LANE=tools {} optimizer",
+                Program::utility_line(Path::new(&state.tools()))
+            ),
+        );
+    }
+
+    pub fn security_due(
+        clock: &dyn Clock,
+        state: &dyn WatchState,
+        sessions: &dyn Sessions,
+        releases: &dyn Releases,
+    ) {
+        if sessions.has(SECURITY)
+            || Daily::paused(state, "security")
+            || releases.held()
+            || !releases.job_room("security")
+        {
+            return;
+        }
+        let now = clock.seconds();
+        let saved = SecurityState::of(&state.read(SECURITY_FILE));
+        let full_due = saved.last_full_at == 0 || saved.last_full_at + DAY <= now;
+        let head = releases.main_head();
+        let commit_due = !head.is_empty() && head != saved.last_commit_sha;
+        if !full_due && !commit_due {
+            return;
+        }
+        state.write(SECURITY_TRIED, &format!("{now}\n"));
+        let extra = if full_due { " --full" } else { "" };
+        sessions.start(
+            SECURITY,
+            &format!(
+                "LANE=tools {} security-scan{extra}",
                 Program::utility_line(Path::new(&state.tools()))
             ),
         );
@@ -244,7 +278,7 @@ impl Daily {
         if Daily::paused(state, "dig")
             || sessions.has(DIG)
             || releases.held()
-            || !releases.dig_queued()
+            || releases.queued("dig") == 0
             || !releases.job_room("dig")
         {
             return;

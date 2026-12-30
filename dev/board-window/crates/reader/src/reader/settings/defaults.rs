@@ -10,7 +10,7 @@ pub const LANES: [(&str, &str); 5] = [
     ("tools", "tools"),
     ("refactor", "refactor"),
 ];
-pub const JOBS: [(&str, &str, &str); 8] = [
+pub const JOBS: [(&str, &str, &str); 9] = [
     ("groom", "Groom", "plan"),
     ("dig", "Dig", "plan"),
     ("docsweep", "Docs sweep, release", "build"),
@@ -19,8 +19,9 @@ pub const JOBS: [(&str, &str, &str); 8] = [
     ("triage", "Errors triage", "plan"),
     ("finder", "Refactor finder", "plan"),
     ("optimizer", "Optimizer", "plan"),
+    ("security", "Security scanner", "plan"),
 ];
-pub const JOB_SETTINGS: [(&str, &str, &str); 10] = [
+pub const JOB_SETTINGS: [(&str, &str, &str); 11] = [
     ("groom", "Groom", "plan"),
     ("dig", "Dig", "plan"),
     ("docsweep", "Docs sweep, release", "build"),
@@ -29,6 +30,7 @@ pub const JOB_SETTINGS: [(&str, &str, &str); 10] = [
     ("triage", "Errors triage", "plan"),
     ("finder", "Refactor finder", "plan"),
     ("optimizer", "Optimizer", "plan"),
+    ("security", "Security scanner", "plan"),
     ("retry", "Retry", "build"),
     ("queue-add", "Queue proposal", "plan"),
 ];

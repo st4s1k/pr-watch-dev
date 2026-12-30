@@ -104,18 +104,24 @@ pub struct Dig {
 
 pub struct Demand {
     pub refactor_queued: usize,
+    pub app_queued: usize,
     pub finder_room: bool,
     pub optimizer_pending: bool,
     pub optimizer_room: bool,
+    pub security_room: bool,
+    pub main_head: String,
 }
 
 impl Default for Demand {
     fn default() -> Self {
         Self {
             refactor_queued: usize::MAX,
+            app_queued: usize::MAX,
             finder_room: false,
             optimizer_pending: true,
             optimizer_room: false,
+            security_room: false,
+            main_head: String::new(),
         }
     }
 }
@@ -315,6 +321,10 @@ pub fn optimizer_due(w: &mut Made) {
     with_cell(w, |c| Daily::optimizer_due(c, c, c, c));
 }
 
+pub fn security_due(w: &mut Made) {
+    with_cell(w, |c| Daily::security_due(c, c, c, c));
+}
+
 pub fn docs_due(w: &mut Made) {
     with_cell(w, |c| Daily::docs_due(c, c, c, c));
 }
@@ -499,20 +509,26 @@ impl Releases for Roles {
     fn held(&self) -> bool {
         self.borrow().held
     }
-    fn dig_queued(&self) -> bool {
-        self.borrow().dig.queued
-    }
-    fn refactor_queued(&self) -> usize {
-        self.borrow().demand.refactor_queued
+    fn queued(&self, lane: &str) -> usize {
+        match lane {
+            "dig" => usize::from(self.borrow().dig.queued),
+            "refactor" => self.borrow().demand.refactor_queued,
+            "app" => self.borrow().demand.app_queued,
+            _ => usize::MAX,
+        }
     }
     fn optimizer_pending(&self) -> bool {
         self.borrow().demand.optimizer_pending
+    }
+    fn main_head(&self) -> String {
+        self.borrow().demand.main_head.clone()
     }
     fn job_room(&self, job: &str) -> bool {
         match job {
             "dig" => self.borrow().dig.room,
             "finder" => self.borrow().demand.finder_room,
             "optimizer" => self.borrow().demand.optimizer_room,
+            "security" => self.borrow().demand.security_room,
             _ => false,
         }
     }
