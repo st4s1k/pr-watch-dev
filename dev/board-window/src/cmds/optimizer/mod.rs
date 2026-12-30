@@ -5,7 +5,7 @@ pub use prw_dev_reader::cmds::optimizer::scorecard;
 use super::digadd::DigAdd;
 use super::files::{self, put_unique};
 use super::queueadd;
-use super::refactorfind::read_answer;
+use super::refactorfind::read_answer_for;
 use super::trace::TraceViews;
 use crate::cmds::devhome::DevHome;
 use crate::control::holds::Holds;
@@ -19,7 +19,7 @@ use crate::reader::holds::pause_id;
 use crate::reader::items::Priority;
 use crate::session::cmd::SessionCmd;
 use crate::session::flags::Flags;
-use crate::session::Opts;
+use crate::session::{End, Opts};
 use crate::ship::prw::Prw;
 use crate::ship::release::ShipRelease as _;
 use crate::ship::world::Real as Ship;
@@ -39,6 +39,10 @@ use std::time::Duration;
 
 const LANE: &str = "tools";
 const PRW_LIMIT: Duration = Duration::from_secs(60);
+
+pub fn read_answer(end: &End) -> Option<String> {
+    read_answer_for(end, "READY optimizer")
+}
 
 pub fn existing_ids_in(pairs: &Pairs, lane: &str) -> Vec<String> {
     let mut ids = Vec::new();

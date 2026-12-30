@@ -151,9 +151,18 @@ impl Analyzer {
 
     pub fn all_tests_of(log: &str) -> BTreeMap<String, u64> {
         let mut all = BTreeMap::new();
+        let mut press_soak = false;
         for raw in log.lines() {
             let clean = raw.strip_prefix('\u{feff}').unwrap_or(raw).trim_start();
             let line = Self::strip_gh_timestamp(clean);
+            if line.starts_with("== ") && line.trim_end().ends_with(" ==") {
+                press_soak = false;
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("PRESS_CASES:") {
+                press_soak = rest.trim().parse::<u64>().is_ok_and(|n| n > 8);
+                continue;
+            }
             let Some(timed) = line.strip_prefix("PASS [") else {
                 continue;
             };
@@ -165,6 +174,9 @@ impl Analyzer {
             };
             let name = what.trim();
             if name.is_empty() {
+                continue;
+            }
+            if press_soak && name.starts_with("prw-window::") && name.contains(" presses::") {
                 continue;
             }
             let Ok(parsed) = secs.trim().parse::<f64>() else {

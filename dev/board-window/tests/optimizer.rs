@@ -1861,3 +1861,89 @@ fn optimizer_pass_uses_app_spans_day_and_command_when_opening_app_topic() {
     assert!(brief.contains("2026-12-25"), "{brief}");
     assert!(brief.contains("prw logs spans --json"), "{brief}");
 }
+
+#[test]
+fn all_tests_of_skips_nightly_press_soak_sections_only() {
+    let log = concat!(
+        "== macos-1 ==\r\n",
+        "2026-12-30T01:00:00.0000000Z PRESS_CASES:\r\n",
+        "2026-12-30T01:00:05.5510000Z PASS [   5.551s] (1/3) prw-window::all presses::a_fold_stays_consistent\r\n",
+        "== linux ==\r\n",
+        "2026-12-30T01:01:00.0000000Z PRESS_CASES: 256\r\n",
+        "2026-12-30T01:01:43.3800000Z PASS [  43.380s] (2/3) prw-window::all presses::a_fold_stays_consistent\r\n",
+        "2026-12-30T01:02:15.6180000Z PASS [  32.238s] (3/3) codeguard::all code::code_shape::ratchet\r\n",
+        "== windows ==\r\n",
+        "2026-12-30T01:03:00.0000000Z PRESS_CASES:\r\n",
+        "2026-12-30T01:03:01.4420000Z PASS [   1.442s] (1/1) prw-window::all presses::random_presses_never_panic\r\n",
+    );
+    let tests = Analyzer::all_tests_of(log);
+    assert_eq!(
+        tests.get("prw-window::all presses::a_fold_stays_consistent"),
+        Some(&6)
+    );
+    assert_eq!(
+        tests.get("codeguard::all code::code_shape::ratchet"),
+        Some(&32)
+    );
+    assert_eq!(
+        tests.get("prw-window::all presses::random_presses_never_panic"),
+        Some(&1)
+    );
+}
+
+#[test]
+fn optimizer_read_answer_accepts_only_ready_optimizer_results() {
+    use prw_dev::cmds::optimizer::read_answer;
+    use prw_dev::session::End;
+
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("optimizer-answer-{}.txt", std::process::id()));
+    let body = "SCOPE: dev-only\nREADY optimizer\n";
+    fs::write(&path, body).unwrap();
+    let answer = path.display().to_string();
+
+    let ok = End {
+        result: "READY optimizer".into(),
+        answer: answer.clone(),
+        ..End::default()
+    };
+    assert_eq!(read_answer(&ok).as_deref(), Some(body));
+
+    for bad in [
+        End {
+            result: "READY finder".into(),
+            answer: answer.clone(),
+            ..End::default()
+        },
+        End {
+            result: "READY".into(),
+            answer: answer.clone(),
+            ..End::default()
+        },
+        End {
+            result: "FAILED optimizer".into(),
+            answer: answer.clone(),
+            ..End::default()
+        },
+        End {
+            result: "READY optimizer".into(),
+            answer: answer.clone(),
+            stopped: true,
+            ..End::default()
+        },
+        End {
+            result: "READY optimizer".into(),
+            answer: answer.clone(),
+            limited: true,
+            ..End::default()
+        },
+        End {
+            result: "READY optimizer".into(),
+            answer: String::new(),
+            ..End::default()
+        },
+    ] {
+        assert_eq!(read_answer(&bad), None, "{bad:?}");
+    }
+    let _ = fs::remove_file(&path);
+}

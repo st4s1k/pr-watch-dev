@@ -833,15 +833,15 @@ impl FinderWorld for Real {
     }
 }
 
-pub fn read_answer(end: &End) -> Option<String> {
-    if end.cut_off()
-        || end.stopped
-        || end.answer.is_empty()
-        || !end.result.starts_with("READY finder")
-    {
+pub fn read_answer_for(end: &End, ready: &str) -> Option<String> {
+    if end.cut_off() || end.stopped || end.answer.is_empty() || !end.result.starts_with(ready) {
         return None;
     }
     fs::read_to_string(&end.answer).ok()
+}
+
+pub fn read_answer(end: &End) -> Option<String> {
+    read_answer_for(end, "READY finder")
 }
 
 pub fn real(tools: &Path) -> impl FinderWorld {
