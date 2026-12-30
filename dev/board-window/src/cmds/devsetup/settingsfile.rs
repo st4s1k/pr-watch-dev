@@ -43,7 +43,10 @@ impl SettingsFile {
             return s.say(there);
         }
         let text = serde_json::to_string_pretty(&json).unwrap_or_default() + "\n";
-        let _ = fs::create_dir_all(file.parent().unwrap_or(file));
+        let parent = file.parent().unwrap_or(file);
+        if let Err(err) = fs::create_dir_all(parent) {
+            eprintln!("devsetup: could not create {}: {err}", parent.display());
+        }
         match put_unique(file, &text) {
             Ok(()) => s.say(written),
             Err(why) => s.say_needed(format!("not written to {f}: {why}")),

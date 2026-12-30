@@ -139,7 +139,11 @@ impl SessionRun for InMux {
         self.mux.has(&self.name)
     }
     fn start(&mut self) {
-        let _ = self.log.parent().map(fs::create_dir_all);
+        if let Some(parent) = self.log.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("systemtest: could not create {}: {err}", parent.display());
+            }
+        }
         let Ok(exe) = std::env::current_exe() else {
             return;
         };
@@ -169,7 +173,11 @@ impl SessionRun for InMux {
         fs::read_to_string(&self.log).ok()
     }
     fn forget(&mut self) {
-        let _ = fs::remove_file(&self.log);
+        if let Err(err) = fs::remove_file(&self.log) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("systemtest: could not remove {}: {err}", self.log.display());
+            }
+        }
     }
     fn say(&mut self, line: &str) {
         println!("{line}");

@@ -30,8 +30,12 @@ impl FirstStart {
                 return Some(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));
             }
             if start.elapsed() >= CAP {
-                let _ = child.kill();
-                let _ = child.wait();
+                if let Err(err) = child.kill() {
+                    eprintln!("devsetup: could not kill timed-out probe: {err}");
+                }
+                if let Err(err) = child.wait() {
+                    eprintln!("devsetup: could not reap timed-out probe: {err}");
+                }
                 return Some(u64::try_from(CAP.as_millis()).unwrap_or(u64::MAX));
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -46,7 +50,11 @@ impl FirstStart {
             .ok()
             .filter(|()| Setup::quiet(Command::new("cc").arg("-o").arg(&program).arg(&source)))
             .and_then(|()| run(&program));
-        let _ = fs::remove_dir_all(&dir);
+        if let Err(err) = fs::remove_dir_all(&dir) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("devsetup: could not remove {}: {err}", dir.display());
+            }
+        }
         timing
     }
 

@@ -6,7 +6,6 @@ use crate::program::PROGRAM;
 use crate::reader::items::{dots_off, lanes};
 use crate::reader::jobclock::{DAY, WEEK};
 use std::collections::HashSet;
-use std::fmt::Write;
 use std::hash::BuildHasher;
 use std::path::Path;
 
@@ -202,26 +201,31 @@ pub fn prompt(
         kind.word()
     );
     text.push_str("The items to read (a queued one: its lane, where it stands, its title and its file; a later or parked one: ");
-    let _ = writeln!(text, "its lane, place, title, size and kind, age, needs with their fates, why it waits and its file, under {home}/queue/):");
+    let header = format!("its lane, place, title, size and kind, age, needs with their fates, why it waits and its file, under {home}/queue/):\n");
+    text.push_str(&header);
     for e in list {
         if e.place == Place::Queued {
-            let _ = writeln!(
-                text,
-                "- {} · {} · {} · {}",
+            let line = format!(
+                "- {} · {} · {} · {}\n",
                 e.state,
                 e.place.word(),
                 e.item.title,
                 e.item.text_path()
             );
+            text.push_str(&line);
         } else {
-            let _ = writeln!(text, "{}", digest(e, world, now));
+            text.push_str(&digest(e, world, now));
+            text.push('\n');
         }
     }
-    let _ = writeln!(text, "\nLanes now: {}", lane_counts(world));
+    let lanes_line = format!("\nLanes now: {}\n", lane_counts(world));
+    text.push_str(&lanes_line);
     if !new_titles.is_empty() {
         text.push_str("\nDecisions added since the last sweep (the titles in DECISIONS.md):\n");
         for title in new_titles {
-            let _ = writeln!(text, "- {title}");
+            text.push_str("- ");
+            text.push_str(title);
+            text.push('\n');
         }
     }
     if !flags.is_empty() {
@@ -229,7 +233,8 @@ pub fn prompt(
             "\nThe code check flagged these (the short list to settle; decide each yourself):\n",
         );
         for f in flags {
-            let _ = writeln!(text, "- {} · {}: {}", f.state, f.title, f.why);
+            let line = format!("- {} · {}: {}\n", f.state, f.title, f.why);
+            text.push_str(&line);
         }
     }
     let free = crate::cmds::groomrun::freedom(&tools_dir.to_string(), "<list>");
@@ -243,8 +248,7 @@ pub fn prompt(
         &world.dev_repo
     };
     let decisions = DecisionList::ask_on_main(decisions_repo);
-    let _ = write!(
-        text,
+    let tail = format!(
         "\nCheck each item against DECISIONS.md ({decisions}) and \
          against every other item: does it still agree with the decisions' meaning, does another item ask the same in other words, \
          is a later item still worth doing, is an item's Needs the real reason it waits. Open an item's file only to decide it. \
@@ -260,6 +264,7 @@ pub fn prompt(
          An item held for a reason in the maintainer's words, such as \"not now (the maintainer)\", or a look change with no mockup, stays where it is. What no decision settles stays as it is. \
          Never end your reply while something of yours runs. End with exactly one last line: READY groom, or FAILED groom · <why>."
     );
+    text.push_str(&tail);
     text
 }
 

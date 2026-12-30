@@ -213,12 +213,14 @@ pub fn add_item(q: &Queue, text: &str, high_priority: bool) -> AddResult {
     let added = queueadd::add_job_with_id(q, text, LANE, true);
     if added.ok && high_priority {
         let priorities = Priorities::of(q);
-        let _ = priorities.locked(|| {
+        if let Err(err) = priorities.locked(|| {
             let title = priorities.put(Priority::High, LANE, &added.id, "optimizer")?;
             priorities.say(Priority::High, LANE, &title, "optimizer");
             q.branch.save(&format!("priority high: {title}"));
             Ok::<(), Error>(())
-        });
+        }) {
+            eprintln!("optimizer: could not set high priority: {err}");
+        }
     }
     AddResult {
         ok: added.ok,
@@ -374,7 +376,11 @@ impl OptimizerWorld for Real {
 
     fn close_topic(&mut self, topic: &str, _note: &str) {
         let file = DevHome::of(&self.0.q.tools).join(format!("topics/{topic}.md"));
-        let _ = fs::remove_file(&file);
+        if let Err(err) = fs::remove_file(&file) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("optimizer: could not remove {}: {err}", file.display());
+            }
+        }
     }
 
     fn say(&mut self, line: &str) {
@@ -427,7 +433,9 @@ fn read_test_log_for_day(tools: &Path, day: &str) -> String {
 
 fn stamp_tried(tools: &Path) {
     let stamp = DevHome::of(tools).join("state").join(OPTIMIZER_TRIED);
-    let _ = put_unique(&stamp, &format!("{}\n", Timestamp::now().as_second()));
+    if let Err(err) = put_unique(&stamp, &format!("{}\n", Timestamp::now().as_second())) {
+        eprintln!("optimizer: could not write {}: {err}", stamp.display());
+    }
 }
 
 fn today() -> String {

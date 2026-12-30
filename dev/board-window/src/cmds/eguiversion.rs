@@ -2,7 +2,6 @@ use crate::error::Error;
 use crate::program::PROGRAM;
 use lazy_regex::regex;
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -163,7 +162,8 @@ impl EguiVersion {
             fs::write(
                 &stamp,
                 stamps.iter().fold(String::new(), |mut out, s| {
-                    let _ = writeln!(out, "{s}");
+                    out.push_str(s);
+                    out.push('\n');
                     out
                 }),
             )?;

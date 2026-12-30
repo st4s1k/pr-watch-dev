@@ -4,7 +4,6 @@ use crate::devchat::DevChat;
 use prw_core::cli::{log::SessionLog, logentry::LogEntry, logwho::LogWho};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -89,10 +88,14 @@ impl ReplyCheck {
             if seen.get(&id).map(String::as_str) != Some(key.as_str()) {
                 seen.insert(id, key);
                 if let Some(dir) = file.parent() {
-                    let _ = fs::create_dir_all(dir);
+                    if let Err(err) = fs::create_dir_all(dir) {
+                        eprintln!("replycheck: could not create {}: {err}", dir.display());
+                    }
                 }
                 if let Ok(text) = serde_json::to_string(&seen) {
-                    let _ = fs::write(&file, text);
+                    if let Err(err) = fs::write(&file, text) {
+                        eprintln!("replycheck: could not write {}: {err}", file.display());
+                    }
                 }
             }
         }
@@ -164,13 +167,18 @@ impl ReplyCheck {
     }
 
     fn refusal(bare: &[String]) -> String {
-        bare.iter()
-            .fold(String::new(), |mut out, pick| {  let _ = writeln!(out, "A pick without its arguments: \"{pick}\". Say why it beats the other option (because …) and its cost (The downside of my pick is that …)."); out })
+        bare.iter().fold(String::new(), |mut out, pick| {
+            let line = format!("A pick without its arguments: \"{pick}\". Say why it beats the other option (because …) and its cost (The downside of my pick is that …).\n");
+            out.push_str(&line);
+            out
+        })
     }
 
     pub fn main() -> i32 {
         let mut text = String::new();
-        let _ = std::io::stdin().read_to_string(&mut text);
+        if let Err(err) = std::io::stdin().read_to_string(&mut text) {
+            eprintln!("replycheck: could not read stdin: {err}");
+        }
         let Ok(hook) = serde_json::from_str::<Value>(&text) else {
             return 0;
         };

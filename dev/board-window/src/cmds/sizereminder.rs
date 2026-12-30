@@ -81,8 +81,8 @@ impl SizeReminder {
 
     fn forget(tools: &Path, session: &str) {
         let mut kept = Self::kept(tools);
-        if kept.remove(session).is_some() {
-            let _ = Self::keep(tools, kept);
+        if kept.remove(session).is_some() && Self::keep(tools, kept).is_none() {
+            eprintln!("sizereminder: could not save kept state");
         }
     }
 

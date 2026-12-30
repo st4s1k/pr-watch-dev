@@ -129,12 +129,23 @@ impl Drop for Cleanup {
             crate::cmds::files::kill_pgrp(pid, libc::SIGTERM);
         }
         let revoke = format!("{{\"name\":\"{}\"}}", self.name);
-        let _ = Command::new(&self.sonar)
+        if let Err(err) = Command::new(&self.sonar)
             .args(["api", "post", "/api/user_tokens/revoke", "--data", &revoke])
             .stdin(Stdio::null())
-            .output();
-        let _ = std::fs::remove_dir_all(&self.copy);
-        let _ = std::fs::remove_file(&self.log);
+            .output()
+        {
+            eprintln!("sonarscan: could not revoke token: {err}");
+        }
+        if let Err(err) = std::fs::remove_dir_all(&self.copy) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("sonarscan: could not remove {}: {err}", self.copy.display());
+            }
+        }
+        if let Err(err) = std::fs::remove_file(&self.log) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("sonarscan: could not remove {}: {err}", self.log.display());
+            }
+        }
     }
 }
 
@@ -256,7 +267,9 @@ pub fn scan(
         }
         if KILLED.load(Ordering::SeqCst) {
             crate::cmds::files::kill_pgrp(child.id().cast_signed(), libc::SIGTERM);
-            let _ = child.wait();
+            if let Err(err) = child.wait() {
+                eprintln!("sonarscan: could not reap killed scanner: {err}");
+            }
             guard.scan = None;
             return Ok(None);
         }

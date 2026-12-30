@@ -178,8 +178,13 @@ impl AppBundle {
         let stage = out_dir.join(format!(".{APP_NAME}.new.{pid}.app"));
         let old = out_dir.join(format!(".{APP_NAME}.old.{pid}.app"));
         let final_app = Self::app_path(out_dir);
-        let _ = fs::remove_dir_all(&stage);
-        let _ = fs::remove_dir_all(&old);
+        for dir in [&stage, &old] {
+            if let Err(err) = fs::remove_dir_all(dir) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devsetup: could not remove {}: {err}", dir.display());
+                }
+            }
+        }
         let outcome = (|| -> Result<(), Error> {
             let macos = stage.join("Contents/MacOS");
             let resources = stage.join("Contents/Resources");
@@ -195,7 +200,11 @@ impl AppBundle {
             Ok(())
         })();
         if let Err(why) = outcome {
-            let _ = fs::remove_dir_all(&stage);
+            if let Err(err) = fs::remove_dir_all(&stage) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devsetup: could not remove {}: {err}", stage.display());
+                }
+            }
             return Err(why);
         }
         if final_app.exists() {
@@ -203,12 +212,22 @@ impl AppBundle {
         }
         if let Err(why) = fs::rename(&stage, &final_app) {
             if old.exists() {
-                let _ = fs::rename(&old, &final_app);
+                if let Err(err) = fs::rename(&old, &final_app) {
+                    eprintln!("devsetup: could not restore {}: {err}", final_app.display());
+                }
             }
-            let _ = fs::remove_dir_all(&stage);
+            if let Err(err) = fs::remove_dir_all(&stage) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devsetup: could not remove {}: {err}", stage.display());
+                }
+            }
             return Err(why.into());
         }
-        let _ = fs::remove_dir_all(&old);
+        if let Err(err) = fs::remove_dir_all(&old) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("devsetup: could not remove {}: {err}", old.display());
+            }
+        }
         Ok(final_app)
     }
 

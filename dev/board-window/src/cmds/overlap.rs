@@ -3,7 +3,6 @@ use crate::error::Error;
 use crate::reader::donegit::git;
 use crate::reader::{items, Kept};
 use std::collections::{BTreeSet, HashSet};
-use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
@@ -122,7 +121,8 @@ pub fn run(tools: &Path, args: &[String]) -> Result<String, Error> {
     let (all, bad) = queued(tools);
     let notread = |lines: &[String]| {
         lines.iter().fold(String::new(), |mut out, b| {
-            let _ = write!(out, "\nnot read: {b}");
+            out.push_str("\nnot read: ");
+            out.push_str(b);
             out
         })
     };

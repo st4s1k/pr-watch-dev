@@ -83,8 +83,12 @@ impl Machine {
             return false;
         };
         let Some(body) = fetch.stdout.take() else {
-            let _ = fetch.kill();
-            let _ = fetch.wait();
+            if let Err(err) = fetch.kill() {
+                eprintln!("devsetup: could not kill fetch: {err}");
+            }
+            if let Err(err) = fetch.wait() {
+                eprintln!("devsetup: could not reap fetch: {err}");
+            }
             return false;
         };
         let unpack = Command::new("tar")
@@ -135,8 +139,15 @@ impl Machine {
         if fs::read_link(&link).is_ok_and(|l| l == cli) {
             s.say("sonar CLI: linked in ~/.local/bin");
         } else {
-            let _ = fs::create_dir_all(link.parent().unwrap_or(&link));
-            let _ = fs::remove_file(&link);
+            let parent = link.parent().unwrap_or(&link);
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("devsetup: could not create {}: {err}", parent.display());
+            }
+            if let Err(err) = fs::remove_file(&link) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devsetup: could not remove {}: {err}", link.display());
+                }
+            }
             if symlink(&cli, &link).is_ok() {
                 s.say("sonar CLI: linked in ~/.local/bin");
             }

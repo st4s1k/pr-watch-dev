@@ -146,7 +146,10 @@ fn highs(w: &World, now: i64, lifted: &[String]) -> Vec<Move> {
 
 fn failed(tools: &Path, what: &str, why: &str) -> String {
     let line = format!("groom could not: {what}: {why}");
-    let _ = std::fs::create_dir_all(DevHome::of(tools).join("state"));
+    let state = DevHome::of(tools).join("state");
+    if let Err(err) = std::fs::create_dir_all(&state) {
+        eprintln!("groom: could not create {}: {err}", state.display());
+    }
     say(tools, &line);
     line
 }

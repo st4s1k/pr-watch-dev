@@ -59,7 +59,11 @@ pub fn run(
         }
         Err(e) => ended.log = e.to_string(),
     }
-    let _ = fs::remove_file(&path);
+    if let Err(err) = fs::remove_file(&path) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("limited: could not remove {}: {err}", path.display());
+        }
+    }
     ended
 }
 
@@ -92,7 +96,9 @@ fn wait(
                 }
             }
             Some(at) if at.elapsed() >= GRACE => {
-                let _ = child.kill();
+                if let Err(err) = child.kill() {
+                    eprintln!("limited: could not kill timed-out child: {err}");
+                }
             }
             Some(_) => {}
         }

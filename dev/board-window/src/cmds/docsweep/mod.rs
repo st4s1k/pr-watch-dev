@@ -170,14 +170,20 @@ fn retire(old: &Waits) -> Vec<(&PathBuf, Vec<u8>)> {
         .filter_map(|file| fs::read(file).ok().map(|bytes| (file, bytes)))
         .collect();
     for file in &old.files {
-        let _ = fs::remove_file(file);
+        if let Err(err) = fs::remove_file(file) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("docsweep: could not remove {}: {err}", file.display());
+            }
+        }
     }
     held
 }
 
 fn restore(held: &[(&PathBuf, Vec<u8>)]) {
     for (file, bytes) in held {
-        let _ = fs::write(file, bytes);
+        if let Err(err) = fs::write(file, bytes) {
+            eprintln!("docsweep: could not restore {}: {err}", file.display());
+        }
     }
 }
 

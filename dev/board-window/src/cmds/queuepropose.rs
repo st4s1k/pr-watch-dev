@@ -160,14 +160,18 @@ pub fn main(tools: &Path, args: &[String]) -> i32 {
         .into_iter()
         .chain(q.pairs.in_dir(&format!("later/{lane}")));
     if let Some(item) = there.into_iter().find(|i| i.id == *id) {
-        let _ = Survived::of(|| {
+        if Survived::of(|| {
             propose(
                 &mut Real { q: &q, lane },
                 lane,
                 id,
                 &text_of(&item, &q.pairs.md(&item)),
             );
-        });
+        })
+        .is_none()
+        {
+            eprintln!("queuepropose: propose failed for {id}");
+        }
     }
     0
 }

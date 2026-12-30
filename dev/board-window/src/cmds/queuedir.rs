@@ -113,7 +113,9 @@ fn picture_yes(q: &Queue, lane: &str, name: &str, state: &str, title: &str) -> W
         .collect::<Vec<_>>()
         .concat();
     let done = appended(q, lane, name, state, &lines).map(|()| {
-        let _ = Waits::drop(&state_dir, name);
+        if let Err(err) = Waits::drop(&state_dir, name) {
+            eprintln!("queuedir: could not drop picture wait for {name}: {err}");
+        }
     });
     edited(q, done, &format!("picture: {title}"))
 }

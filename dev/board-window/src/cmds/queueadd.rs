@@ -11,7 +11,6 @@ use crate::queue::scrub::Scrub;
 use crate::queue::text::{no_dots, unread_needs};
 use crate::queue::Queue;
 use crate::reader::items::{lanes, Priority};
-use std::fmt::Write as _;
 use std::io::Write;
 use std::path::Path;
 
@@ -63,7 +62,8 @@ fn no_file(tools: &Path, repo: &Path, text: &str, lane: &str) -> Option<String> 
     }
     let mut why = String::from("not queued: the item names no file in the repo, so overlap has nothing to compare. Write each path in full from the repo root, for example dev/board-window/src/reader/queue.rs (--force to queue it anyway)");
     for (short, full) in overlap::short_paths(text, &tracked) {
-        let _ = write!(why, "\n{short} -> {}", full.join(", "));
+        let line = format!("\n{short} -> {}", full.join(", "));
+        why.push_str(&line);
     }
     Some(why)
 }
@@ -197,7 +197,7 @@ fn add_checked(q: &Queue, args: &[String], strings: &Strings, need_files: bool) 
         );
     }
     if !Checks::has_queued(&text) {
-        let _ = write!(text, "\nQueued: {}", Queue::now());
+        text = format!("{text}\nQueued: {}", Queue::now());
     }
     if !q.branch.ensure() {
         return told.fail(
@@ -243,7 +243,11 @@ pub fn main(tools: &Path, args: &[String]) -> i32 {
     let done = add_on(&Queue::at(tools), args);
     print!("{}", done.out);
     eprint!("{}", done.err);
-    let _ = std::io::stdout().flush();
+    if let Err(err) = std::io::stdout().flush() {
+        if err.kind() != std::io::ErrorKind::BrokenPipe {
+            eprintln!("queue-add: stdout flush failed: {err}");
+        }
+    }
     let by_runner = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
     if let Some((lane, id)) = &done.added {
         if !by_runner("QUEUE_BY") && !by_runner("QUEUE_NO_FOLD") {
@@ -332,7 +336,7 @@ fn check_follows(q: &Queue, text: &str, force: bool) -> Option<String> {
     }
     let mut msg = "not queued: name the decision this item carries out (its title in DECISIONS.md, then its decisions/<name>.md file); a new rule gets its file and line first. Add a line Follows: DECISIONS <commit or quoted entry title> (--force for a fix with no choice in it)".to_string();
     if let Some(line) = follows {
-        let _ = write!(msg, " Not found: {line}");
+        msg = format!("{msg} Not found: {line}");
     }
     Some(msg)
 }

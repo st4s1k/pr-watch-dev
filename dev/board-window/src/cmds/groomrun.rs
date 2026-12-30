@@ -13,7 +13,6 @@ use crate::session::state::SessionState as _;
 use crate::session::world::Real as SessionWorld;
 use crate::session::{End, Opts};
 use serde_json::Value;
-use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -335,7 +334,11 @@ fn make(path: &Path) -> bool {
 }
 
 fn rid(path: &Path) {
-    let _ = fs::remove_file(path);
+    if let Err(err) = fs::remove_file(path) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("groom: could not remove {}: {err}", path.display());
+        }
+    }
 }
 
 fn held(lock: &Path) -> bool {
@@ -417,15 +420,18 @@ impl GroomWorld for Real {
             .append(true)
             .open(&self.wants)
         {
-            let _ = file.write_all(
+            if let Err(err) = file.write_all(
                 lines
                     .iter()
                     .fold(String::new(), |mut out, l| {
-                        let _ = writeln!(out, "{l}");
+                        out.push_str(l);
+                        out.push('\n');
                         out
                     })
                     .as_bytes(),
-            );
+            ) {
+                eprintln!("groom: could not append to {}: {err}", self.wants.display());
+            }
         }
     }
 
@@ -468,7 +474,9 @@ impl GroomWorld for Real {
     }
 
     fn groomed(&mut self) {
-        let _ = fs::write(DevHome::of(self.tools_dir()).join("state/.groomed"), "");
+        if let Err(err) = fs::write(DevHome::of(self.tools_dir()).join("state/.groomed"), "") {
+            eprintln!("groom: could not write .groomed: {err}");
+        }
     }
 
     fn begin(&mut self) {

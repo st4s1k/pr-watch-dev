@@ -4,7 +4,6 @@ use crate::queue::checks::Checks;
 use crate::queue::text::slug_of;
 use crate::reader::jobclock::DAY;
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 
 pub struct SecurityPass {
     pub ran_commit: bool,
@@ -410,45 +409,44 @@ fn normalize_asking_topic(raw: &str, today: &str) -> String {
 }
 
 fn format_mechanical(mech: &MechanicalReport) -> String {
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "- CVEs: {} | Secrets: {} | Static hits: {} | GitHub alerts: {}",
+    let mut out = format!(
+        "- CVEs: {} | Secrets: {} | Static hits: {} | GitHub alerts: {}\n",
         mech.cves.len(),
         mech.secrets.len(),
         mech.static_hits.len(),
         mech.gh_alerts.len()
     );
     for cve in &mech.cves {
-        let _ = writeln!(
-            out,
-            "  - CVE {} ({}, {}): {}",
+        let line = format!(
+            "  - CVE {} ({}, {}): {}\n",
             cve.id, cve.package, cve.lockfile, cve.title
         );
+        out.push_str(&line);
     }
     for secret in &mech.secrets {
-        let _ = writeln!(
-            out,
-            "  - Secret {} at {}:{}",
+        let line = format!(
+            "  - Secret {} at {}:{}\n",
             secret.rule, secret.file, secret.line
         );
+        out.push_str(&line);
     }
     for hit in &mech.static_hits {
-        let _ = writeln!(
-            out,
-            "  - Static {} at {}:{}: {}",
+        let line = format!(
+            "  - Static {} at {}:{}: {}\n",
             hit.kind, hit.file, hit.line, hit.detail
         );
+        out.push_str(&line);
     }
     for alert in &mech.gh_alerts {
-        let _ = writeln!(out, "  - GitHub alert: {}", alert.words);
+        let line = format!("  - GitHub alert: {}\n", alert.words);
+        out.push_str(&line);
     }
     if !mech.missing_tools.is_empty() {
-        let _ = writeln!(
-            out,
-            "- Missing optional tools: {}",
+        let line = format!(
+            "- Missing optional tools: {}\n",
             mech.missing_tools.join(", ")
         );
+        out.push_str(&line);
     }
     out
 }

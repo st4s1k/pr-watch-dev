@@ -11,7 +11,7 @@ use crate::signals::Signals;
 use crate::testsjob::actions;
 use awaited::{named, resolved};
 use serde_json::{json, Value};
-use std::fmt::{self, Display, Write as _};
+use std::fmt::{self, Display};
 use std::path::{Path, PathBuf};
 use world::Real;
 
@@ -243,7 +243,8 @@ impl TestRun {
                 self.say(w, &format!("no log of {}: {why}", job.name));
                 String::new()
             });
-            let _ = writeln!(logs, "== {} ==\n{log}", job.name);
+            let block = format!("== {} ==\n{log}\n", job.name);
+            logs.push_str(&block);
             let found = Broken::of(&log);
             if let Some(error) = self.error_of(job, &log, &found) {
                 self.say(w, &error);

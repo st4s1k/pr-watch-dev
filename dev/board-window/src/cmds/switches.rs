@@ -39,7 +39,11 @@ impl Switches {
             put_unique(&state.join("api-credit.json"), &(pretty(&credit) + "\n"))?;
         }
         if on && matches!(step, Step::Agy(_, Way::Api)) {
-            let _ = fs::remove_file(state.join("antigravity-off.json"));
+            if let Err(err) = fs::remove_file(state.join("antigravity-off.json")) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("switches: could not remove antigravity-off.json: {err}");
+                }
+            }
         }
         Masters::set(&state, step, on)?;
         Ok(String::new())
@@ -96,7 +100,9 @@ impl Switches {
         {
             credit["used_up_at"] = used.clone();
         }
-        let _ = put_unique(&state.join("api-credit.json"), &(pretty(&credit) + "\n"));
+        if let Err(err) = put_unique(&state.join("api-credit.json"), &(pretty(&credit) + "\n")) {
+            eprintln!("switches: could not write api-credit.json: {err}");
+        }
     }
 
     pub fn used_up(state: &Path, now: jiff::Timestamp) -> bool {
@@ -105,7 +111,9 @@ impl Switches {
         }
         let (spent, sessions, words) = Self::old_credit(state);
         let credit = json!({"since": words.get("since").cloned().unwrap_or(json!("")), "spent": spent, "sessions": sessions, "used_up_at": Self::stamp(now)});
-        let _ = put_unique(&state.join("api-credit.json"), &(pretty(&credit) + "\n"));
+        if let Err(err) = put_unique(&state.join("api-credit.json"), &(pretty(&credit) + "\n")) {
+            eprintln!("switches: could not write api-credit.json: {err}");
+        }
         !words.contains_key("used_up_at")
     }
 
@@ -119,10 +127,14 @@ impl Switches {
     }
 
     pub fn off_for_sign_in(state: &Path, step: Step, now: jiff::Timestamp) {
-        let _ = Masters::set(state, step, false);
-        let _ = put_unique(
+        if let Err(err) = Masters::set(state, step, false) {
+            eprintln!("switches: could not turn off source: {err}");
+        }
+        if let Err(err) = put_unique(
             &state.join("antigravity-off.json"),
             &(pretty(&json!({"at": Self::stamp(now)})) + "\n"),
-        );
+        ) {
+            eprintln!("switches: could not write antigravity-off.json: {err}");
+        }
     }
 }

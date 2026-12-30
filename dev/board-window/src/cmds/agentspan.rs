@@ -159,10 +159,14 @@ impl AgentSpan {
             if seen.get(&k).map(String::as_str) != Some(mk.as_str()) {
                 seen.insert(k, mk);
                 if let Some(dir) = file.parent() {
-                    let _ = fs::create_dir_all(dir);
+                    if let Err(err) = fs::create_dir_all(dir) {
+                        eprintln!("agentspan: could not create {}: {err}", dir.display());
+                    }
                 }
                 if let Ok(text) = serde_json::to_string(&seen) {
-                    let _ = fs::write(&file, text);
+                    if let Err(err) = fs::write(&file, text) {
+                        eprintln!("agentspan: could not write {}: {err}", file.display());
+                    }
                 }
             }
         }
@@ -174,7 +178,9 @@ impl AgentSpan {
 
     pub fn main() -> i32 {
         let mut text = String::new();
-        let _ = std::io::stdin().read_to_string(&mut text);
+        if let Err(err) = std::io::stdin().read_to_string(&mut text) {
+            eprintln!("agentspan: could not read stdin: {err}");
+        }
         let Ok(hook) = serde_json::from_str::<Value>(&text) else {
             return 0;
         };

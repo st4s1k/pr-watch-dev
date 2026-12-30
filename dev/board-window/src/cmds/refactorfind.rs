@@ -652,7 +652,7 @@ impl FinderWorld for Real {
             let repo = self.w.q.branch.repo.clone();
             let tools = self.w.q.tools.clone();
             let mut notices = Vec::new();
-            let _ = uselesstests::run_rotating_crate_mutants(
+            let _ran = uselesstests::run_rotating_crate_mutants(
                 &mut runner,
                 &repo,
                 None,
@@ -664,7 +664,12 @@ impl FinderWorld for Real {
             for line in notices {
                 files::say(&tools, &line);
             }
-            let _ = tests_state.write(&state_path);
+            if let Err(err) = tests_state.write(&state_path) {
+                eprintln!(
+                    "refactorfind: could not write {}: {err}",
+                    state_path.display()
+                );
+            }
         }
         worst_first(vec![
             functions,

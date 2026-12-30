@@ -2,7 +2,6 @@ use crate::ship::cargo::Cargo;
 use crate::testsjob::actions::strip_timestamps;
 use lazy_regex::regex;
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 
 pub const CUT_MINUTES: u64 = 45;
 
@@ -121,10 +120,10 @@ impl Broken {
     pub fn line(&self) -> String {
         let mut said = format!("{} fail, {} hang", self.fails.len(), self.hangs.len());
         if self.never_ran() > 0 {
-            let _ = write!(said, ", {} never ran", self.never_ran());
+            said = format!("{said}, {} never ran", self.never_ran());
         }
         if self.cut {
-            let _ = write!(said, " (cut at {CUT_MINUTES} min)");
+            said = format!("{said} (cut at {CUT_MINUTES} min)");
         }
         said
     }

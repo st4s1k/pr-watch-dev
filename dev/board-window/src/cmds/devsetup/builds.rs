@@ -244,7 +244,11 @@ impl BuildsPart<'_> {
             return false;
         }
         let next = self.work.with_extension("next");
-        let _ = fs::remove_file(&next);
+        if let Err(err) = fs::remove_file(&next) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("devsetup: could not remove {}: {err}", next.display());
+            }
+        }
         match symlink(&root, &next).and_then(|()| fs::rename(&next, self.work)) {
             Ok(()) => {
                 m.did.push(format!(
@@ -255,7 +259,11 @@ impl BuildsPart<'_> {
                 true
             }
             Err(why) => {
-                let _ = fs::remove_file(&next);
+                if let Err(err) = fs::remove_file(&next) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("devsetup: could not remove {}: {err}", next.display());
+                    }
+                }
                 m.waits
                     .push(format!("{}: not linked: {why}", self.work.display()));
                 false

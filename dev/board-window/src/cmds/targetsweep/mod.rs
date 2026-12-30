@@ -218,7 +218,11 @@ impl TargetSweep {
                 .iter()
                 .any(|f| Disk::accessed(f).is_some_and(|read| read > at))
             {
-                let _ = fs::remove_file(&stamp);
+                if let Err(err) = fs::remove_file(&stamp) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("target-sweep: could not remove {}: {err}", stamp.display());
+                    }
+                }
                 continue;
             }
             let before = Disk::size(&target);
@@ -227,10 +231,18 @@ impl TargetSweep {
                 .or_else(|_| fs::copy(&stamp, &moved).and_then(|_| fs::remove_file(&stamp)))
                 .at(stamp.display().to_string())?;
             let swept = Self::sweep(&program, "--file", &root, &target);
-            let _ = fs::remove_file(&moved);
+            if let Err(err) = fs::remove_file(&moved) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("target-sweep: could not remove {}: {err}", moved.display());
+                }
+            }
             swept?;
             for dir in Disk::incremental(&target) {
-                let _ = fs::remove_dir_all(dir);
+                if let Err(err) = fs::remove_dir_all(&dir) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("target-sweep: could not remove {}: {err}", dir.display());
+                    }
+                }
             }
             freed += before.saturating_sub(Disk::size(&target));
         }
@@ -285,7 +297,11 @@ impl TargetSweep {
             target.with_file_name(format!("{name}{GONE}"))
         };
         if gone != target {
-            let _ = fs::remove_dir_all(&gone);
+            if let Err(err) = fs::remove_dir_all(&gone) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("target-sweep: could not remove {}: {err}", gone.display());
+                }
+            }
             fs::rename(target, &gone).ok()?;
         }
         if !gone.exists() {
@@ -323,11 +339,16 @@ impl TargetSweep {
             }
             let path = entry.path();
             size += Disk::size(&path);
-            let _ = if path.is_dir() {
+            let removed = if path.is_dir() {
                 fs::remove_dir_all(&path)
             } else {
                 fs::remove_file(&path)
             };
+            if let Err(err) = removed {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("target-sweep: could not remove {}: {err}", path.display());
+                }
+            }
         }
         let line = format!(
             "target-sweep: deleted {} but release, {} GB freed ({why})",
@@ -372,7 +393,9 @@ impl TargetSweep {
 
     fn drop_hook(tools: &Path) -> String {
         let mut text = String::new();
-        let _ = std::io::stdin().read_to_string(&mut text);
+        if let Err(err) = std::io::stdin().read_to_string(&mut text) {
+            eprintln!("target-sweep: could not read stdin: {err}");
+        }
         if let Some(tree) = Self::hook_tree(tools, &text) {
             Self::drop_at(&Real::here(), tools, &tree);
         }
@@ -383,13 +406,19 @@ impl TargetSweep {
         let failed = DevHome::of(tools).join("state").join(NET_FAILED);
         let said = match catch_unwind(AssertUnwindSafe(net)) {
             Ok(Ok(_)) => {
-                let _ = fs::remove_file(&failed);
+                if let Err(err) = fs::remove_file(&failed) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("target-sweep: could not remove {}: {err}", failed.display());
+                    }
+                }
                 return;
             }
             Ok(Err(why)) => why.to_string(),
             Err(panic) => LoopCmd::panic_line(panic.as_ref()),
         };
-        let _ = fs::write(&failed, said);
+        if let Err(err) = fs::write(&failed, said) {
+            eprintln!("target-sweep: could not write {}: {err}", failed.display());
+        }
     }
 
     fn within_the_hour(mark: &Path, now: SystemTime) -> bool {

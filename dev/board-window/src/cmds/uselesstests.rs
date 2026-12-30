@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -338,7 +337,14 @@ impl RealMutantRunner {
             };
         }
         let out_dir = std::env::temp_dir().join(format!("prw-mutants-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&out_dir);
+        if let Err(err) = fs::remove_dir_all(&out_dir) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "uselesstests: could not remove {}: {err}",
+                    out_dir.display()
+                );
+            }
+        }
         let mut full_args = vec!["mutants".to_string()];
         full_args.extend(args.iter().cloned());
         full_args.extend([
@@ -368,7 +374,14 @@ impl RealMutantRunner {
         let ended = limited::bounded(&mut cmd, MUTANTS_LIMIT);
         let outcomes_path = out_dir.join("mutants.out/outcomes.json");
         let outcomes_json = fs::read_to_string(&outcomes_path).ok();
-        let _ = fs::remove_dir_all(&out_dir);
+        if let Err(err) = fs::remove_dir_all(&out_dir) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "uselesstests: could not remove {}: {err}",
+                    out_dir.display()
+                );
+            }
+        }
         let missing = ended.log.to_ascii_lowercase().contains("no such command");
         MutantExecResult {
             missing,
@@ -420,7 +433,11 @@ pub fn run_diff_mutants(
         return None;
     }
     let res = runner.run_in_diff(repo, &tmp);
-    let _ = fs::remove_file(&tmp);
+    if let Err(err) = fs::remove_file(&tmp) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("uselesstests: could not remove {}: {err}", tmp.display());
+        }
+    }
     if res.missing {
         say("finder: cargo-mutants is not installed; skipping mutation scan and falling back to static smell + AI audit");
         return None;
@@ -454,29 +471,26 @@ pub fn run_rotating_crate_mutants(
 pub fn format_mutation_summary(report: Option<&MutationReport>, smells: &[TestSmell]) -> String {
     let mut out = String::new();
     if let Some(rep) = report {
-        let _ = writeln!(
-            out,
-            "Mutation check on recent diff: score {:.1}% (caught {}, missed {}, unviable {}, timeout {}).",
+        let header = format!(
+            "Mutation check on recent diff: score {:.1}% (caught {}, missed {}, unviable {}, timeout {}).\n",
             rep.score_pct(),
             rep.caught,
             rep.missed,
             rep.unviable,
             rep.timeout
         );
+        out.push_str(&header);
         for loc in rep.missed_locations().iter().take(15) {
-            let _ = writeln!(out, "- Missed mutant: {loc}");
+            let line = format!("- Missed mutant: {loc}\n");
+            out.push_str(&line);
         }
     }
     if !smells.is_empty() {
-        let _ = writeln!(
-            out,
-            "Static useless-test smells detected ({}):",
-            smells.len()
-        );
+        let header = format!("Static useless-test smells detected ({}):\n", smells.len());
+        out.push_str(&header);
         for smell in smells.iter().take(20) {
-            let _ = writeln!(
-                out,
-                "- [class {} {}] {}::{} ({}): {}",
+            let line = format!(
+                "- [class {} {}] {}::{} ({}): {}\n",
                 smell.kind.class_number(),
                 smell.kind.label(),
                 smell.file,
@@ -484,6 +498,7 @@ pub fn format_mutation_summary(report: Option<&MutationReport>, smells: &[TestSm
                 smell.crate_name,
                 smell.detail
             );
+            out.push_str(&line);
         }
     }
     out

@@ -3,7 +3,6 @@ use crate::queue::checks::Checks;
 use crate::queue::text::slug_of;
 pub use prw_dev_reader::cmds::uxaudit::{UxAuditState, UX_AUDIT_FILE};
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 
 pub const MAX_ITEMS_PER_RUN: usize = 3;
 
@@ -106,18 +105,17 @@ impl UxEngine {
     }
 
     pub fn prompt(tools: &str, repo: &str, group: &ScreenGroup, drift: &[DriftHit]) -> String {
-        let mut mech = String::new();
-        let _ = writeln!(mech, "Mechanical drift hits: {}", drift.len());
+        let mut mech = format!("Mechanical drift hits: {}\n", drift.len());
         for hit in drift.iter().take(25) {
-            let _ = writeln!(
-                mech,
-                "- [{}] {}:{} ({}): {}",
+            let line = format!(
+                "- [{}] {}:{} ({}): {}\n",
                 hit.kind.word(),
                 hit.file,
                 hit.line,
                 hit.lane,
                 hit.detail
             );
+            mech.push_str(&line);
         }
         format!(
             "You are the UX/UI audit job (read-only) in {repo} (tools: {tools}).\n\

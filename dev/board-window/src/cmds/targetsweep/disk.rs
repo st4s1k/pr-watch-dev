@@ -68,7 +68,12 @@ impl Disk {
             return;
         };
         if let Ok(f) = File::open(file) {
-            let _ = f.set_times(FileTimes::new().set_accessed(before));
+            if let Err(err) = f.set_times(FileTimes::new().set_accessed(before)) {
+                eprintln!(
+                    "target-sweep: could not update access time on {}: {err}",
+                    file.display()
+                );
+            }
         }
     }
 

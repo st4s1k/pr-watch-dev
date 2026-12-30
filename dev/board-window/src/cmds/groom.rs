@@ -11,7 +11,6 @@ use crate::reader::items::{is_sha, lanes};
 use crate::reader::order::Order;
 use crate::reader::Kept;
 use serde_json::{json, Map, Value};
-use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
@@ -70,7 +69,7 @@ fn turn(q: &Queue, folder: &str, word: &str, title: &str) -> Told {
             r.insert(id.to_string(), json!(next));
         });
         if let Err(why) = wrote {
-            let _ = writeln!(err, "queue turns: {why}");
+            err = format!("{err}queue turns: {why}\n");
         }
     }
     Told {
@@ -108,7 +107,7 @@ fn begin(q: &Queue, lists: &[&str]) -> Told {
 }
 
 pub(super) fn note(q: &Queue, kind: &str, list: &str, title: &str, why: &str, to: &str) {
-    let _ = update_record(&record_of(q), |r| {
+    if let Err(err) = update_record(&record_of(q), |r| {
         r.entry("at").or_insert(json!(""));
         for k in ["dropped", "changed"] {
             r.entry(k).or_insert(json!([]));
@@ -116,7 +115,9 @@ pub(super) fn note(q: &Queue, kind: &str, list: &str, title: &str, why: &str, to
         if let Some(notes) = r.get_mut(kind).and_then(Value::as_array_mut) {
             notes.push(json!({"list": list, "title": chop(title), "why": why, "to": to}));
         }
-    });
+    }) {
+        eprintln!("groom: could not record {kind} note: {err}");
+    }
 }
 
 pub(super) struct Hit {

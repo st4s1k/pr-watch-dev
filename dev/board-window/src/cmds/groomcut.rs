@@ -172,7 +172,11 @@ pub fn cut(q: &Queue, list: &str, start: &str, file: &str) -> Told {
         });
         Pairs::write_whole(&path, &body)?;
         if let Err(why) = q.park(hit.lane, &hit.name, &park_why) {
-            let _ = fs::remove_file(&path);
+            if let Err(err) = fs::remove_file(&path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("groom: could not remove {}: {err}", path.display());
+                }
+            }
             return Err(why);
         }
         q.branch.save(&format!(
@@ -276,7 +280,11 @@ pub fn settle(q: &Queue, id: &str, pick: &str, why: &str) -> Told {
                 _ => return Err(Error::Refused(format!("unknown pick '{pick}'"))),
             }
             q.branch.save(&format!("groom settle {id}: {pick}"));
-            let _ = fs::remove_file(&path);
+            if let Err(err) = fs::remove_file(&path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("groom: could not remove {}: {err}", path.display());
+                }
+            }
             Ok(())
         },
     );

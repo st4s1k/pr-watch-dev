@@ -190,7 +190,9 @@ impl BranchCalls for BranchCloud {
     }
 
     fn cancel(&mut self, run: &str) {
-        let _ = self.api.cancel(run);
+        if let Err(err) = self.api.cancel(run) {
+            eprintln!("branchrun: could not cancel run {run}: {err}");
+        }
     }
 
     fn stopped(&mut self) -> bool {

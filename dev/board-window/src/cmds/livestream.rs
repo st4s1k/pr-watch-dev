@@ -4,7 +4,6 @@ use crate::cmds::devhome::DevHome;
 use crate::whole::WholeNumber;
 use prw_core::cli::Cli;
 use serde_json::Value;
-use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -65,7 +64,8 @@ pub(crate) fn py_json(value: &Value) -> String {
                     _ => {
                         let mut units = [0u16; 2];
                         for u in c.encode_utf16(&mut units) {
-                            let _ = write!(out, "\\u{u:04x}");
+                            let escaped = format!("\\u{u:04x}");
+                            out.push_str(&escaped);
                         }
                     }
                 }
@@ -142,7 +142,9 @@ pub struct To<'a> {
 
 pub(crate) fn append(file: &Path, line: &str) {
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(file) {
-        let _ = writeln!(f, "{line}");
+        if let Err(err) = writeln!(f, "{line}") {
+            eprintln!("livestream: could not append to {}: {err}", file.display());
+        }
     }
 }
 
@@ -183,11 +185,15 @@ pub fn follow(lines: impl Iterator<Item = String>, answer_file: &Path, label: &s
         span.take(&event);
         if let Some(id) = event.session_id.as_deref().filter(|id| *id != sid.as_str()) {
             sid = id.to_string();
-            let _ = fs::write(beside(answer_file, ".sid"), format!("{sid}\n"));
+            if let Err(err) = fs::write(beside(answer_file, ".sid"), format!("{sid}\n")) {
+                eprintln!("livestream: could not write .sid: {err}");
+            }
         }
         if event.init {
             if cli == Cli::Agy {
-                let _ = fs::write(beside(answer_file, ".tokens"), "0\n");
+                if let Err(err) = fs::write(beside(answer_file, ".tokens"), "0\n") {
+                    eprintln!("livestream: could not write .tokens: {err}");
+                }
             } else {
                 keyed = by_token || event.api_key_source.as_deref() == Some("ANTHROPIC_API_KEY");
                 for (part, val) in [
@@ -196,8 +202,11 @@ pub fn follow(lines: impl Iterator<Item = String>, answer_file: &Path, label: &s
                     ("apikeysource", &event.api_key_source),
                 ] {
                     if let Some(v) = val {
-                        let _ =
-                            fs::write(beside(answer_file, &format!(".{part}")), format!("{v}\n"));
+                        if let Err(err) =
+                            fs::write(beside(answer_file, &format!(".{part}")), format!("{v}\n"))
+                        {
+                            eprintln!("livestream: could not write .{part}: {err}");
+                        }
                     }
                 }
             }
@@ -207,26 +216,37 @@ pub fn follow(lines: impl Iterator<Item = String>, answer_file: &Path, label: &s
         }
         if let Some(used) = event.tokens_delta {
             tokens += used;
-            let _ = fs::write(
+            if let Err(err) = fs::write(
                 beside(answer_file, ".tokens"),
                 format!("{}\n", WholeNumber::text(tokens)),
-            );
+            ) {
+                eprintln!("livestream: could not write .tokens: {err}");
+            }
         }
         if let Some(total) = event.tokens_total {
-            let _ = fs::write(
+            if let Err(err) = fs::write(
                 beside(answer_file, ".tokens"),
                 format!("{}\n", WholeNumber::text(total)),
-            );
+            ) {
+                eprintln!("livestream: could not write .tokens: {err}");
+            }
         }
         if let Some(res) = event.result {
             answer = res;
             if let (true, Some(usd)) = (keyed, event.cost_usd) {
-                let _ = fs::write(beside(answer_file, ".usd"), format!("{usd}\n"));
+                if let Err(err) = fs::write(beside(answer_file, ".usd"), format!("{usd}\n")) {
+                    eprintln!("livestream: could not write .usd: {err}");
+                }
                 spend(usd);
             }
         }
     }
-    let _ = fs::write(answer_file, format!("{answer}\n"));
+    if let Err(err) = fs::write(answer_file, format!("{answer}\n")) {
+        eprintln!(
+            "livestream: could not write {}: {err}",
+            answer_file.display()
+        );
+    }
     say("end", &last_line(&answer));
 }
 
@@ -246,7 +266,11 @@ pub fn main(tools: &Path, args: &[String]) -> i32 {
     let state = DevHome::of(tools).join("state");
     let at = || jiff::Zoned::now().strftime("%H:%M").to_string();
     let mut print = |l: &str| {
-        let _ = writeln!(std::io::stdout(), "{l}");
+        if let Err(err) = writeln!(std::io::stdout(), "{l}") {
+            if err.kind() != std::io::ErrorKind::BrokenPipe {
+                eprintln!("livestream: stdout write failed: {err}");
+            }
+        }
     };
     let mut spend = |usd: f64| Switches::spend(&state, usd, jiff::Timestamp::now());
     let lines = std::io::stdin()

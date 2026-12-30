@@ -156,7 +156,11 @@ impl Pause {
     pub fn hold(w: &World, held: Option<(i64, Option<i64>)>, now: i64) {
         let file = w.state("gate-held.json");
         let Some((reset, back)) = held else {
-            let _ = std::fs::remove_file(file);
+            if let Err(err) = std::fs::remove_file(&file) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("usage: could not remove {}: {err}", file.display());
+                }
+            }
             return;
         };
         let before = Pause::before(w.json(&file).as_ref());
@@ -164,7 +168,12 @@ impl Pause {
     }
 
     pub fn clear_pools(w: &World) {
-        let _ = std::fs::remove_file(w.state("gate-pools.json"));
+        let file = w.state("gate-pools.json");
+        if let Err(err) = std::fs::remove_file(&file) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("usage: could not remove {}: {err}", file.display());
+            }
+        }
     }
 
     pub fn pools(w: &World, judged: &[Judged], now: i64) {
@@ -185,7 +194,11 @@ impl Pause {
             out.insert(key, Pause::held_value(was, reset, back, now));
         }
         if out.is_empty() {
-            let _ = std::fs::remove_file(file);
+            if let Err(err) = std::fs::remove_file(&file) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("usage: could not remove {}: {err}", file.display());
+                }
+            }
         } else {
             w.put(&file, &Value::Object(out));
         }

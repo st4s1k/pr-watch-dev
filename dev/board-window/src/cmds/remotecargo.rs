@@ -118,12 +118,14 @@ impl RemoteCargo {
         state.rollover_if_needed(now);
         if let Err(err) = SpendGuard::check_budget(&state, &cfg, now) {
             state.budget_reached = true;
-            let _ = state.save(world.state_dir());
+            if let Err(save_err) = state.save(world.state_dir()) {
+                eprintln!("remote-cargo: could not save state: {save_err}");
+            }
             return Err(err);
         }
 
         let paths = SshPaths::in_state(world.state_dir());
-        let _ = ssh.ensure_keypair(&paths)?;
+        ssh.ensure_keypair(&paths)?;
 
         let ip = ensure_running_ip(world, client, ssh, &cfg, &paths, &mut state)?;
         let sha = world.head_sha()?;
@@ -159,7 +161,9 @@ impl RemoteCargo {
         }
         state.last_billed_ts = Some(end_ts);
         state.touch_active(end_ts);
-        let _ = state.save(world.state_dir());
+        if let Err(err) = state.save(world.state_dir()) {
+            eprintln!("remote-cargo: could not save state: {err}");
+        }
 
         if output.status == 255 {
             return Err(GcpError::Ssh("SSH transport dropped".to_string()));
@@ -174,7 +178,9 @@ impl RemoteCargo {
                 if matches!(info.status, VmStatus::Preempted | VmStatus::Stopped) {
                     state.status = info.status;
                     state.external_ip = None;
-                    let _ = state.save(world.state_dir());
+                    if let Err(err) = state.save(world.state_dir()) {
+                        eprintln!("remote-cargo: could not save state: {err}");
+                    }
                     return Err(GcpError::Preempted("VM preempted mid-cargo".to_string()));
                 }
             }
@@ -204,7 +210,9 @@ fn ensure_running_ip(
         state.status = VmStatus::Starting;
         state.started_at_ts = Some(world.now());
         state.last_billed_ts = Some(world.now());
-        let _ = state.save(world.state_dir());
+        if let Err(err) = state.save(world.state_dir()) {
+            eprintln!("remote-cargo: could not save state: {err}");
+        }
         info.status = VmStatus::Starting;
         info.external_ip = None;
     }
@@ -228,7 +236,9 @@ fn ensure_running_ip(
                 SystemSsh::wait_ready(ssh, paths, &ip, &|secs| world.sleep(secs), &|| false)?;
                 state.status = VmStatus::Running;
                 state.external_ip = Some(ip.clone());
-                let _ = state.save(world.state_dir());
+                if let Err(err) = state.save(world.state_dir()) {
+                    eprintln!("remote-cargo: could not save state: {err}");
+                }
                 return Ok(ip);
             }
         }

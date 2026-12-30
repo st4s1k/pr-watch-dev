@@ -172,7 +172,12 @@ fn load(file: &Path) -> Map<String, Value> {
 fn check(tools: &Path, file: &Path) -> Health {
     let repo = crate::program::Program::repo_of(tools);
     let state_dir = DevHome::of(tools).join("state");
-    let _ = std::fs::create_dir_all(&state_dir);
+    if let Err(err) = std::fs::create_dir_all(&state_dir) {
+        eprintln!(
+            "healthcheck: could not create {}: {err}",
+            state_dir.display()
+        );
+    }
     let logins = load(&state_dir.join(LOGINS));
     let now = jiff::Timestamp::now().as_second();
     let (github_ok, providers) = std::thread::scope(|s| {

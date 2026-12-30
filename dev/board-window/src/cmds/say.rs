@@ -39,7 +39,9 @@ impl Say {
             return 1;
         };
         let state = DevHome::of(tools).join("state");
-        let _ = fs::create_dir_all(&state);
+        if let Err(err) = fs::create_dir_all(&state) {
+            eprintln!("say: could not create {}: {err}", state.display());
+        }
         let body = format!("{}{by}: {line}", control::tag_of(lane));
         files::say(tools, &body);
         let at = jiff::Zoned::now().strftime("%H:%M").to_string();

@@ -12,7 +12,11 @@ pub struct Real {
 
 impl Real {
     pub fn of(tools: &Path, folder: &Path, log: PathBuf) -> Self {
-        let _ = log.parent().map(fs::create_dir_all);
+        if let Some(parent) = log.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("systemtest: could not create {}: {err}", parent.display());
+            }
+        }
         Self {
             cloud: BranchCloud::of(tools, folder),
             log,
@@ -30,7 +34,12 @@ impl BranchWorld for Real {
             .create(true)
             .append(true)
             .open(&self.log);
-        let _ = file.and_then(|mut file| writeln!(file, "{line}"));
+        if let Err(err) = file.and_then(|mut file| writeln!(file, "{line}")) {
+            eprintln!(
+                "systemtest: could not append to {}: {err}",
+                self.log.display()
+            );
+        }
     }
 }
 
@@ -54,6 +63,9 @@ impl TestWorld for Real {
     }
 
     fn keep_logs(&mut self, logs: &str) {
-        let _ = fs::write(self.log.with_extension("out"), logs);
+        let out = self.log.with_extension("out");
+        if let Err(err) = fs::write(&out, logs) {
+            eprintln!("systemtest: could not write {}: {err}", out.display());
+        }
     }
 }

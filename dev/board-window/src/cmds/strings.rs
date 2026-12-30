@@ -2,7 +2,6 @@ use crate::cmds::realtickets::RealTickets;
 use crate::quotes::Quotes;
 use crate::Error;
 use prw_types::statedir::StateDir;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
@@ -146,7 +145,8 @@ impl Strings {
             }
         }
         for why in &errors {
-            let _ = writeln!(said, "{why}");
+            let line = format!("{why}\n");
+            said.push_str(&line);
         }
         (said.is_empty() && errors.is_empty(), said)
     }
@@ -166,7 +166,8 @@ impl Strings {
                 continue;
             };
             for line in Quotes::hits(&text) {
-                let _ = writeln!(said, "{path}:{line}: quote of the maintainer");
+                let hit = format!("{path}:{line}: quote of the maintainer\n");
+                said.push_str(&hit);
             }
         }
         Ok(said)
@@ -222,7 +223,8 @@ impl Strings {
                     text.push_str(more);
                 }
                 for (line, what) in self.untold(&text)? {
-                    let _ = writeln!(said, "{file}:{line}: {what}");
+                    let hit = format!("{file}:{line}: {what}\n");
+                    said.push_str(&hit);
                 }
             }
         }

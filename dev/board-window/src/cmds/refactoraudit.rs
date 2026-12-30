@@ -3,7 +3,6 @@ use super::uselesstests::{TAXONOMY, VERIFICATION_GATE};
 use crate::decisionlist::DecisionList;
 use crate::queue::checks::Checks;
 use crate::reader::jobclock::{DAY, WEEK};
-use std::fmt::Write as _;
 use std::path::Path;
 
 pub struct RefactorAudit;
@@ -47,9 +46,10 @@ impl RefactorAudit {
                     }
                 })
                 .collect();
-            let _ = writeln!(out, "- {name}: {}", each.join("; "));
+            let line = format!("- {name}: {}\n", each.join("; "));
+            out.push_str(&line);
             if found.iter().any(|m| m.kind == Kind::Repaired) {
-                let _ = writeln!(out, "  Read the repaired files first, in that order.");
+                out.push_str("  Read the repaired files first, in that order.\n");
             }
             out
         });

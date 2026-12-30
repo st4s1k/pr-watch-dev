@@ -93,10 +93,16 @@ impl ChatRoom {
         );
         match away.dev_mode() {
             crate::away::DevMode::Away => {
-                let _ = std::fs::write(&told_file, "away");
+                if let Err(err) = std::fs::write(&told_file, "away") {
+                    eprintln!("chatroom: could not write {}: {err}", told_file.display());
+                }
             }
             crate::away::DevMode::Auto | crate::away::DevMode::Normal => {
-                let _ = std::fs::remove_file(&told_file);
+                if let Err(err) = std::fs::remove_file(&told_file) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("chatroom: could not remove {}: {err}", told_file.display());
+                    }
+                }
             }
         }
         note

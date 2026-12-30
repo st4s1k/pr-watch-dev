@@ -164,7 +164,9 @@ impl SweepWorld for Real {
 
     fn swept(&mut self, full: bool) {
         let mark = if full { ".docswept-all" } else { ".docswept" };
-        let _ = fs::write(self.state(mark), "");
+        if let Err(err) = fs::write(self.state(mark), "") {
+            eprintln!("docsweep: could not write {mark}: {err}");
+        }
     }
 
     fn begin(&mut self, full: bool) -> Option<Releases> {

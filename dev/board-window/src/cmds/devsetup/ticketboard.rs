@@ -93,8 +93,15 @@ impl TicketBoard {
         } else if link.symlink_metadata().is_ok() && !link.is_symlink() {
             s.say(format!("{what}: {l} is not a link: left as it is"));
         } else {
-            let _ = fs::create_dir_all(link.parent().unwrap_or(link));
-            let _ = fs::remove_file(link);
+            let parent = link.parent().unwrap_or(link);
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("devsetup: could not create {}: {err}", parent.display());
+            }
+            if let Err(err) = fs::remove_file(link) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devsetup: could not remove {}: {err}", link.display());
+                }
+            }
             match symlink(target, link) {
                 Ok(()) => s.say(format!("{what}: {l} -> {t}{note}")),
                 Err(why) => s.say(format!("{what}: {l} not linked: {why}")),

@@ -95,8 +95,13 @@ impl World {
     }
 
     pub fn put(&self, path: &Path, value: &Value) {
-        let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
-        let _ = crate::cmds::files::put_unique(path, &value.to_string());
+        let parent = path.parent().unwrap_or(Path::new("."));
+        if let Err(err) = std::fs::create_dir_all(parent) {
+            eprintln!("usage: could not create {}: {err}", parent.display());
+        }
+        if let Err(err) = crate::cmds::files::put_unique(path, &value.to_string()) {
+            eprintln!("usage: could not write {}: {err}", path.display());
+        }
     }
 
     pub fn iso(ms: i64) -> String {

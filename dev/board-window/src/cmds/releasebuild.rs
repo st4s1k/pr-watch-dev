@@ -54,7 +54,14 @@ impl CloudMark {
 
 impl Drop for CloudMark {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        if let Err(err) = fs::remove_file(&self.path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "releasebuild: could not remove {}: {err}",
+                    self.path.display()
+                );
+            }
+        }
     }
 }
 
@@ -295,7 +302,7 @@ impl BranchWorld for Real {
     }
 
     fn say(&mut self, line: &str) {
-        let _ = writeln!(std::io::stderr(), "{line}");
+        eprintln!("{line}");
     }
 }
 
@@ -327,7 +334,11 @@ pub fn main(tools: &Path, args: &[String]) -> i32 {
     let cloud = BranchCloud::of(tools, &order.checkout);
     let state = DevHome::of(tools).join("state");
     let outcome = release_build(&mut Real { cloud, state }, &order);
-    let _ = writeln!(std::io::stdout(), "{}", outcome.line());
+    if let Err(err) = writeln!(std::io::stdout(), "{}", outcome.line()) {
+        if err.kind() != std::io::ErrorKind::BrokenPipe {
+            eprintln!("releasebuild: stdout write failed: {err}");
+        }
+    }
     match Signals::seen() {
         0 => outcome.exit_code(),
         signal => 128 + signal,

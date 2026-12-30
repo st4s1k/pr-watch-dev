@@ -36,13 +36,20 @@ impl BoardTools {
                 s.say(format!("skill: {l} moved into {t}"));
             }
         }
-        let _ = fs::create_dir_all(link.parent().unwrap_or(&link));
+        let parent = link.parent().unwrap_or(&link);
+        if let Err(err) = fs::create_dir_all(parent) {
+            eprintln!("devsetup: could not create {}: {err}", parent.display());
+        }
         if link.is_symlink() {
             s.say(format!(
                 "skill: {l} pointed at {}",
                 fs::read_link(&link).unwrap_or_default().display()
             ));
-            let _ = fs::remove_file(&link);
+            if let Err(err) = fs::remove_file(&link) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devsetup: could not remove {}: {err}", link.display());
+                }
+            }
         }
         if symlink(target, &link).is_ok() {
             s.say(format!(
@@ -62,7 +69,9 @@ impl BoardTools {
             .collect();
         names.sort();
         let dir = s.repo.join(".claude/agents");
-        let _ = fs::create_dir_all(&dir);
+        if let Err(err) = fs::create_dir_all(&dir) {
+            eprintln!("devsetup: could not create {}: {err}", dir.display());
+        }
         Exclude::add(&s.repo, "/.claude/agents/");
         for name in names {
             let (link, target) = (dir.join(&name), s.t.join("agents").join(&name));
@@ -72,7 +81,11 @@ impl BoardTools {
             } else if link.symlink_metadata().is_ok() && !link.is_symlink() {
                 s.say(format!("agent: {l} is a file, no link: left as it is"));
             } else {
-                let _ = fs::remove_file(&link);
+                if let Err(err) = fs::remove_file(&link) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("devsetup: could not remove {}: {err}", link.display());
+                    }
+                }
                 if symlink(&target, &link).is_ok() {
                     s.say(format!(
                         "agent: {l} -> {t} (a new session in the clone loads it)"
@@ -126,7 +139,9 @@ impl BoardTools {
             .collect();
         names.sort();
         let dir = s.repo.join(".agents/agents");
-        let _ = fs::create_dir_all(&dir);
+        if let Err(err) = fs::create_dir_all(&dir) {
+            eprintln!("devsetup: could not create {}: {err}", dir.display());
+        }
         Exclude::add(&s.repo, "/.agents/agents/");
         for name in names {
             let Ok(raw) = fs::read_to_string(s.t.join("agents").join(&name)) else {
@@ -135,7 +150,9 @@ impl BoardTools {
             let out = Self::agy_agent_text(&name, &raw);
             let dst = dir.join(&name);
             if fs::read_to_string(&dst).ok().as_deref() != Some(out.as_str()) {
-                let _ = fs::write(&dst, out);
+                if let Err(err) = fs::write(&dst, out) {
+                    eprintln!("devsetup: could not write {}: {err}", dst.display());
+                }
             }
         }
     }
@@ -188,8 +205,14 @@ impl BoardTools {
             } else if link.symlink_metadata().is_ok() && !link.is_symlink() {
                 s.say(format!("program: {l} is not a link: left as it is"));
             } else {
-                let _ = fs::create_dir_all(&bin_dir);
-                let _ = fs::remove_file(&link);
+                if let Err(err) = fs::create_dir_all(&bin_dir) {
+                    eprintln!("devsetup: could not create {}: {err}", bin_dir.display());
+                }
+                if let Err(err) = fs::remove_file(&link) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("devsetup: could not remove {}: {err}", link.display());
+                    }
+                }
                 match symlink(&target, &link) {
                     Ok(()) => s.say(format!("program: {l} -> {t}")),
                     Err(why) => s.say(format!("program: {l} not linked: {why}")),
@@ -224,7 +247,11 @@ impl BoardTools {
             s.repo.join(".claude/skills/devboard"),
         ] {
             if old.is_symlink() && fs::read_link(&old).is_ok_and(|l| l == s.t.join("devboard")) {
-                let _ = fs::remove_file(&old);
+                if let Err(err) = fs::remove_file(&old) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("devsetup: could not remove {}: {err}", old.display());
+                    }
+                }
                 s.say(format!(
                     "plugin: {} removed (/devboard is gone)",
                     old.display()
@@ -280,7 +307,9 @@ impl BoardTools {
         let name = dest.file_name().unwrap_or_default().to_string_lossy();
         let tmp = dir.join(format!("{name}.tmp.{}", std::process::id()));
         fs::copy(built, &tmp).map_err(fail)?;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755));
+        if let Err(err) = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)) {
+            eprintln!("devsetup: could not chmod {}: {err}", tmp.display());
+        }
         fs::rename(&tmp, dest).map_err(fail)
     }
 

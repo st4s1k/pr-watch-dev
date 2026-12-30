@@ -138,7 +138,9 @@ impl UxWorld for Real {
 
 fn stamp_tried(tools: &Path) {
     let stamp = DevHome::of(tools).join("state").join(UX_AUDIT_TRIED);
-    let _ = put_unique(&stamp, &format!("{}\n", Timestamp::now().as_second()));
+    if let Err(err) = put_unique(&stamp, &format!("{}\n", Timestamp::now().as_second())) {
+        eprintln!("uxaudit: could not write {}: {err}", stamp.display());
+    }
 }
 
 pub fn start(tools: &Path, host: &dyn SessionHost) -> Result<String, Error> {

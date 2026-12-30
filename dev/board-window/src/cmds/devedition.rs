@@ -221,15 +221,27 @@ impl DevEdition {
         for name in ["PR Watch (Devboard).app", "Devboard.dmg"] {
             let path = dir.join(name);
             if path.is_dir() {
-                let _ = fs::remove_dir_all(&path);
+                if let Err(err) = fs::remove_dir_all(&path) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("devedition: could not remove {}: {err}", path.display());
+                    }
+                }
             } else if path.exists() {
-                let _ = fs::remove_file(&path);
+                if let Err(err) = fs::remove_file(&path) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("devedition: could not remove {}: {err}", path.display());
+                    }
+                }
             }
         }
         let legacy = dir.join("Devboard.app");
         if fs::read_to_string(legacy.join("Contents/Info.plist")).is_ok_and(|p| p.contains(OLD_ID))
         {
-            let _ = fs::remove_dir_all(&legacy);
+            if let Err(err) = fs::remove_dir_all(&legacy) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devedition: could not remove {}: {err}", legacy.display());
+                }
+            }
         }
     }
 
@@ -248,7 +260,11 @@ impl DevEdition {
 
     pub fn install_from_dmg(dmg: &Path, apps: &Path) -> Result<PathBuf, Error> {
         let mount = apps.join(format!(".{NAME}.mount.{}", std::process::id()));
-        let _ = fs::remove_dir_all(&mount);
+        if let Err(err) = fs::remove_dir_all(&mount) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("devedition: could not remove {}: {err}", mount.display());
+            }
+        }
         fs::create_dir_all(&mount)?;
         let attach = Command::new("hdiutil")
             .args(["attach", "-nobrowse", "-readonly", "-mountpoint"])
@@ -256,7 +272,11 @@ impl DevEdition {
             .arg(dmg)
             .output()?;
         if !attach.status.success() {
-            let _ = fs::remove_dir_all(&mount);
+            if let Err(err) = fs::remove_dir_all(&mount) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devedition: could not remove {}: {err}", mount.display());
+                }
+            }
             let err = String::from_utf8_lossy(&attach.stderr).trim().to_string();
             return Err(Error::Failed(if err.is_empty() {
                 format!("hdiutil attach failed for {}", dmg.display())
@@ -265,11 +285,18 @@ impl DevEdition {
             }));
         }
         let copied = Self::copy_from_mount(&mount, apps);
-        let _ = Command::new("hdiutil")
+        if let Err(err) = Command::new("hdiutil")
             .args(["detach", "-quiet"])
             .arg(&mount)
-            .status();
-        let _ = fs::remove_dir_all(&mount);
+            .status()
+        {
+            eprintln!("devedition: hdiutil detach failed: {err}");
+        }
+        if let Err(err) = fs::remove_dir_all(&mount) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("devedition: could not remove {}: {err}", mount.display());
+            }
+        }
         copied
     }
 
@@ -281,11 +308,20 @@ impl DevEdition {
         let final_app = Self::app_path(apps);
         let stage = apps.join(format!(".{NAME}.new.app"));
         let old = apps.join(format!(".{NAME}.old.app"));
-        let _ = fs::remove_dir_all(&stage);
-        let _ = fs::remove_dir_all(&old);
+        for dir in [&stage, &old] {
+            if let Err(err) = fs::remove_dir_all(dir) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devedition: could not remove {}: {err}", dir.display());
+                }
+            }
+        }
         let status = Command::new("ditto").arg(&src).arg(&stage).status()?;
         if !status.success() {
-            let _ = fs::remove_dir_all(&stage);
+            if let Err(err) = fs::remove_dir_all(&stage) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devedition: could not remove {}: {err}", stage.display());
+                }
+            }
             return Err(Error::Failed(format!(
                 "could not copy {NAME}.app from the DMG"
             )));
@@ -295,11 +331,20 @@ impl DevEdition {
         }
         if let Err(why) = fs::rename(&stage, &final_app) {
             if old.exists() {
-                let _ = fs::rename(&old, &final_app);
+                if let Err(err) = fs::rename(&old, &final_app) {
+                    eprintln!(
+                        "devedition: could not restore {}: {err}",
+                        final_app.display()
+                    );
+                }
             }
             return Err(why.into());
         }
-        let _ = fs::remove_dir_all(&old);
+        if let Err(err) = fs::remove_dir_all(&old) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("devedition: could not remove {}: {err}", old.display());
+            }
+        }
         Ok(final_app)
     }
 
@@ -330,7 +375,11 @@ impl DevEdition {
             false
         } else {
             let work = apps.join(format!(".{NAME}.download.{}", std::process::id()));
-            let _ = fs::remove_dir_all(&work);
+            if let Err(err) = fs::remove_dir_all(&work) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devedition: could not remove {}: {err}", work.display());
+                }
+            }
             fs::create_dir_all(&work)?;
             let outcome = (|| {
                 let bytes = download_verified(
@@ -347,8 +396,12 @@ impl DevEdition {
                 fs::write(&dmg, &bytes)?;
                 world.install_dmg(&dmg, apps)
             })();
-            let _ = fs::remove_dir_all(&work);
-            let _ = outcome?;
+            if let Err(err) = fs::remove_dir_all(&work) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devedition: could not remove {}: {err}", work.display());
+                }
+            }
+            outcome?;
             Self::remove_old(apps);
             for dir in world.extra_cleanup_dirs() {
                 Self::remove_old(&dir);

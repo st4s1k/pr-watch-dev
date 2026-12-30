@@ -228,12 +228,19 @@ impl Check {
                 Self::tsc_version()
             );
         }
-        let _ = mark.parent().map(fs::create_dir_all);
-        let _ = fs::File::options()
+        if let Some(parent) = mark.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("check: could not create {}: {err}", parent.display());
+            }
+        }
+        if let Err(err) = fs::File::options()
             .create(true)
             .append(true)
             .open(&mark)
-            .and_then(|file| file.set_modified(SystemTime::now()));
+            .and_then(|file| file.set_modified(SystemTime::now()))
+        {
+            eprintln!("check: could not touch {}: {err}", mark.display());
+        }
     }
 
     fn readers(tools: &Path) -> (bool, String) {
@@ -319,7 +326,11 @@ impl Check {
             .filter(|dir| dir.is_absolute())
             .unwrap_or_else(|| PathBuf::from("/tmp"));
         let folder = temp.join(format!("devboard-check.{}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
+        if let Err(err) = fs::remove_dir_all(&folder) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("check: could not remove {}: {err}", folder.display());
+            }
+        }
         let run = match fs::create_dir_all(&folder).and_then(|()| fs::canonicalize(&folder)) {
             Ok(real) => RunFolder(real),
             Err(why) => {
@@ -340,7 +351,11 @@ impl Check {
         let mut failed: Vec<String> = vec![];
         for name in parts {
             let tmp = OWN_TEMP.contains(&name).then(|| run.0.join(name));
-            let _ = tmp.as_ref().map(fs::create_dir_all);
+            if let Some(dir) = tmp.as_ref() {
+                if let Err(err) = fs::create_dir_all(dir) {
+                    eprintln!("check: could not create {}: {err}", dir.display());
+                }
+            }
             let (passed, said) = Self::part(name, tools, tmp.as_deref());
             if Self::stopped() {
                 return 130;
@@ -391,6 +406,10 @@ impl Drop for RunFolder {
             )
             .iter()
             .for_each(|p| Self::kill(p.pid));
-        let _ = fs::remove_dir_all(&self.0);
+        if let Err(err) = fs::remove_dir_all(&self.0) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("check: could not remove {}: {err}", self.0.display());
+            }
+        }
     }
 }

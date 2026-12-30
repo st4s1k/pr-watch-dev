@@ -5,7 +5,6 @@ use crate::pictures::pngdpi::PngDpi;
 use crate::pictures::realwords::RealWords;
 use crate::pictures::swifttool::SwiftTool;
 use base64::Engine;
-use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 pub const DESCRIPTION: &str = r#"prw-dev run side-by-side <built.png> <mockup.png> --out <picture.png>: the built part next to its accepted
@@ -226,9 +225,8 @@ fn quote(path: &str) -> String {
         if b.is_ascii_alphanumeric() || b"/_.-~".contains(&b) {
             out.push(b as char);
         } else {
-            {
-                let _ = write!(out, "%{b:02X}");
-            }
+            let encoded = format!("%{b:02X}");
+            out.push_str(&encoded);
         }
         out
     })
@@ -545,7 +543,12 @@ pub fn draw(a: &Options, w: &World) -> Result<String, Error> {
         ".mockup.png",
         ".mockup.png.html",
     ] {
-        let _ = std::fs::remove_file(format!("{temp}{made}"));
+        let path = format!("{temp}{made}");
+        if let Err(err) = std::fs::remove_file(&path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("sidebyside: could not remove {path}: {err}");
+            }
+        }
     }
     done.map(|()| out.display().to_string())
 }

@@ -182,7 +182,9 @@ impl SecurityWorld for Real {
     }
 
     fn origin_main_sha(&mut self) -> String {
-        let _ = self.0.q.branch.git(&["fetch", "-q", "origin", "main"]);
+        if !self.0.q.branch.git(&["fetch", "-q", "origin", "main"]).ok() {
+            eprintln!("security: git fetch origin main failed");
+        }
         self.0
             .q
             .branch
@@ -271,12 +273,14 @@ impl SecurityWorld for Real {
         let added = queueadd::add_job_with_id(&self.0.q, text, lane, false);
         if added.ok {
             let priorities = Priorities::of(&self.0.q);
-            let _ = priorities.locked(|| {
+            if let Err(err) = priorities.locked(|| {
                 let title = priorities.put(Priority::High, lane, &added.id, "security")?;
                 priorities.say(Priority::High, lane, &title, "security");
                 self.0.q.branch.save(&format!("priority high: {title}"));
                 Ok::<(), Error>(())
-            });
+            }) {
+                eprintln!("security: could not set high priority: {err}");
+            }
         }
         (added.ok, added.id, added.said)
     }
@@ -307,7 +311,9 @@ impl SecurityWorld for Real {
 
 fn stamp_tried(tools: &Path) {
     let stamp = DevHome::of(tools).join("state").join(SECURITY_TRIED);
-    let _ = put_unique(&stamp, &format!("{}\n", Timestamp::now().as_second()));
+    if let Err(err) = put_unique(&stamp, &format!("{}\n", Timestamp::now().as_second())) {
+        eprintln!("security: could not write {}: {err}", stamp.display());
+    }
 }
 
 pub fn start(tools: &Path, full: bool, host: &dyn SessionHost) -> Result<String, Error> {

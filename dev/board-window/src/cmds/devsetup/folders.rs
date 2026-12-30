@@ -60,7 +60,9 @@ impl Folders {
                 s.say("pr-watch-work: the move failed");
                 return false;
             }
-            let _ = symlink(&real, &s.work);
+            if let Err(err) = symlink(&real, &s.work) {
+                eprintln!("devsetup: could not symlink {}: {err}", s.work.display());
+            }
             let mut folders: Vec<PathBuf> = fs::read_dir(&real)
                 .map(|d| d.flatten().map(|e| e.path()).collect())
                 .unwrap_or_default();
@@ -114,7 +116,9 @@ impl Folders {
                     "{name}: a folder that is no worktree is in the way: left as it is"
                 ));
             } else {
-                let _ = fs::create_dir_all(&s.work);
+                if let Err(err) = fs::create_dir_all(&s.work) {
+                    eprintln!("devsetup: could not create {}: {err}", s.work.display());
+                }
                 if Setup::quiet(
                     Command::new("git")
                         .arg("-C")
@@ -138,20 +142,27 @@ impl Folders {
 
     pub fn state(s: &mut Setup) {
         println!("Runner state, in {}/state", DevHome::of(&s.t).display());
-        let _ = fs::create_dir_all(DevHome::of(&s.t).join("state"));
+        let state = DevHome::of(&s.t).join("state");
+        if let Err(err) = fs::create_dir_all(&state) {
+            eprintln!("devsetup: could not create {}: {err}", state.display());
+        }
         for name in ["gate.json", "sessions.json"] {
             let file = DevHome::of(&s.t).join("state").join(name);
             if file.exists() {
                 s.say(format!("{name}: there"));
             } else {
-                let _ = fs::copy(s.t.join("defaults").join(name), &file);
+                if let Err(err) = fs::copy(s.t.join("defaults").join(name), &file) {
+                    eprintln!("devsetup: could not copy {name}: {err}");
+                }
                 s.say(format!("{name}: the default"));
             }
         }
         let stopped = DevHome::of(&s.t).join("state/STOPPED");
         if !s.ran_before && !stopped.exists() {
             let now = jiff::Zoned::now().strftime("%Y-%m-%dT%H:%M:%S").to_string();
-            let _ = fs::write(&stopped, format!("{now} after\nended {now}\n"));
+            if let Err(err) = fs::write(&stopped, format!("{now} after\nended {now}\n")) {
+                eprintln!("devsetup: could not write {}: {err}", stopped.display());
+            }
             s.say(
                 "STOPPED: this Mac's runner waits for Start on the dev board (prw-dev run start)",
             );
@@ -169,8 +180,15 @@ impl Folders {
         } else if folder.exists() && !folder.is_symlink() {
             s.say("a folder of its own with notes: left as it is (the cutover moves this Mac's)");
         } else {
-            let _ = fs::create_dir_all(folder.parent().unwrap_or(&folder));
-            let _ = fs::remove_file(&folder);
+            let parent = folder.parent().unwrap_or(&folder);
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("devsetup: could not create {}: {err}", parent.display());
+            }
+            if let Err(err) = fs::remove_file(&folder) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devsetup: could not remove {}: {err}", folder.display());
+                }
+            }
             if symlink(&mine, &folder).is_ok() {
                 s.say(format!("-> {}", mine.display()));
             }
@@ -242,8 +260,15 @@ impl Folders {
                 return;
             }
         } else {
-            let _ = fs::create_dir_all(link.parent().unwrap_or(link));
-            let _ = fs::remove_file(link);
+            let parent = link.parent().unwrap_or(link);
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("devsetup: could not create {}: {err}", parent.display());
+            }
+            if let Err(err) = fs::remove_file(link) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("devsetup: could not remove {}: {err}", link.display());
+                }
+            }
         }
         match symlink(target, link) {
             Ok(()) => lines.push(format!("{label}: -> {}", target.display())),

@@ -129,7 +129,10 @@ impl LaunchAgent {
             };
         }
         if !plist_matches {
-            let _ = fs::create_dir_all(spec.file.parent().unwrap_or(spec.file));
+            let parent = spec.file.parent().unwrap_or(spec.file);
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("devsetup: could not create {}: {err}", parent.display());
+            }
             if let Err(why) = put_unique(spec.file, spec.want) {
                 let line = format!("not written to {}: {why}", spec.file.display());
                 return EnsureOutcome {
@@ -221,7 +224,10 @@ impl LaunchAgent {
         let already_running = ps().is_ok_and(|table| {
             Self::program_running(&table, &prw_dev, DEV_APP_EXE, dev_app_installed)
         });
-        let _ = fs::create_dir_all(DevHome::of(&s.t).join("state"));
+        let state = DevHome::of(&s.t).join("state");
+        if let Err(err) = fs::create_dir_all(&state) {
+            eprintln!("devsetup: could not create {}: {err}", state.display());
+        }
         let outcome = Self::ensure_with(
             &EnsureSpec {
                 file: &file,

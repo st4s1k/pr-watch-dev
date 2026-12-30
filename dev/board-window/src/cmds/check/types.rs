@@ -1,6 +1,5 @@
 use super::Check;
 use crate::cmds::claudemod::{ClaudeMod, TypesGiven};
-use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -12,9 +11,11 @@ impl TypesTests {
         for claude_mod in ClaudeMod::all(tools) {
             let (passed, said) = Self::of_mod(&claude_mod, tmp);
             if !passed {
-                let _ = writeln!(errors, "{}:", claude_mod.name);
+                errors.push_str(&claude_mod.name);
+                errors.push_str(":\n");
                 for line in Check::tail(&said) {
-                    let _ = writeln!(errors, "{line}");
+                    errors.push_str(line);
+                    errors.push('\n');
                 }
             }
         }

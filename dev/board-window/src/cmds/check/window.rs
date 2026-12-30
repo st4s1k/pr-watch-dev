@@ -8,7 +8,6 @@ use crate::dayfixture::DayFixture;
 use crate::program::Program;
 use crate::ship::cargo::Cargo;
 use crate::ship::packages::GUARD_PACKAGE;
-use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -31,7 +30,8 @@ impl WindowTests {
 
     fn flaky_lines(at: &str, sha: &str, tests: &[String]) -> String {
         tests.iter().fold(String::new(), |mut out, test| {
-            let _ = writeln!(out, "{at} {sha} {test}");
+            let line = format!("{at} {sha} {test}\n");
+            out.push_str(&line);
             out
         })
     }
@@ -40,16 +40,22 @@ impl WindowTests {
         let sha =
             Setup::git(tools, &["rev-parse", "--short=7", "HEAD"]).filter(|sha| !sha.is_empty());
         let log = Self::flaky_log(tools);
-        let _ = log.parent().map(fs::create_dir_all);
-        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(log) {
-            let _ = file.write_all(
+        if let Some(parent) = log.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("check: could not create {}: {err}", parent.display());
+            }
+        }
+        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&log) {
+            if let Err(err) = file.write_all(
                 Self::flaky_lines(
                     &crate::queue::Queue::now(),
                     sha.as_deref().unwrap_or("unknown"),
                     tests,
                 )
                 .as_bytes(),
-            );
+            ) {
+                eprintln!("check: could not append to {}: {err}", log.display());
+            }
         }
     }
 
@@ -139,7 +145,8 @@ impl WindowTests {
                 well += &output;
             } else {
                 for line in Check::tail(&output) {
-                    let _ = writeln!(bad, "{line}");
+                    bad.push_str(line);
+                    bad.push('\n');
                 }
             }
         }
@@ -197,7 +204,8 @@ impl WindowTests {
             .map(|test| Cargo::nextest_filter(test))
             .collect::<Vec<_>>()
             .join(" | ");
-        let _ = writeln!(said, "rerunning {} failed test(s) alone", tests.len());
+        let note = format!("rerunning {} failed test(s) alone\n", tests.len());
+        said.push_str(&note);
         let (alone, again) = Check::command(&mut nextest(&["--no-fail-fast", "-E", &filter]), tmp);
         said += &again;
         if !alone {

@@ -24,9 +24,12 @@ impl LimitAlert {
         let size = file.metadata().map_or(start, |m| m.len());
         let from = if start > size { 0 } else { start };
         let mut bytes = Vec::new();
-        let _ = file
+        if let Err(err) = file
             .seek(SeekFrom::Start(from))
-            .and_then(|_| file.read_to_end(&mut bytes));
+            .and_then(|_| file.read_to_end(&mut bytes))
+        {
+            eprintln!("limitalert: could not read {}: {err}", log.display());
+        }
         (String::from_utf8_lossy(&bytes).to_string(), size)
     }
 
@@ -66,7 +69,9 @@ impl LimitAlert {
 
     fn notify(tools: &Path, text: &str) {
         let shown = text.replace('\\', "\\\\").replace('"', "\\\"");
-        let _ = Command::new("osascript").args(["-e", &format!("display notification \"{shown}\" with title \"PR Watch usage\" sound name \"Glass\"")]).status();
+        if let Err(err) = Command::new("osascript").args(["-e", &format!("display notification \"{shown}\" with title \"PR Watch usage\" sound name \"Glass\"")]).status() {
+            eprintln!("limitalert: notification failed: {err}");
+        }
         say(tools, &format!("usage alert: {text}"));
     }
 

@@ -32,7 +32,9 @@ impl DigAdd {
             }
         }
         if out != text {
-            let _ = fs::write(topic_file, out);
+            if let Err(err) = fs::write(topic_file, out) {
+                eprintln!("digadd: could not write {}: {err}", topic_file.display());
+            }
         }
     }
 
