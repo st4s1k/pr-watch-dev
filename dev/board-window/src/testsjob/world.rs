@@ -9,7 +9,7 @@ use super::state::{JobFile, Step};
 use super::suite::Ran;
 use super::systems::{BrokenList, OpenBug, System, SystemsWorld, BUGS};
 use super::yielding::Yielding;
-use super::{JobWorld, TestsJob, TestsWorld};
+use super::{JobWorld, TestsJob, TestsWorld, MANUAL_TRIGGER};
 use crate::cmds::devhome::DevHome;
 use crate::cmds::files::{pretty, put_unique};
 use crate::cmds::limited;
@@ -281,7 +281,14 @@ impl TestsWorld for Real {
     }
 
     fn nap(&mut self, seconds: u64) {
-        LoopCmd::nap(&self.ship.q.tools, seconds);
+        let tools = &self.ship.q.tools;
+        let trigger = self.ship.state(MANUAL_TRIGGER);
+        let mut left = seconds;
+        while left > 0 && !LoopCmd::stopped(tools) && !trigger.is_file() {
+            let step = left.min(2);
+            std::thread::sleep(Duration::from_secs(step));
+            left -= step;
+        }
     }
 
     fn holds(&mut self, hold: &mut Hold) -> bool {
@@ -433,6 +440,14 @@ impl TestsWorld for Real {
             path: &self.ship.state("tests-job.json"),
         }
         .running(&now)
+    }
+
+    fn manual_requested(&mut self) -> bool {
+        self.ship.state(MANUAL_TRIGGER).is_file()
+    }
+
+    fn clear_manual_request(&mut self) {
+        let _ = fs::remove_file(self.ship.state(MANUAL_TRIGGER));
     }
 }
 

@@ -154,9 +154,17 @@ fn run_now_is_on_every_row_and_a_greyed_one_says_why() {
         );
         assert_eq!(
             button.accesskit_node().is_disabled(),
-            !["groom", "dig", "docsweep", "docsfull", "finder", "optimizer"]
-                .contains(&job.key.as_str()),
-            "{}: Groom, Dig, Docs sweep, Refactor finder, and Optimizer start by hand, the others do not",
+            ![
+                "groom",
+                "dig",
+                "docsweep",
+                "docsfull",
+                "finder",
+                "optimizer",
+                "tests"
+            ]
+            .contains(&job.key.as_str()),
+            "{}: Groom, Dig, Docs sweep, Refactor finder, Optimizer, and Full suite start by hand, the others do not",
             job.name
         );
     }
@@ -173,6 +181,41 @@ fn run_now_is_on_every_row_and_a_greyed_one_says_why() {
     common::settle(&mut h);
     common::wait_for(&mut h, &rec, 2);
     assert_eq!(rec.calls(), ["docsweep start", "refactor-find start"]);
+    run_now_of(&h, "Full suite").click();
+    common::settle(&mut h);
+    common::wait_for(&mut h, &rec, 3);
+    assert_eq!(
+        rec.calls(),
+        ["docsweep start", "refactor-find start", "tests start"]
+    );
+}
+
+#[test]
+fn tests_run_now_matches_idle_and_running_states() {
+    assert_eq!(
+        prw_dev_ui::jobs::Jobs::run_now("tests", false),
+        Ok(vec![vec!["tests".into(), "start".into()]])
+    );
+    assert_eq!(
+        prw_dev_ui::jobs::Jobs::run_now("tests", true),
+        Err(prw_dev_ui::tips::Tips::tip("Running", "tests"))
+    );
+
+    let t = Tools::new("jobs-tests-running");
+    t.file(
+        "state/tests-job.json",
+        &json!({"state": "running", "since": "2026-11-06T13:55:00"}).to_string(),
+    );
+    let rows = jobs_of(&t, "2026-11-06T14:00:00", vec![]);
+    let rec = Recorder::new();
+    let mut h = running(board_with_jobs(&rows), &rec, WIDE);
+    let button = run_now_of(&h, "Full suite");
+    assert!(button.accesskit_node().is_disabled());
+    let rect = button.rect();
+    h.hover_at(rect.center());
+    common::settle(&mut h);
+    common::settle(&mut h);
+    h.get_by_label(prw_dev_ui::tips::Tips::tip("Running", "tests"));
 }
 
 #[test]

@@ -11,6 +11,10 @@ pub mod systems;
 pub mod world;
 pub mod yielding;
 
+use crate::cmds::devhome::DevHome;
+use crate::cmds::files;
+use crate::control::runners::{LoopSessions, TESTS};
+use crate::control::SessionHost;
 use crate::diskfull::DiskFull;
 use crate::loops::batch::BatchItem;
 use crate::loops::cmd::UntilStop;
@@ -26,7 +30,7 @@ use jiff::tz::TimeZone;
 use jiff::{ToSpan, Zoned};
 use lock::Lock;
 use sonarlook::{SonarLook, SonarWorld};
-use state::Step;
+use state::{JobFile, Step};
 use std::path::Path;
 use suite::{End, Ran, SuiteEnd};
 use systems::{SystemsReport, SystemsWorld};
@@ -36,6 +40,7 @@ pub const NAP: u64 = 120;
 pub const STALE: i64 = 10;
 const NIGHT_ENDS_BY_UTC: i64 = 9;
 pub const NEW_CODE: &str = "tests: its code changed: it starts again on the new files";
+pub const MANUAL_TRIGGER: &str = ".tests-run-now";
 
 pub trait JobWorld {
     fn now(&mut self) -> Zoned;
@@ -79,6 +84,10 @@ pub trait TestsWorld: BugWorld + SonarWorld + SystemsWorld {
     fn mark_actions_run(&mut self, _id: &str) {}
     fn say_once(&mut self, line: &str);
     fn suite_runs(&mut self) -> bool;
+    fn manual_requested(&mut self) -> bool {
+        false
+    }
+    fn clear_manual_request(&mut self) {}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,6 +100,63 @@ pub enum Look {
 pub struct TestsJob;
 
 impl TestsJob {
+    pub fn cli(tools: &Path, args: &[String]) -> i32 {
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        match words[..] {
+            [] => Self::main(tools),
+            ["start"] => {
+                match crate::control::mux(tools).and_then(|host| Self::start(tools, &host)) {
+                    Ok(said) => {
+                        println!("{said}");
+                        0
+                    }
+                    Err(why) => {
+                        eprintln!("{why}");
+                        why.exit_code()
+                    }
+                }
+            }
+            _ => {
+                eprintln!("tests: unknown arguments {}", words.join(" "));
+                2
+            }
+        }
+    }
+
+    pub fn request_manual(tools: &Path) -> Result<(), Error> {
+        let state = DevHome::of(tools).join("state");
+        let now = Zoned::now();
+        if (JobFile {
+            path: &state.join("tests-job.json"),
+        })
+        .running(&now)
+        {
+            return Err(Error::Refused("a full suite run is already running".into()));
+        }
+        let stamp = format!("{}\n", now.strftime("%Y-%m-%dT%H:%M:%S"));
+        let _ = std::fs::create_dir_all(&state);
+        files::put_unique(&state.join(MANUAL_TRIGGER), &stamp)
+            .map_err(|err| Error::Failed(format!("tests: could not save run request: {err}")))
+    }
+
+    pub fn start(tools: &Path, host: &dyn SessionHost) -> Result<String, Error> {
+        Self::request_manual(tools)?;
+        if !host.has(TESTS) {
+            let command = LoopSessions::tests_command(&tools.display().to_string());
+            host.start(TESTS, &command);
+            if !host.has(TESTS) {
+                let _ = std::fs::remove_file(DevHome::of(tools).join("state").join(MANUAL_TRIGGER));
+                return Err(Error::Failed(
+                    "session host did not start the tests job".into(),
+                ));
+            }
+        }
+        Ok(format!(
+            "full suite started: {}",
+            crate::control::attach_hint(TESTS)
+        ))
+    }
+
     pub fn main(tools: &Path) -> i32 {
         let _guard = standing::start_worker(tools, "tests");
         let rest = |w: &mut Real| {
@@ -131,6 +197,15 @@ impl TestsJob {
             w.tests_job(Step::Off, "", "");
             w.say("tests: stopped by you");
             return Look::Stopped;
+        }
+        if w.manual_requested() {
+            w.clear_manual_request();
+            if w.suite_runs() {
+                w.say("tests: full suite already runs");
+                return Look::Nap;
+            }
+            Self::run_manual(w);
+            return Look::Nap;
         }
         if w.paused() {
             standing::update_current(|s, now| s.set_wait(WaitWhy::Paused, None, now));
@@ -369,6 +444,21 @@ impl TestsJob {
                 Failed::queue_bugs(w, &tag, &run.sha, &run.log, &run.failed, Found::OneRun);
             }
         }
+    }
+
+    fn run_manual(w: &mut dyn TestsWorld) {
+        let tag = w.newest_tag();
+        let sha = w.main_commit();
+        if sha.is_empty() {
+            w.say("tests: cannot run full suite: no main commit");
+            return;
+        }
+        let _ = Self::release_suite(w, &sha);
+        if !tag.is_empty() {
+            w.scanned(&tag);
+            Self::scan(w, &tag);
+        }
+        standing::update_current(|s, now| s.set_stage(Stage::Idle, "", now));
     }
 
     fn scan(w: &mut dyn TestsWorld, tag: &str) {

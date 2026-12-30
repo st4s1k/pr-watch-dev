@@ -85,6 +85,7 @@ struct Made {
     said_once: String,
     seen_actions: String,
     suite_runs: bool,
+    manual_requests: usize,
 }
 
 fn made() -> Made {
@@ -111,6 +112,7 @@ fn made() -> Made {
         said_once: String::new(),
         seen_actions: String::new(),
         suite_runs: false,
+        manual_requests: 0,
     }
 }
 
@@ -328,6 +330,13 @@ impl TestsWorld for Made {
     }
     fn suite_runs(&mut self) -> bool {
         self.suite_runs
+    }
+    fn manual_requested(&mut self) -> bool {
+        self.manual_requests > 0
+    }
+    fn clear_manual_request(&mut self) {
+        self.calls.push("clear_manual".to_string());
+        self.manual_requests = 0;
     }
 }
 
@@ -2333,5 +2342,90 @@ fn release_suite_restores_release_stage_and_tests_job_restores_idle() {
         let _ = TestsJob::try_actions_suite(&mut w, "abc1234def");
         assert_eq!(Standing::read(&job_path).unwrap().stage, Stage::Idle);
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn manual_request_runs_full_suite_even_when_tag_is_already_scanned_and_clears_trigger() {
+    let mut w = made();
+    w.tag = "v1.2.3".into();
+    w.scanned = "v1.2.3".into();
+    w.manual_requests = 1;
+    assert_eq!(w.look(), Look::Nap);
+    assert_eq!(w.manual_requests, 0, "trigger is cleared");
+    assert_eq!(w.did("clear_manual"), ["clear_manual"]);
+    assert_eq!(w.did("checkout"), ["checkout m1"]);
+    assert_eq!(
+        w.did("state"),
+        ["state running main m1 nightly", "state passed main m1"]
+    );
+    assert_eq!(w.did("scanned"), ["scanned v1.2.3"]);
+
+    w.calls.clear();
+    assert_eq!(w.look(), Look::Nap);
+    assert!(w.calls.is_empty(), "next look stays idle: {:?}", w.calls);
+}
+
+#[test]
+fn manual_request_skips_starting_a_second_run_when_suite_is_running() {
+    let mut w = made();
+    w.tag = "v1.2.3".into();
+    w.scanned = "v1.2.3".into();
+    w.manual_requests = 1;
+    w.suite_runs = true;
+    assert_eq!(w.look(), Look::Nap);
+    assert_eq!(w.manual_requests, 0, "trigger is cleared even when skipped");
+    assert_eq!(w.did("checkout"), Vec::<&str>::new());
+    assert_eq!(w.did("run"), Vec::<&str>::new());
+    assert_eq!(w.did("state"), Vec::<&str>::new());
+    assert!(w.said.iter().any(|s| s.contains("already runs")));
+}
+
+#[test]
+fn tests_start_writes_trigger_starts_worker_refuses_when_running_and_rejects_unknown_args() {
+    use prw_dev::cmds::devhome::DevHome;
+    use prw_dev::control::SessionHost;
+    use prw_dev::testsjob::MANUAL_TRIGGER;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Panes(RefCell<Vec<(String, String)>>);
+    impl SessionHost for Panes {
+        fn has(&self, name: &str) -> bool {
+            self.0.borrow().iter().any(|(pane, _)| pane == name)
+        }
+        fn start(&self, name: &str, command: &str) {
+            self.0.borrow_mut().push((name.into(), command.into()));
+        }
+        fn kill(&self, _: &str) {}
+        fn list(&self) -> Vec<String> {
+            self.0
+                .borrow()
+                .iter()
+                .map(|(pane, _)| pane.clone())
+                .collect()
+        }
+    }
+
+    let dir = crate::common::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")), "tests-start", "cli");
+    let tools = dir.join("dev");
+    fs::create_dir_all(&tools).unwrap();
+    let state = DevHome::of(&tools).join("state");
+    let panes = Panes::default();
+    let said = TestsJob::start(&tools, &panes).unwrap();
+    assert!(said.contains("pr-watch-tests"), "{said}");
+    assert!(state.join(MANUAL_TRIGGER).is_file());
+    assert_eq!(panes.0.borrow().len(), 1);
+    assert_eq!(panes.0.borrow()[0].0, "pr-watch-tests");
+
+    let now = Zoned::now();
+    JobFile {
+        path: &state.join("tests-job.json"),
+    }
+    .write_step(Step::Running, "main abc1234", "nightly", &now);
+    let err = TestsJob::start(&tools, &panes).unwrap_err();
+    assert!(err.to_string().contains("already running"), "{err}");
+
+    assert_eq!(TestsJob::cli(&tools, &["bogus".to_string()]), 2);
     let _ = fs::remove_dir_all(&dir);
 }
