@@ -300,6 +300,26 @@ fn clean() {
 }
 
 #[test]
+fn repo_workflows_have_no_unpinned_actions() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    for rel in [
+        ".github/workflows/linux-check.yml",
+        ".github/workflows/rust.yml",
+    ] {
+        let content = std::fs::read_to_string(root.join(rel)).unwrap();
+        let unpinned: Vec<_> = scan_workflow(rel, &content)
+            .into_iter()
+            .filter(|h| h.kind == "unpinned-action")
+            .collect();
+        assert_eq!(unpinned, [], "{rel} has unpinned actions");
+    }
+}
+
+#[test]
 fn github_alerts_merge_and_ai_routing_dedupes_and_splits_bugs_tools_and_topics() {
     let alerts_json = r#"{"notices":[{"key":"gh:1","words":"Secret alert #1","url":"https://example/1","urgent":true}]}"#;
     let alerts = read_github_alerts(alerts_json);
