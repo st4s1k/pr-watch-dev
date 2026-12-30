@@ -531,7 +531,7 @@ impl QuotaBackfill {
             kept.quota_backfill = Some(mark);
             return;
         }
-        let _ = itemcosts::locked(tools, || {
+        if let Err(err) = itemcosts::locked(tools, || {
             let mut inner = Kept::default();
             let mut fresh = itemcosts::owned(tools);
             let fresh_sources = Self::backfill_sources(&mut inner, tools, &mut fresh);
@@ -539,7 +539,9 @@ impl QuotaBackfill {
             if fresh_sources || fresh_quota {
                 itemcosts::save(tools, &fresh);
             }
-        });
+        }) {
+            eprintln!("quotabackfill: could not lock item costs: {err}");
+        }
         kept.quota_backfill = Some(mark_of());
     }
 }

@@ -280,8 +280,14 @@ pub fn read(tools: &Path, built: Option<&str>) -> Option<News> {
         .filter_map(|s| serde_json::to_string(s).ok())
         .map(|l| l + "\n")
         .collect();
-    let _ = std::fs::create_dir_all(DevHome::of(tools).join("state"));
-    let _ = std::fs::write(DevHome::of(tools).join(FILE), text);
+    let state_dir = DevHome::of(tools).join("state");
+    if let Err(err) = std::fs::create_dir_all(&state_dir) {
+        eprintln!("whatsnew: could not create {}: {err}", state_dir.display());
+    }
+    let path = DevHome::of(tools).join(FILE);
+    if let Err(err) = std::fs::write(&path, text) {
+        eprintln!("whatsnew: could not write {}: {err}", path.display());
+    }
     before?;
     (!titles.is_empty()).then(|| News {
         key: format!("built:{built}"),

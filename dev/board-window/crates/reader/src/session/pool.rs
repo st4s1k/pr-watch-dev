@@ -55,8 +55,14 @@ impl KeyRest {
     pub fn rest(state: &Path, step: Step, until: i64, why: &str, now: Timestamp) -> bool {
         let ahead = Self::until(state, step, now);
         if ahead.is_none_or(|ahead| until > ahead) {
-            let _ = fs::write(state.join(Self::until_file(step)), format!("{until}\n"));
-            let _ = fs::write(state.join(Self::why_file(step)), format!("{why}\n"));
+            let until_path = state.join(Self::until_file(step));
+            if let Err(err) = fs::write(&until_path, format!("{until}\n")) {
+                eprintln!("pool: could not write {}: {err}", until_path.display());
+            }
+            let why_path = state.join(Self::why_file(step));
+            if let Err(err) = fs::write(&why_path, format!("{why}\n")) {
+                eprintln!("pool: could not write {}: {err}", why_path.display());
+            }
         }
         Self::no_miss(state, step);
         ahead.is_none()
@@ -68,17 +74,29 @@ impl KeyRest {
             .ok()
             .and_then(|text| text.trim().parse::<u32>().ok());
         let count = before.unwrap_or(0) + 1;
-        let _ = fs::write(misses, format!("{count}\n"));
+        if let Err(err) = fs::write(&misses, format!("{count}\n")) {
+            eprintln!("pool: could not write {}: {err}", misses.display());
+        }
         count
     }
 
     pub fn no_miss(state: &Path, step: Step) {
-        let _ = fs::remove_file(state.join(Self::misses_file(step)));
+        let path = state.join(Self::misses_file(step));
+        if let Err(err) = fs::remove_file(&path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("pool: could not remove {}: {err}", path.display());
+            }
+        }
     }
 
     pub fn clear(state: &Path, step: Step) -> bool {
         let rested = fs::remove_file(state.join(Self::until_file(step))).is_ok();
-        let _ = fs::remove_file(state.join(Self::why_file(step)));
+        let why_path = state.join(Self::why_file(step));
+        if let Err(err) = fs::remove_file(&why_path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("pool: could not remove {}: {err}", why_path.display());
+            }
+        }
         Self::no_miss(state, step);
         rested
     }

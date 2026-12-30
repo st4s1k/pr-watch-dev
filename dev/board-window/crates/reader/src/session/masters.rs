@@ -115,8 +115,14 @@ impl Masters {
             }
             let next = masters.with(step, on);
             put_unique(&state.join(FILE), &(pretty(&next.json()) + "\n"))?;
-            let _ = fs::remove_file(state.join("api-key.on"));
-            let _ = fs::remove_file(state.join("antigravity.on"));
+            for legacy in ["api-key.on", "antigravity.on"] {
+                let path = state.join(legacy);
+                if let Err(err) = fs::remove_file(&path) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("masters: could not remove {}: {err}", path.display());
+                    }
+                }
+            }
             Ok(())
         })?
     }

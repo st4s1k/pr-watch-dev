@@ -438,8 +438,14 @@ impl AgyConfig for AcpConfig {
 
 impl Drop for AcpConfig {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Err(err) = self.child.kill() {
+            if err.kind() != std::io::ErrorKind::InvalidInput {
+                eprintln!("agy: could not kill acp child: {err}");
+            }
+        }
+        if let Err(err) = self.child.wait() {
+            eprintln!("agy: could not wait for acp child: {err}");
+        }
     }
 }
 
@@ -567,9 +573,9 @@ pub fn keep_read(tools: &Path, got: Result<AgyCatalog, Error>, now: i64) {
 
 pub fn mark_stale(state: &Path) {
     if let Some(cache) = cache_in(state) {
-        let _ = put_unique(
-            &state.join(FILE),
-            &json!(Cache { at: 0, ..cache }).to_string(),
-        );
+        let path = state.join(FILE);
+        if let Err(err) = put_unique(&path, &json!(Cache { at: 0, ..cache }).to_string()) {
+            eprintln!("agy: could not mark {} stale: {err}", path.display());
+        }
     }
 }

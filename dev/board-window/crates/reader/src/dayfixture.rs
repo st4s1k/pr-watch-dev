@@ -194,11 +194,19 @@ impl DayFixture {
                 continue;
             };
             if age >= STALE_AFTER && is_fixture_file(&name) {
-                let _ = fs::remove_file(&path);
+                if let Err(err) = fs::remove_file(&path) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("dayfixture: could not remove {}: {err}", path.display());
+                    }
+                }
             } else if (age >= STALE_AFTER && name.starts_with("prw-day-repo-"))
                 || (age >= HOME_STALE_AFTER && name.starts_with("prw-dev-") && path.is_dir())
             {
-                let _ = fs::remove_dir_all(&path);
+                if let Err(err) = fs::remove_dir_all(&path) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("dayfixture: could not remove {}: {err}", path.display());
+                    }
+                }
             }
         }
     }
@@ -287,10 +295,18 @@ impl DayFixture {
         Self::clean_stale(out_dir);
         let pid = std::process::id();
         let repo = out_dir.join(format!("prw-day-repo-{pid}"));
-        let _ = fs::remove_dir_all(&repo);
+        if let Err(err) = fs::remove_dir_all(&repo) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("dayfixture: could not remove {}: {err}", repo.display());
+            }
+        }
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/progress/day");
         let read = Self::read_day(&source, &repo);
-        let _ = fs::remove_dir_all(&repo);
+        if let Err(err) = fs::remove_dir_all(&repo) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("dayfixture: could not remove {}: {err}", repo.display());
+            }
+        }
         let read = read?;
         let file = out_dir.join(format!("{FIXTURE_PREFIX}{pid}{FIXTURE_SUFFIX}"));
         let bytes = serde_json::to_vec(&read).map_err(|why| Error::Failed(why.to_string()))?;
@@ -305,7 +321,12 @@ impl DayFixture {
         for entry in entries.flatten() {
             let name = entry.file_name();
             if is_fixture_file(&name.to_string_lossy()) {
-                let _ = fs::remove_file(entry.path());
+                let path = entry.path();
+                if let Err(err) = fs::remove_file(&path) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("dayfixture: could not remove {}: {err}", path.display());
+                    }
+                }
             }
         }
     }

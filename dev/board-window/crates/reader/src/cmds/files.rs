@@ -95,7 +95,11 @@ struct Held<'a>(&'a Path);
 
 impl Drop for Held<'_> {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(self.0);
+        if let Err(err) = fs::remove_dir_all(self.0) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("files: could not remove lock {}: {err}", self.0.display());
+            }
+        }
     }
 }
 
@@ -106,12 +110,22 @@ pub fn with_lock<T>(lock: &Path, f: impl FnOnce() -> T) -> Result<T, Error> {
     loop {
         match fs::create_dir(lock) {
             Ok(()) => {
-                let _ = fs::write(lock.join("pid"), std::process::id().to_string());
+                let pid_file = lock.join("pid");
+                if let Err(err) = fs::write(&pid_file, std::process::id().to_string()) {
+                    eprintln!("files: could not write {}: {err}", pid_file.display());
+                }
                 break;
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if dead(lock) {
-                    let _ = fs::remove_dir_all(lock);
+                    if let Err(err) = fs::remove_dir_all(lock) {
+                        if err.kind() != std::io::ErrorKind::NotFound {
+                            eprintln!(
+                                "files: could not remove stale lock {}: {err}",
+                                lock.display()
+                            );
+                        }
+                    }
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -142,7 +156,11 @@ pub fn put_unique(path: &Path, text: &str) -> Result<(), Error> {
         .at(tmp.display().to_string())
         .and_then(|()| fs::rename(&tmp, path).at(path.display().to_string()));
     if written.is_err() {
-        let _ = fs::remove_file(&tmp);
+        if let Err(err) = fs::remove_file(&tmp) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("files: could not remove {}: {err}", tmp.display());
+            }
+        }
     }
     written
 }
@@ -220,11 +238,10 @@ pub fn redact_line(line: &str) -> String {
 pub fn say(tools: &Path, line: &str) {
     let at = jiff::Zoned::now().strftime("%Y-%m-%d %H:%M");
     let clean = redact_line(line);
-    if let Ok(mut log) = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(DevHome::of(tools).join("state/queue.log"))
-    {
-        let _ = writeln!(log, "{at} {clean}");
+    let path = DevHome::of(tools).join("state/queue.log");
+    if let Ok(mut log) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+        if let Err(err) = writeln!(log, "{at} {clean}") {
+            eprintln!("files: could not write {}: {err}", path.display());
+        }
     }
 }

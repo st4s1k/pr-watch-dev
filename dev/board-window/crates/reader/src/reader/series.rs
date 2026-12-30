@@ -320,7 +320,9 @@ pub fn read_agy_rows(
     }
     if let Some(next) = updated {
         if let Some(parent) = cache_file.parent() {
-            let _ = fs::create_dir_all(parent);
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("series: could not create {}: {err}", parent.display());
+            }
         }
         if let Ok(text) = serde_json::to_string(&next) {
             if kept::save(&cache_file, &text) {

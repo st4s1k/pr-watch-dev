@@ -38,12 +38,16 @@ impl ChatProvider {
     pub fn save(self, state_dir: &Path) {
         let path = Self::path(state_dir);
         if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("chatprovider: could not create {}: {err}", parent.display());
+            }
         }
         let Ok(text) = serde_json::to_string(&self) else {
             return;
         };
-        let _ = files::put_unique(&path, &format!("{text}\n"));
+        if let Err(err) = files::put_unique(&path, &format!("{text}\n")) {
+            eprintln!("chatprovider: could not write {}: {err}", path.display());
+        }
     }
 
     pub fn resolve(self, claude_has_room: bool, agy_has_room: bool) -> Cli {

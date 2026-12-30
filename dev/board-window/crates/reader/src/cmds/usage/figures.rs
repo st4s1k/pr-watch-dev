@@ -1,6 +1,5 @@
 use super::workday::Reserve;
 use serde::{Deserialize, Serialize};
-use std::fmt::Write as _;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Figures {
@@ -82,40 +81,40 @@ impl Figures {
         } else {
             format!("{} · ", self.plan)
         };
-        let mut s = format!(
-            "  {plan}{}{}{:.0} % of the week (resets {}), ",
+        let back = if self.back.is_empty() {
+            String::new()
+        } else {
+            format!(", on pace again about {}", self.back)
+        };
+        let pause = if self.free {
+            ", no pause now (the week's last 12 h)".to_string()
+        } else if !self.opens.is_empty() {
+            format!(", no pause from {}", self.opens)
+        } else {
+            String::new()
+        };
+        let used = self.week_used.map_or_else(String::new, |used| {
+            format!(
+                ", {used} % with this Mac's use since it reached {:.0} %",
+                self.week
+            )
+        });
+        let source = if !self.estimated {
+            " (live, from Anthropic)".to_string()
+        } else if !self.read_at.is_empty() {
+            format!(" (from the reading of {} on)", self.read_at)
+        } else {
+            String::new()
+        };
+        format!(
+            "  {plan}{}{}{:.0} % of the week (resets {}), {:.0} % a day left to spend; calendar {:.1} %, {}{back}{pause}{used}{source}",
             self.window_part(),
             if self.estimated { "≈ " } else { "" },
             self.week,
-            self.week_resets
-        );
-        let _ = write!(
-            s,
-            "{:.0} % a day left to spend; calendar {:.1} %, {}",
+            self.week_resets,
             self.left_a_day.unwrap_or_default(),
             self.calendar.unwrap_or_default(),
-            self.pace
-        );
-        if !self.back.is_empty() {
-            let _ = write!(s, ", on pace again about {}", self.back);
-        }
-        if self.free {
-            s += ", no pause now (the week's last 12 h)";
-        } else if !self.opens.is_empty() {
-            let _ = write!(s, ", no pause from {}", self.opens);
-        }
-        if let Some(used) = self.week_used {
-            let _ = write!(
-                s,
-                ", {used} % with this Mac's use since it reached {:.0} %",
-                self.week
-            );
-        }
-        if !self.estimated {
-            s += " (live, from Anthropic)";
-        } else if !self.read_at.is_empty() {
-            let _ = write!(s, " (from the reading of {} on)", self.read_at);
-        }
-        s
+            self.pace,
+        )
     }
 }

@@ -145,9 +145,12 @@ pub fn read_file(state: &Path) -> Option<Quota> {
 
 pub fn write_file(state: &Path, quota: &Quota) {
     let text = serde_json::to_string_pretty(quota).unwrap_or_default() + "\n";
-    let _ = with_lock(&state.join(FILE_LOCK), || {
-        let _ = put_unique(&state.join(FILE), &text);
-    });
+    let path = state.join(FILE);
+    if let Err(err) =
+        with_lock(&state.join(FILE_LOCK), || put_unique(&path, &text)).and_then(|res| res)
+    {
+        eprintln!("quota: could not write {}: {err}", path.display());
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,23 +205,27 @@ pub fn bracket_bounds(history: &[QuotaReading], began: i64, ended: i64) -> Optio
 }
 
 pub fn append_history(state: &Path, reading: QuotaReading) {
-    let _ = with_lock(&state.join(HISTORY_LOCK), || {
-        let path = state.join(HISTORY_FILE);
+    let path = state.join(HISTORY_FILE);
+    let saved = with_lock(&state.join(HISTORY_LOCK), || {
         let mut all = match fs::read_to_string(&path) {
             Ok(text) if text.trim().is_empty() => Vec::new(),
             Ok(text) => match serde_json::from_str::<Vec<QuotaReading>>(&text) {
                 Ok(list) => list,
-                Err(_) => return,
+                Err(_) => return Ok(()),
             },
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(_) => return,
+            Err(_) => return Ok(()),
         };
         let oldest = reading.at - KEEP_HISTORY_SECS;
         all.push(reading);
         all.retain(|r| r.at >= oldest);
         let text = serde_json::to_string(&all).unwrap_or_default() + "\n";
-        let _ = put_unique(&path, &text);
-    });
+        put_unique(&path, &text)
+    })
+    .and_then(|res| res);
+    if let Err(err) = saved {
+        eprintln!("quota: could not update {}: {err}", path.display());
+    }
 }
 
 fn pool_drop(before: &QuotaReading, after: &QuotaReading, pool: Pool) -> Option<f64> {

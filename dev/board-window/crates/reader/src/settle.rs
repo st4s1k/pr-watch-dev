@@ -19,7 +19,11 @@ pub fn flag_modified(tools: &Path) -> Option<std::time::SystemTime> {
 
 pub fn clear_flag(tools: &Path) {
     let flag = DevHome::of(tools).join(FLAG);
-    let _ = fs::remove_file(&flag);
+    if let Err(err) = fs::remove_file(&flag) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("settle: could not remove {}: {err}", flag.display());
+        }
+    }
 }
 
 pub fn is_fresh(

@@ -242,10 +242,19 @@ fn try_guard(prw: &Path, guard_args: &[String], call: &Value, agy: bool) -> Opti
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".pr-watch")));
     if let Some(real) = real {
-        let _ = std::fs::copy(real.join("lent.json"), trial.join("lent.json"));
+        let src = real.join("lent.json");
+        if let Err(err) = std::fs::copy(&src, trial.join("lent.json")) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("held: could not copy {}: {err}", src.display());
+            }
+        }
     }
     let out = run_guard(prw, guard_args, call, &trial);
-    let _ = std::fs::remove_dir_all(&trial);
+    if let Err(err) = std::fs::remove_dir_all(&trial) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("held: could not remove {}: {err}", trial.display());
+        }
+    }
     let out = out?;
     if agy && out.status.code() == Some(0) {
         let reply: Value = serde_json::from_slice(&out.stdout).ok()?;
@@ -291,7 +300,9 @@ fn already_held(tool: &str, input: &Value, dir: &Path) -> bool {
     let mark = dir.join(format!("{:016x}", h.finish()));
     let seen = mark.exists();
     if !seen {
-        let _ = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&mark, ""));
+        if let Err(err) = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&mark, "")) {
+            eprintln!("held: could not record {}: {err}", mark.display());
+        }
     }
     seen
 }

@@ -74,7 +74,9 @@ pub fn ran(call: &[String], dir: &Path, limit: Duration) -> Result<String, Error
         std::thread::spawn(move || {
             let mut text = String::new();
             if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_string(&mut text);
+                if let Err(err) = pipe.read_to_string(&mut text) {
+                    eprintln!("slow: could not read child output: {err}");
+                }
             }
             text
         })
@@ -88,8 +90,14 @@ pub fn ran(call: &[String], dir: &Path, limit: Duration) -> Result<String, Error
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) if Instant::now() >= end => {
-                let _ = child.kill();
-                let _ = child.wait();
+                if let Err(err) = child.kill() {
+                    if err.kind() != std::io::ErrorKind::InvalidInput {
+                        eprintln!("slow: could not kill {name}: {err}");
+                    }
+                }
+                if let Err(err) = child.wait() {
+                    eprintln!("slow: could not wait for {name}: {err}");
+                }
                 break None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
@@ -124,7 +132,10 @@ pub fn ran(call: &[String], dir: &Path, limit: Duration) -> Result<String, Error
 }
 
 pub fn keep(tools: &Path, name: &str, text: &str) {
-    let _ = files::put_unique(&DevHome::of(tools).join("state").join(name), text);
+    let path = DevHome::of(tools).join("state").join(name);
+    if let Err(err) = files::put_unique(&path, text) {
+        eprintln!("slow: could not write {}: {err}", path.display());
+    }
 }
 
 pub fn start(tools: &Path, calls: Calls, wake: SyncSender<()>) -> Slow {
@@ -148,10 +159,14 @@ fn start_watching(tools: &Path, calls: Calls, wake: SyncSender<()>, poll: bool) 
             })
         };
         if named("gate.json") {
-            let _ = gate_tx.try_send(());
+            if let Err(TrySendError::Disconnected(())) = gate_tx.try_send(()) {
+                eprintln!("slow: gate watcher channel disconnected");
+            }
         }
         if named("errors.json") {
-            let _ = err_tx.try_send(());
+            if let Err(TrySendError::Disconnected(())) = err_tx.try_send(()) {
+                eprintln!("slow: errors watcher channel disconnected");
+            }
         }
     };
     let watcher: Option<Box<dyn Watcher + Send>> = if poll {
@@ -167,10 +182,10 @@ fn start_watching(tools: &Path, calls: Calls, wake: SyncSender<()>, poll: bool) 
             .map(|w| Box::new(w) as Box<dyn Watcher + Send>)
     };
     let watcher = watcher.map(|mut w| {
-        let _ = w.watch(
-            &DevHome::of(&tools).join("state"),
-            RecursiveMode::NonRecursive,
-        );
+        let state = DevHome::of(&tools).join("state");
+        if let Err(err) = w.watch(&state, RecursiveMode::NonRecursive) {
+            eprintln!("slow: could not watch {}: {err}", state.display());
+        }
         w
     });
     let (fetch_wake, fetch_in) = (wake.clone(), tools.clone());

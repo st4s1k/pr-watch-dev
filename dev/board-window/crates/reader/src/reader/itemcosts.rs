@@ -442,7 +442,9 @@ pub fn started_now(
     source: Step,
     by: impl FnOnce(&str) -> (String, String),
 ) {
-    let _ = locked(tools, || started(tools, folder, title, answer, source, by));
+    if let Err(err) = locked(tools, || started(tools, folder, title, answer, source, by)) {
+        eprintln!("itemcosts: could not record start for {title}: {err}");
+    }
 }
 
 pub fn locked(tools: &Path, work: impl FnOnce()) -> Result<(), crate::error::Error> {
@@ -552,7 +554,9 @@ fn started(
 }
 
 pub fn rebased_now(tools: &Path, folder: &str, title: &str, answer: &str) {
-    let _ = locked(tools, || rebased(tools, folder, title, answer));
+    if let Err(err) = locked(tools, || rebased(tools, folder, title, answer)) {
+        eprintln!("itemcosts: could not record rebase for {title}: {err}");
+    }
 }
 
 fn rebased(tools: &Path, folder: &str, title: &str, answer: &str) {
@@ -568,7 +572,9 @@ fn rebased(tools: &Path, folder: &str, title: &str, answer: &str) {
 }
 
 pub fn shipped_now(tools: &Path, id: &str) {
-    let _ = locked(tools, || shipped(tools, id));
+    if let Err(err) = locked(tools, || shipped(tools, id)) {
+        eprintln!("itemcosts: could not record ship for {id}: {err}");
+    }
 }
 
 pub fn backfill_quota_now(kept: &mut Kept, tools: &Path, rec: &mut Arc<Costs>) {

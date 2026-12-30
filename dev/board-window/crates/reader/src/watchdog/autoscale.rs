@@ -18,13 +18,21 @@ pub fn write_cap(state: &Path, reason: Option<&str>) {
             let body = json!({ "reason": reason }).to_string();
             if std::fs::read_to_string(&path).ok().as_deref() != Some(body.as_str()) {
                 if let Some(parent) = path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                    if let Err(err) = std::fs::create_dir_all(parent) {
+                        eprintln!("autoscale: could not create {}: {err}", parent.display());
+                    }
                 }
-                let _ = put_unique(&path, &body);
+                if let Err(err) = put_unique(&path, &body) {
+                    eprintln!("autoscale: could not write {}: {err}", path.display());
+                }
             }
         }
         None => {
-            let _ = std::fs::remove_file(&path);
+            if let Err(err) = std::fs::remove_file(&path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("autoscale: could not remove {}: {err}", path.display());
+                }
+            }
         }
     }
 }

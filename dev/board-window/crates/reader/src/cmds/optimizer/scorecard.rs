@@ -264,10 +264,14 @@ impl Scorecard {
 
     pub fn write(&self, path: &Path) {
         if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("scorecard: could not create {}: {err}", parent.display());
+            }
         }
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = put_unique(path, &format!("{json}\n"));
+            if let Err(err) = put_unique(path, &format!("{json}\n")) {
+                eprintln!("scorecard: could not write {}: {err}", path.display());
+            }
         }
     }
 

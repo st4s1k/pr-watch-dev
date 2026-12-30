@@ -3,7 +3,6 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -377,7 +376,9 @@ pub fn join_parts(parts: &[String]) -> String {
     let mut out = String::new();
     for (i, part) in parts.iter().enumerate() {
         if i > 0 {
-            let _ = write!(out, "\n\nPart {}\n\n", i + 1);
+            out.push_str("\n\nPart ");
+            out.push_str(&(i + 1).to_string());
+            out.push_str("\n\n");
         }
         out.push_str(part.trim());
     }

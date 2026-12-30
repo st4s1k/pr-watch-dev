@@ -528,7 +528,11 @@ impl Drop for StandingScope {
     fn drop(&mut self) {
         CURRENT.with(|slot| *slot.borrow_mut() = self.prev.take());
         if let Some(path) = self.remove_on_drop.take() {
-            let _ = std::fs::remove_file(path);
+            if let Err(err) = std::fs::remove_file(&path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("standing: could not remove {}: {err}", path.display());
+                }
+            }
         }
     }
 }
@@ -546,7 +550,9 @@ pub fn start_worker(tools: &Path, lane: &str) -> StandingScope {
     let path = crate::cmds::devhome::DevHome::of(tools)
         .join("state")
         .join(Standing::worker_file(lane));
-    let _ = Standing::new(lane, lane, Stage::Idle, now_seconds()).write(&path);
+    if let Err(err) = Standing::new(lane, lane, Stage::Idle, now_seconds()).write(&path) {
+        eprintln!("standing: could not write {}: {err}", path.display());
+    }
     set_process_env(&path);
     scope(path, false)
 }
@@ -572,7 +578,9 @@ pub fn now_seconds() -> i64 {
 
 pub fn update_current(f: impl FnOnce(&mut Standing, i64)) {
     if let Some(path) = current_path() {
-        let _ = Standing::update(&path, None, now_seconds(), f);
+        if let Err(err) = Standing::update(&path, None, now_seconds(), f) {
+            eprintln!("standing: could not update {}: {err}", path.display());
+        }
     }
 }
 

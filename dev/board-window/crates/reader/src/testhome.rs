@@ -32,7 +32,11 @@ impl TestHome {
             };
             if meta.is_dir() && now.duration_since(modified).unwrap_or_default() > HOME_STALE_AFTER
             {
-                let _ = fs::remove_dir_all(&path);
+                if let Err(err) = fs::remove_dir_all(&path) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("testhome: could not remove {}: {err}", path.display());
+                    }
+                }
             }
         }
     }
@@ -79,7 +83,11 @@ impl TestHome {
             return Ok(());
         }
         if dest.symlink_metadata().is_ok() {
-            let _ = fs::remove_file(&dest);
+            if let Err(err) = fs::remove_file(&dest) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("testhome: could not remove {}: {err}", dest.display());
+                }
+            }
         }
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
