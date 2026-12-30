@@ -120,10 +120,10 @@ impl LaneCmd {
             .as_ref()
             .as_ref()
             .is_ok_and(|j| j.state == JobState::Running);
-        let key = if at == "jobs" {
-            "JOBS SUITE LOG"
-        } else {
-            "TESTS SUITE LOG"
+        let key = match at {
+            "jobs" => "JOBS SUITE LOG",
+            "SESSIONS" => "SESSIONS SUITE LOG",
+            _ => "TESTS SUITE LOG",
         };
         part(
             ui,

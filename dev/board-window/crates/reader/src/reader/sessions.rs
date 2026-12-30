@@ -142,6 +142,11 @@ impl Cost {
 
 pub const SWEEP_LANE: &str = "sweep";
 
+pub fn is_job_label(label: &str) -> bool {
+    super::settings::JOBS.iter().any(|(k, ..)| *k == label)
+        || super::settings::TIMERS.iter().any(|(k, _)| *k == label)
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct RunnerSession {
     pub label: String,
@@ -313,6 +318,9 @@ fn runner_sessions(
         ("refactor", "pr-watch-refactor"),
         (SWEEP_LANE, crate::cmds::groomcheck::SWEEP),
         ("dig", crate::loops::digs::DIG),
+        ("finder", crate::watchdog::daily::FINDER),
+        ("optimizer", crate::watchdog::daily::OPTIMIZER),
+        ("docsweep", crate::cmds::docsweep::sweep::DOCS_SWEEP),
     ];
     for (tmux, _) in panes {
         if let Some(b) = LaneWorker::of_tmux(tmux).filter(|b| b.n >= 2) {

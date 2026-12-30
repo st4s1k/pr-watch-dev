@@ -542,12 +542,10 @@ impl Snapshot {
 
     pub fn runner_session(&self, lane: &str) -> Option<&RunnerSession> {
         let own = if lane == "queue" { "" } else { lane };
-        self.sessions.runner.iter().find(|s| {
-            s.lane == own
-                && !crate::reader::settings::JOBS
-                    .iter()
-                    .any(|(k, _, _)| *k == s.label)
-        })
+        self.sessions
+            .runner
+            .iter()
+            .find(|s| s.lane == own && !crate::reader::sessions::is_job_label(&s.label))
     }
 
     pub fn job_session(&self, key: &str) -> Option<&RunnerSession> {

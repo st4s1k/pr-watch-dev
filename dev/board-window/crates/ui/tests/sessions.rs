@@ -1213,3 +1213,171 @@ fn interactive_agy_in_another_folder_appears_in_others() {
     assert_eq!(got.others[0].folder, "~/code/service-orders");
     assert_eq!(got.others[0].minutes, 3);
 }
+
+#[test]
+fn job_panes_map_to_their_own_job_lanes() {
+    let cases = [
+        ("pr-watch-finder", "finder", "finder"),
+        ("pr-watch-optimizer", "optimizer", "optimizer"),
+        ("pr-watch-docs-sweep", "docsweep", "docsweep"),
+    ];
+    for (pane, label, expected_lane) in cases {
+        let w = World::new(&format!("sessions-pane-{label}"));
+        let name = format!("x-{label}.txt");
+        let table = format!(
+            "  101     1    10:00 bash\n  102   101    10:00 /t/board-window/target/release/prw-dev run live {} {label}\n  103   101    10:00 claude -p # Who does what\n",
+            w.t.path().join("sessions").join(&name).to_string_lossy()
+        );
+        w.answer(&name, "103", &[]);
+        let panes = [(pane.to_string(), "101".to_string())];
+        let got = sessions::read_in(
+            &mut Kept::default(),
+            &w.dirs(),
+            &Ok(ps_lines(&table)),
+            &panes,
+            &rows(),
+            at(NOW),
+        );
+        assert_eq!(got.runner.len(), 1, "{pane}: {:?}", got.runner);
+        assert_eq!(got.runner[0].lane, expected_lane, "{pane}");
+        assert_eq!(got.runner[0].label, label, "{pane}");
+    }
+}
+
+#[test]
+fn active_ai_job_renders_under_jobs_with_open_and_end_menu() {
+    use common::{card, running, settle, tall, wait_for};
+    use eframe::egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    use prw_dev_ui::Recorder;
+
+    let mut r = saved();
+    r["sessions"]["runner"] = json!([
+        {
+            "label": "build",
+            "pid": "101",
+            "minutes": 4,
+            "lane": "tools",
+            "cost": {"Ok": {"Units": 0.15}},
+            "runs_on": {"Ok": {"on": "Claude", "model": "Opus 5.5", "effort": "high", "out_till": null}}
+        },
+        {
+            "label": "finder",
+            "pid": "202",
+            "minutes": 3,
+            "lane": "finder",
+            "cost": {"Ok": {"Units": 0.25}},
+            "runs_on": {"Ok": {"on": "Claude", "model": "Fable 5.2", "effort": "high", "out_till": null}},
+            "step_words": "reading crates"
+        }
+    ]);
+    if let Some(jobs) = r["jobs"].as_array_mut() {
+        for j in jobs {
+            if j["key"] == "finder" {
+                j["running"] = json!(true);
+                j["state"] = json!("Running");
+            }
+        }
+    }
+    let rec = Recorder::new();
+    let mut h = running(r, &rec, WIDE);
+    fold(&mut h, "Sessions");
+    tall(&mut h);
+    let frame = card(&h, "SESSIONS").frame;
+    let label_y = |words: &str| {
+        h.query_all_by_label_contains(words)
+            .find(|n| frame.contains(n.rect().center()) && n.accesskit_node().role() == Role::Label)
+            .unwrap_or_else(|| panic!("missing {words}"))
+            .rect()
+            .center()
+            .y
+    };
+    let runners_y = label_y("Runners");
+    let build_y = label_y("Tools build");
+    let jobs_y = label_y("Jobs");
+    let finder_y = label_y("Refactor finder");
+    let yours_y = label_y("Your pr-watch sessions");
+    assert!(
+        runners_y < build_y && build_y < jobs_y && jobs_y < finder_y && finder_y < yours_y,
+        "runner={build_y} jobs={jobs_y} finder={finder_y} yours={yours_y}"
+    );
+    h.get_by_label_contains("reading crates");
+    let header_words: Vec<String> = common::texts_and_dots(&h)
+        .0
+        .into_iter()
+        .filter(|t| frame.contains(t.rect.center()))
+        .map(|t| t.words)
+        .collect();
+    assert!(
+        header_words
+            .windows(4)
+            .any(|w| w == ["1", "runner", "1", "job"]),
+        "expected 1 runner, 1 job in Sessions header: {header_words:?}"
+    );
+    h.query_all_by_label_contains("Refactor finder")
+        .find(|n| frame.contains(n.rect().center()) && n.accesskit_node().role() == Role::Label)
+        .unwrap()
+        .click_secondary();
+    settle(&mut h);
+    settle(&mut h);
+    h.get_by_label("End the finder session").click();
+    settle(&mut h);
+    wait_for(&mut h, &rec, 1);
+    assert_eq!(rec.calls()[0], "endsession 202 runner");
+}
+
+#[test]
+fn non_ai_running_jobs_render_under_jobs_and_empty_shows_quiet_line() {
+    use common::{card, running, settle, tall};
+    use eframe::egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    use prw_dev_ui::Recorder;
+
+    let mut r = saved();
+    r["sessions"]["runner"] = json!([]);
+    if let Some(jobs) = r["jobs"].as_array_mut() {
+        for j in jobs {
+            j["running"] = json!(false);
+            j["state"] = json!("Idle");
+        }
+    }
+    let rec = Recorder::new();
+    let mut h = running(r.clone(), &rec, WIDE);
+    fold(&mut h, "Sessions");
+    tall(&mut h);
+    h.get_by_label("No runner session runs now.");
+    h.get_by_label("No job session runs now.");
+
+    if let Some(jobs) = r["jobs"].as_array_mut() {
+        for j in jobs {
+            if j["key"] == "release" || j["key"] == "tests" {
+                j["running"] = json!(true);
+                j["state"] = json!("Running");
+            }
+        }
+    }
+    let mut h = running(r, &rec, WIDE);
+    fold(&mut h, "Sessions");
+    tall(&mut h);
+    let frame = card(&h, "SESSIONS").frame;
+    let has_in_card = |words: &str| {
+        h.query_all_by_label_contains(words)
+            .any(|n| frame.contains(n.rect().center()) && n.accesskit_node().role() == Role::Label)
+    };
+    assert!(has_in_card("Release cut"));
+    assert!(has_in_card("Full suite"));
+    let header_words: Vec<String> = common::texts_and_dots(&h)
+        .0
+        .into_iter()
+        .filter(|t| frame.contains(t.rect.center()))
+        .map(|t| t.words)
+        .collect();
+    assert!(
+        header_words
+            .windows(4)
+            .any(|w| w == ["0", "runner", "2", "job"]),
+        "expected 0 runner, 2 job in Sessions header: {header_words:?}"
+    );
+    assert!(h.query_by_label("No job session runs now.").is_none());
+    settle(&mut h);
+}

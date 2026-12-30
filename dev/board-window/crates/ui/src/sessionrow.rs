@@ -15,6 +15,12 @@ pub enum End<'a> {
     Menu(&'a str, Cmd),
 }
 
+pub enum Open {
+    Session(Target),
+    Suite(String),
+    Disabled(String),
+}
+
 pub struct SessionRow<'a> {
     pub dot: Option<(Color32, bool)>,
     pub name: &'a str,
@@ -24,7 +30,7 @@ pub struct SessionRow<'a> {
     pub red: bool,
     pub hover: String,
     pub path: &'a str,
-    pub open: Option<Target>,
+    pub open: Open,
     pub end: End<'a>,
 }
 
@@ -39,9 +45,10 @@ pub fn session_row(ui: &mut Ui, b: &mut Board, r: SessionRow) {
         red,
         hover,
         path,
-        mut open,
+        open,
         end,
     } = r;
+    let mut open = Some(open);
     let t = theme::tokens(ui.ctx());
     let tail = format!("\u{b7} {more}");
     let tail_colour = if red { t.red } else { t.faint };
@@ -57,9 +64,20 @@ pub fn session_row(ui: &mut Ui, b: &mut Board, r: SessionRow) {
             .show(
                 ui,
                 |ui| {
-                    if Controls::session(ui, &mut b.borrow_mut(), owner, None, false) {
-                        if let Some(t) = open.take() {
-                            b.borrow_mut().open_session("SESSIONS", t);
+                    let why = match open.as_ref() {
+                        Some(Open::Suite(tag)) if tag.is_empty() => Some("No run yet."),
+                        Some(Open::Disabled(why)) => Some(why.as_str()),
+                        _ => None,
+                    };
+                    if Controls::session(ui, &mut b.borrow_mut(), owner, why, false) {
+                        match open.take() {
+                            Some(Open::Session(target)) => {
+                                b.borrow_mut().open_session("SESSIONS", target);
+                            }
+                            Some(Open::Suite(tag)) if !tag.is_empty() => {
+                                b.borrow_mut().read_suite_at("SESSIONS", &tag);
+                            }
+                            _ => {}
                         }
                     }
                     if let Some((colour, filled)) = mark {

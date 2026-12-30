@@ -43,16 +43,21 @@ fn the_three_parts_stand_one_under_the_other() {
         assert_eq!(hits.len(), 1, "{words}");
         hits[0].rect()
     };
-    let (runners, yours, other) = (
+    let (runners, jobs, yours, other) = (
         y("Runners"),
+        y("Jobs"),
         y("Your pr-watch sessions"),
         y("other session"),
     );
     assert!(
-        runners.max.y <= yours.min.y && yours.max.y <= other.min.y,
-        "{runners:?} {yours:?} {other:?}"
+        runners.max.y <= jobs.min.y && jobs.max.y <= yours.min.y && yours.max.y <= other.min.y,
+        "{runners:?} {jobs:?} {yours:?} {other:?}"
     );
-    assert!((runners.min.x - yours.min.x).abs() < 1.0 && (yours.min.x - other.min.x).abs() < 21.0);
+    assert!(
+        (runners.min.x - jobs.min.x).abs() < 1.0
+            && (jobs.min.x - yours.min.x).abs() < 1.0
+            && (yours.min.x - other.min.x).abs() < 21.0
+    );
 }
 
 #[test]

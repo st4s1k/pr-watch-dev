@@ -4,10 +4,11 @@ use crate::lane::Lanes;
 use crate::links::Links;
 use crate::nosession::{ActionFace, NoSession};
 use crate::parts::{cut, fact, quiet};
+use crate::reader::jobrows::Job;
 use crate::reader::releases::Made;
-use crate::reader::sessions::{runner_words, Own};
+use crate::reader::sessions::{is_job_label, runner_words, Own, RunnerSession, Sessions};
 use crate::run::cmd;
-use crate::sessionrow::{session_row, End, SessionRow};
+use crate::sessionrow::{session_row, End, Open, SessionRow};
 use crate::sessionview::{Target, View};
 use crate::tables::{col, no_rows, nothing, table, Cell, Col, Row, Table};
 use crate::Board;
@@ -68,39 +69,128 @@ impl Side {
         }
     }
 
+    fn job_count(sessions: &Sessions, jobs: &[Job]) -> usize {
+        let ai = sessions
+            .runner
+            .iter()
+            .filter(|x| is_job_label(&x.label))
+            .count();
+        let non_ai = jobs
+            .iter()
+            .filter(|j| {
+                j.running
+                    && !sessions
+                        .runner
+                        .iter()
+                        .any(|x| is_job_label(&x.label) && x.label == j.key)
+            })
+            .count();
+        ai + non_ai
+    }
+
+    fn live_runner_row(
+        ui: &mut Ui,
+        b: &mut Board,
+        x: &RunnerSession,
+        now: Timestamp,
+        zone: &TimeZone,
+        with_step: bool,
+    ) {
+        let t = theme::tokens(ui.ctx());
+        let name = crate::runners::session_name(&x.lane, &x.label);
+        let end = cmd(&["endsession", &x.pid, "runner"]);
+        let way = format!("End the {} session", x.label);
+        let (state, mut more, hover, red) = runner_words(x, now, zone);
+        if with_step && !x.step_words.is_empty() {
+            more = format!("{more} \u{b7} {}", x.step_words);
+        }
+        session_row(
+            ui,
+            b,
+            SessionRow {
+                dot: Some((t.green, true)),
+                name: &name,
+                owner: &x.label,
+                state,
+                more,
+                red,
+                hover,
+                path: "",
+                open: Open::Session(Target::of_runner(x)),
+                end: End::Menu(way.as_str(), end),
+            },
+        );
+    }
+
     fn sessions_rows(ui: &mut Ui, b: &mut Board) {
         let t = theme::tokens(ui.ctx());
         let s = std::sync::Arc::clone(&b.snap.sessions);
+        let jobs = std::sync::Arc::clone(&b.snap.jobs);
+        let tag = b
+            .snap
+            .tests_job
+            .as_ref()
+            .as_ref()
+            .map(|t| t.tag.clone())
+            .unwrap_or_default();
+        let (now, zone) = (Timestamp::now(), TimeZone::system());
+        let runners: Vec<&RunnerSession> = s
+            .runner
+            .iter()
+            .filter(|x| !is_job_label(&x.label))
+            .collect();
+        let job_sessions: Vec<&RunnerSession> =
+            s.runner.iter().filter(|x| is_job_label(&x.label)).collect();
+        let non_ai_jobs: Vec<&Job> = jobs
+            .iter()
+            .filter(|j| j.running && !job_sessions.iter().any(|x| x.label == j.key))
+            .collect();
+
         Self::subhead(ui, "Runners");
         for line in &s.bad {
             cut(ui, line, regular(BODY), t.red);
         }
-        let (now, zone) = (Timestamp::now(), TimeZone::system());
-        for x in &s.runner {
-            let name = crate::runners::session_name(&x.lane, &x.label);
-            let end = cmd(&["endsession", &x.pid, "runner"]);
-            let way = format!("End the {} session", x.label);
-            let (state, more, hover, red) = runner_words(x, now, &zone);
+        for x in &runners {
+            Self::live_runner_row(ui, b, x, now, &zone, false);
+        }
+        if runners.is_empty() && s.ps.is_none() {
+            quiet(ui, "No runner session runs now.", t.faint);
+        }
+
+        Self::subhead(ui, "Jobs");
+        for x in &job_sessions {
+            Self::live_runner_row(ui, b, x, now, &zone, true);
+        }
+        for j in &non_ai_jobs {
+            let open = match j.key.as_str() {
+                "tests" => Open::Suite(tag.clone()),
+                "release" => Open::Disabled("This job runs no session of its own.".into()),
+                _ => Open::Disabled(
+                    s.ps.clone()
+                        .unwrap_or_else(|| "No session runs now.".into()),
+                ),
+            };
             session_row(
                 ui,
                 b,
                 SessionRow {
                     dot: Some((t.green, true)),
-                    name: &name,
-                    owner: &x.label,
-                    state,
-                    more,
-                    red,
-                    hover,
+                    name: &j.name,
+                    owner: &j.key,
+                    state: j.state.clone(),
+                    more: String::new(),
+                    red: false,
+                    hover: j.tip.clone(),
                     path: "",
-                    open: Some(Target::of_runner(x)),
-                    end: End::Menu(way.as_str(), end),
+                    open,
+                    end: End::No,
                 },
             );
         }
-        if s.runner.is_empty() && s.ps.is_none() {
-            quiet(ui, "No runner session runs now.", t.faint);
+        if job_sessions.is_empty() && non_ai_jobs.is_empty() && s.ps.is_none() {
+            quiet(ui, "No job session runs now.", t.faint);
         }
+
         Self::subhead(ui, "Your pr-watch sessions");
         if s.yours.is_empty() && s.ps.is_none() {
             quiet(ui, "None of your sessions is open.", t.faint);
@@ -118,7 +208,7 @@ impl Side {
                     red: false,
                     hover: String::new(),
                     path: "",
-                    open: Some(Target::of_own(x)),
+                    open: Open::Session(Target::of_own(x)),
                     end: End::No,
                 },
             );
@@ -156,6 +246,7 @@ impl Side {
             Self::log_fold(ui, b);
         }
         View::under(ui, b, "SESSIONS");
+        crate::lanecmd::LaneCmd::suite_log_at(ui, b, "SESSIONS");
     }
 
     pub fn sessions_body(ui: &mut Ui, b: &mut Board) {
@@ -166,6 +257,9 @@ impl Side {
 
     pub fn sessions(ui: &mut Ui, b: &mut Board) {
         let s = std::sync::Arc::clone(&b.snap.sessions);
+        let jobs = std::sync::Arc::clone(&b.snap.jobs);
+        let runner_n = s.runner.iter().filter(|x| !is_job_label(&x.label)).count();
+        let job_n = Self::job_count(&s, &jobs);
         let log_label = if b.log { "Close log" } else { "Log" };
         let right_w = SplitRow::sum_w(
             ui,
@@ -176,7 +270,8 @@ impl Side {
         );
         let head = Head::new("SESSIONS", "Sessions")
             .facts(vec![
-                fact(s.runner.len(), "runner", Tone::Plain),
+                fact(runner_n, "runner", Tone::Plain),
+                fact(job_n, "job", Tone::Plain),
                 fact(s.yours.len(), "yours", Tone::Plain),
             ])
             .actions_width(right_w);
@@ -225,7 +320,7 @@ impl Side {
                                     red: false,
                                     hover: String::new(),
                                     path: &x.folder,
-                                    open: Some(Target::of_own(x)),
+                                    open: Open::Session(Target::of_own(x)),
                                     end: End::Menu(way.as_str(), end),
                                 },
                             );
