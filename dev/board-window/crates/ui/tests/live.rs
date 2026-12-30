@@ -571,20 +571,35 @@ fn unread_readings_do_not_pile_up_when_nobody_takes_them() {
     let w = World::new("no-pile");
     let count = Arc::new(AtomicI64::new(0));
     let seen = Arc::clone(&count);
+    let (sixth_tx, sixth_rx) = channel();
+    let (release_tx, release_rx) = channel::<()>();
     let live = live::start_with(w.path(), None, move |_, _| {
+        let current = seen.load(Ordering::SeqCst);
+        if current >= 5 {
+            let _ = sixth_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(30));
+            return Ok(snap_now(current.to_string()));
+        }
         let n = seen.fetch_add(1, Ordering::SeqCst) + 1;
         Ok(snap_now(n.to_string()))
     });
     let deadline = Instant::now() + Duration::from_secs(20);
-    while count.load(Ordering::SeqCst) < 5 && Instant::now() < deadline {
-        let _ = live.wake.send(());
+    let mut settled = false;
+    while Instant::now() < deadline {
+        if sixth_rx.try_recv().is_ok() {
+            settled = true;
+            break;
+        }
+        let _ = live.wake.try_send(());
         std::thread::sleep(Duration::from_millis(80));
     }
     let last = count.load(Ordering::SeqCst);
+    assert!(settled, "only {last} reads settled before sixth read");
     assert!(last >= 5, "only {last} reads ran");
     let got = n(live.rx.recv_timeout(Duration::from_secs(5)).unwrap());
     assert_eq!(got, last);
     assert!(live.rx.try_take().is_none());
+    drop(release_tx);
 }
 
 #[test]
