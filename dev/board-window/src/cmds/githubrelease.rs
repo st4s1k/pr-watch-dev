@@ -30,7 +30,7 @@ pub struct ReleaseView {
     pub missing: Vec<String>,
 }
 
-pub fn expected_assets(tag: &str) -> Vec<String> {
+pub fn macos_assets(tag: &str) -> Vec<String> {
     vec![
         format!("PR-Watch-{tag}.dmg"),
         format!("PR-Watch-{tag}.dmg.sha256"),
@@ -47,8 +47,41 @@ pub fn expected_assets(tag: &str) -> Vec<String> {
     ]
 }
 
+pub fn linux_assets(tag: &str) -> Vec<String> {
+    vec![
+        format!("PR-Watch-{tag}-linux-x86_64.tar.gz"),
+        format!("PR-Watch-{tag}-linux-x86_64.tar.gz.sha256"),
+        format!("PR-Watch-Plus-{tag}-linux-x86_64.tar.gz"),
+        format!("PR-Watch-Plus-{tag}-linux-x86_64.tar.gz.sha256"),
+        format!("pr-watch-{tag}-linux-x86_64"),
+        format!("pr-watch-{tag}-linux-x86_64.sha256"),
+        format!("ticket-workflow-{tag}-linux-x86_64"),
+        format!("ticket-workflow-{tag}-linux-x86_64.sha256"),
+    ]
+}
+
+pub fn windows_assets(tag: &str) -> Vec<String> {
+    vec![
+        format!("PR-Watch-{tag}-windows-x86_64.zip"),
+        format!("PR-Watch-{tag}-windows-x86_64.zip.sha256"),
+        format!("PR-Watch-Plus-{tag}-windows-x86_64.zip"),
+        format!("PR-Watch-Plus-{tag}-windows-x86_64.zip.sha256"),
+        format!("pr-watch-{tag}-windows-x86_64.exe"),
+        format!("pr-watch-{tag}-windows-x86_64.exe.sha256"),
+        format!("ticket-workflow-{tag}-windows-x86_64.exe"),
+        format!("ticket-workflow-{tag}-windows-x86_64.exe.sha256"),
+    ]
+}
+
+pub fn expected_assets(tag: &str) -> Vec<String> {
+    let mut assets = macos_assets(tag);
+    assets.extend(linux_assets(tag));
+    assets.extend(windows_assets(tag));
+    assets
+}
+
 pub const ARGS: &str = "auth [--host <host>] | view <tag> [--host <host>] [--repo <owner/repo>] | create <tag> [--title <title>] [--notes-file <file>] [--draft] [--prerelease] [--host <host>] [--repo <owner/repo>] | upload <tag> [--clobber] [--host <host>] [--repo <owner/repo>] <file>... | edit <tag> [--draft=true|false] [--prerelease=true|false] [--latest] [--host <host>] [--repo <owner/repo>]";
-pub const HELP: &str = "checks the Keychain GitHub token and views, creates, uploads assets to, or edits a GitHub release via the REST API (used by bin/release.sh).";
+pub const HELP: &str = "checks the Keychain GitHub token and views, creates, uploads assets to, or edits a GitHub release via the REST API (used by prw-dev run release-cut).";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repo {
@@ -132,8 +165,13 @@ impl GithubRelease {
         let host = host.unwrap_or_else(|| {
             Repo::from_git(Path::new(".")).map_or_else(|_| "github.com".to_string(), |r| r.host)
         });
-        if gh.signed_in(&host) {
-            Ok(String::new())
+        Self::check_auth(gh, &host)?;
+        Ok(String::new())
+    }
+
+    pub fn check_auth(gh: &Github, host: &str) -> Result<(), Error> {
+        if gh.signed_in(host) {
+            Ok(())
         } else {
             Err(Error::Failed(format!(
                 "no working GitHub token for {host} in Keychain (pr-watch-github)"
@@ -271,9 +309,29 @@ impl GithubRelease {
             None => String::new(),
         };
         let target = resolve_repo(host, repo)?;
+        Self::create_release(
+            gh,
+            &target,
+            &tag,
+            title.as_deref().unwrap_or(&tag),
+            &body,
+            draft,
+            prerelease,
+        )
+    }
+
+    pub fn create_release(
+        gh: &Github,
+        target: &Repo,
+        tag: &str,
+        title: &str,
+        body: &str,
+        draft: bool,
+        prerelease: bool,
+    ) -> Result<String, Error> {
         let payload = json!({
             "tag_name": tag,
-            "name": title.unwrap_or_else(|| tag.clone()),
+            "name": title,
             "body": body,
             "draft": draft,
             "prerelease": prerelease,
@@ -375,6 +433,25 @@ impl GithubRelease {
                     .to_string(),
             )
         })?;
+        if draft.is_none() && prerelease.is_none() && !latest {
+            return Err(Error::Usage(
+                "usage: prw-dev run github-release edit <tag> [--draft=true|false] [--prerelease=true|false] [--latest]"
+                    .to_string(),
+            ));
+        }
+        let target = resolve_repo(host, repo)?;
+        Self::edit_release(gh, &target, &tag, draft, prerelease, latest)?;
+        Ok(String::new())
+    }
+
+    pub fn edit_release(
+        gh: &Github,
+        target: &Repo,
+        tag: &str,
+        draft: Option<bool>,
+        prerelease: Option<bool>,
+        latest: bool,
+    ) -> Result<(), Error> {
         let mut patch = Map::new();
         if let Some(value) = draft {
             patch.insert("draft".to_string(), Value::Bool(value));
@@ -391,8 +468,7 @@ impl GithubRelease {
                     .to_string(),
             ));
         }
-        let target = resolve_repo(host, repo)?;
-        let release = find_release(gh, &target, &tag)?;
+        let release = find_release(gh, target, tag)?;
         let id = release["id"]
             .as_u64()
             .ok_or_else(|| Error::Unread(format!("release {tag} has no id")))?;
@@ -403,7 +479,7 @@ impl GithubRelease {
             Some(&Value::Object(patch)),
             API_TIMEOUT,
         )?;
-        Ok(String::new())
+        Ok(())
     }
 }
 
@@ -630,7 +706,10 @@ fn take_value(args: &[String], index: &mut usize, flag: &str) -> Result<String, 
         .ok_or_else(|| Error::Usage(format!("{flag} needs a value")))
 }
 
-fn content_type_of(name: &str) -> &'static str {
+pub fn content_type_of(name: &str) -> &'static str {
+    if name.to_ascii_lowercase().ends_with(".tar.gz") {
+        return "application/gzip";
+    }
     match Path::new(name).extension().and_then(|e| e.to_str()) {
         Some(ext) if ext.eq_ignore_ascii_case("zip") => "application/zip",
         Some(ext) if ext.eq_ignore_ascii_case("sha256") => "text/plain",

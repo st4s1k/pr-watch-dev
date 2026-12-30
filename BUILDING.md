@@ -116,8 +116,7 @@ and its line in the list, in one commit). What shipped: `../pr-watch/CHANGELOG.m
 - A push of the app, bugs or Refactor lane cuts a release at once. A tools or tests push waits, and the watchdog cuts on a feature, or on a fix 24 h old, once the newest tag is 1 h old. To release by hand, run `./dev/board-window/target/release/prw-dev run release`. It is the
   runners' own cut: it picks the version (a feature is minor, a bug fix patch), cuts it in the clean copy
   `../pr-watch-work/release` under the ship lock, and cuts again if main moved meanwhile.
-- Never run `bin/release.sh` by hand: from this checkout it skips the ship lock and the version rule, and without
-  `RELEASE_TESTS=true` it runs the full suite and loads the Mac.
+- Never run `prw-dev run release-cut` by hand in the main checkout. It skips the ship lock and version rule, and without `RELEASE_TESTS=true` it runs the full test suite.
 - After a release, `git log -1 --format=%s origin/main` says "Release vX.Y.Z": name that version in your hand-over line.
 
 ### Words

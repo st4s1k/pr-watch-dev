@@ -774,7 +774,7 @@ fn next_release_cutting_dmg_sets_publish_step_now() {
         )],
     );
     push(&t);
-    let procs = ps_lines("200 1 04:15 bash bin/release.sh v1.429.1\n");
+    let procs = ps_lines("200 1 04:15 prw-dev run release-cut v1.429.1\n");
     let got = releases::read_next(
         &mut Kept::default(),
         &NextInputs {
@@ -924,7 +924,7 @@ fn next_release_cutting_keeps_cutting_version_over_bumped_changelog() {
         )],
     );
     push(&t);
-    let procs = ps_lines("200 1 04:15 bash bin/release.sh v1.429.1\n");
+    let procs = ps_lines("200 1 04:15 prw-dev run release-cut v1.429.1\n");
     let got = releases::read_next(
         &mut Kept::default(),
         &NextInputs {

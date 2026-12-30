@@ -1,6 +1,7 @@
 use crate::common::{read_http_request, Recorded};
 use prw_dev::cmds::githubrelease::{
-    expected_assets, find_release_with_sleep, upload_assets_with_sleep, Repo,
+    content_type_of, expected_assets, find_release_with_sleep, linux_assets, macos_assets,
+    upload_assets_with_sleep, windows_assets, Repo,
 };
 use prw_dev::github::{Github, Pages};
 use serde_json::{json, Value};
@@ -843,7 +844,12 @@ fn view_reports_draft_and_missing_files() {
     let s1 = String::from_utf8_lossy(&out1.stdout);
     assert!(
         s1.trim()
-            .starts_with("v1.426.0 draft (0 files), missing 12 files: "),
+            .starts_with("v1.426.0 draft (0 files), missing 28 files: "),
+        "{s1}"
+    );
+    assert!(s1.contains("PR-Watch-v1.426.0-linux-x86_64.tar.gz"), "{s1}");
+    assert!(
+        s1.contains("PR-Watch-Plus-v1.426.0-windows-x86_64.zip"),
         "{s1}"
     );
 
@@ -856,7 +862,7 @@ fn view_reports_draft_and_missing_files() {
     let s2 = String::from_utf8_lossy(&out2.stdout);
     assert!(
         s2.trim()
-            .starts_with("v1.426.0 published (2 files), missing 10 files: "),
+            .starts_with("v1.426.0 published (2 files), missing 26 files: "),
         "{s2}"
     );
 
@@ -867,10 +873,65 @@ fn view_reports_draft_and_missing_files() {
     );
     assert!(out3.status.success());
     let s3 = String::from_utf8_lossy(&out3.stdout);
-    assert_eq!(s3.trim(), "v1.426.0 published (12 files)");
+    assert_eq!(s3.trim(), "v1.426.0 published (28 files)");
 
     server.join().unwrap();
     assert_eq!(seen.lock().unwrap().len(), 4);
+}
+
+#[test]
+fn expected_assets_covers_all_three_systems_without_dev_and_maps_content_types() {
+    let all = expected_assets("v1.2.3");
+    assert_eq!(macos_assets("v1.2.3").len(), 12);
+    assert_eq!(linux_assets("v1.2.3").len(), 8);
+    assert_eq!(windows_assets("v1.2.3").len(), 8);
+    assert_eq!(all.len(), 28);
+    assert!(all.iter().all(|name| !name.contains("PR-Watch-Dev")));
+    for required in [
+        "PR-Watch-v1.2.3.dmg",
+        "PR-Watch-Plus-v1.2.3.zip.sha256",
+        "PR-Watch-v1.2.3-linux-x86_64.tar.gz",
+        "PR-Watch-v1.2.3-linux-x86_64.tar.gz.sha256",
+        "PR-Watch-Plus-v1.2.3-linux-x86_64.tar.gz",
+        "PR-Watch-Plus-v1.2.3-linux-x86_64.tar.gz.sha256",
+        "pr-watch-v1.2.3-linux-x86_64",
+        "pr-watch-v1.2.3-linux-x86_64.sha256",
+        "ticket-workflow-v1.2.3-linux-x86_64",
+        "ticket-workflow-v1.2.3-linux-x86_64.sha256",
+        "PR-Watch-v1.2.3-windows-x86_64.zip",
+        "PR-Watch-v1.2.3-windows-x86_64.zip.sha256",
+        "PR-Watch-Plus-v1.2.3-windows-x86_64.zip",
+        "PR-Watch-Plus-v1.2.3-windows-x86_64.zip.sha256",
+        "pr-watch-v1.2.3-windows-x86_64.exe",
+        "pr-watch-v1.2.3-windows-x86_64.exe.sha256",
+        "ticket-workflow-v1.2.3-windows-x86_64.exe",
+        "ticket-workflow-v1.2.3-windows-x86_64.exe.sha256",
+    ] {
+        assert!(
+            all.iter().any(|name| name == required),
+            "missing {required}"
+        );
+    }
+    assert_eq!(
+        content_type_of("PR-Watch-v1.2.3-linux-x86_64.tar.gz"),
+        "application/gzip"
+    );
+    assert_eq!(
+        content_type_of("PR-Watch-v1.2.3-windows-x86_64.zip"),
+        "application/zip"
+    );
+    assert_eq!(
+        content_type_of("PR-Watch-v1.2.3-windows-x86_64.zip.sha256"),
+        "text/plain"
+    );
+    assert_eq!(
+        content_type_of("pr-watch-v1.2.3-windows-x86_64.exe"),
+        "application/octet-stream"
+    );
+    assert_eq!(
+        content_type_of("PR-Watch-v1.2.3.dmg"),
+        "application/octet-stream"
+    );
 }
 
 #[test]

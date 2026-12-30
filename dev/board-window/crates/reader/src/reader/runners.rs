@@ -32,7 +32,7 @@ pub fn releasing<S: BuildHasher, T: BuildHasher>(
 }
 
 fn release_version(command: &str) -> Option<&str> {
-    let (_, tail) = command.split_once("bin/release.sh ")?;
+    let (_, tail) = command.split_once("run release-cut ")?;
     let word = tail.split_whitespace().next()?;
     let digit = word.strip_prefix('v')?.chars().next()?.is_ascii_digit();
     digit.then_some(word)

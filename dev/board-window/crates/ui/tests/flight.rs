@@ -166,7 +166,7 @@ fn a_push_that_main_moved_under_is_red_and_a_release_being_cut_runs() {
     assert_eq!(words(&push), (Failed, "–", "", "main moved: by hand"));
     let pushed = format!("10:29   pushed {sha} to main");
     w.table = ps_lines(&format!(
-        "{LOOPS}  220   200     0:30 bash bin/release.sh v1.2.4\n"
+        "{LOOPS}  220   200     0:30 prw-dev run release-cut v1.2.4\n"
     ));
     let f = item_of(&w.flights(&[parsed.as_str(), pushed.as_str()]), "queue");
     assert_eq!(

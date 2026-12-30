@@ -2,7 +2,7 @@ use super::artifact::Artifact;
 use super::branchrun::{watched, BranchCalls, BranchCloud, BranchRun, BranchWorld, Start, Watched};
 use super::devhome::DevHome;
 use super::files::alive;
-use super::githubrelease::expected_assets;
+use super::githubrelease::{expected_assets, macos_assets};
 use crate::actionsapi::{EndedRun, HOST};
 use crate::error::IoAt;
 use crate::github::Github;
@@ -16,12 +16,14 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub const ARGS: &str = "<version> --out <folder> [--trial]";
-pub const HELP: &str = "the files of a release built by GitHub from this checkout's HEAD: HEAD goes to the branch release-build/cut (through the pre-push strings check), release-build.yml is dispatched on it with the version, and the run's files are fetched into <folder>, each checked against its .sha256. The window app's symbol table of that build takes the place of the one in this checkout's target/; without it none is left there, and the files still count. The branch is always removed; a stop, or 90 minutes, cancels the run. Only while the repo variable RELEASE_BUILDS is on; --trial runs without that switch, on the branch release-build/trial. It publishes nothing.\nLast line: what was fetched, or why not. Exit 0 the files are there, 3 nothing was sent (the switch), 1 GitHub did not build them and <folder> holds none, 128 and the signal's number after a stop.";
+pub const ARGS: &str = "<version> --out <folder> [--trial] [--others]";
+pub const HELP: &str = "the files of a release built by GitHub from this checkout's HEAD: HEAD goes to the branch release-build/cut (through the pre-push strings check), release-build.yml is dispatched on it with the version (and others=true with --others), and the run's files are fetched into <folder> (including release-files-linux and release-files-windows with --others), each checked against its .sha256. The window app's symbol table of that build takes the place of the one in this checkout's target/; without it none is left there, and the files still count. The branch is always removed; a stop, or 90 minutes, cancels the run. Only while the repo variable RELEASE_BUILDS is on; --trial runs without that switch, on the branch release-build/trial. It publishes nothing.\nLast line: what was fetched, or why not. Exit 0 the files are there, 3 nothing was sent (the switch), 1 GitHub did not build them and <folder> holds none, 128 and the signal's number after a stop.";
 pub const BRANCH_PREFIX: &str = "release-build/";
 pub const TRIAL_BRANCH: &str = "release-build/trial";
 pub const WORKFLOW: &str = "release-build.yml";
 const FILES: &str = "release-files";
+const FILES_LINUX: &str = "release-files-linux";
+const FILES_WINDOWS: &str = "release-files-windows";
 const APP_SYMBOLS: &str = "app-symbols";
 pub const SWITCH: &str = "RELEASE_BUILDS";
 pub const CLOUD_MARKER: &str = ".release-cloud";
@@ -65,7 +67,7 @@ impl Drop for CloudMark {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Cut,
     Trial,
@@ -81,24 +83,28 @@ impl Purpose {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Order {
     pub version: String,
     pub checkout: PathBuf,
     pub folder: PathBuf,
     pub purpose: Purpose,
+    pub others: bool,
 }
 
 impl Order {
-    fn parse(args: &[String]) -> Result<Self, Error> {
+    pub fn parse(args: &[String]) -> Result<Self, Error> {
         let usage = || Error::Usage(format!("usage: prw-dev run release-build {ARGS}"));
         let mut version = None;
         let mut folder = None;
         let mut purpose = Purpose::Cut;
+        let mut others = false;
         let mut rest = args.iter();
         while let Some(arg) = rest.next() {
             match arg.as_str() {
                 "--out" => folder = Some(PathBuf::from(rest.next().ok_or_else(usage)?)),
                 "--trial" => purpose = Purpose::Trial,
+                "--others" => others = true,
                 word if word.starts_with('-') || version.is_some() => return Err(usage()),
                 word => version = Some(word.to_string()),
             }
@@ -108,6 +114,7 @@ impl Order {
             checkout: PathBuf::from("."),
             folder: folder.ok_or_else(usage)?,
             purpose,
+            others,
         })
     }
 }
@@ -172,10 +179,15 @@ fn switched_off(w: &mut dyn ReleaseWorld) -> Option<String> {
 fn built(w: &mut dyn ReleaseWorld, order: &Order) -> Result<String, Error> {
     let until = w.cloud().now() + LIMIT_MINUTES * 60;
     let sha = w.cloud().head()?;
+    let inputs = if order.others {
+        json!({ "version": order.version, "others": true })
+    } else {
+        json!({ "version": order.version })
+    };
     let build = BranchRun {
         workflow: WORKFLOW,
         branch: &order.purpose.branch(),
-        start: Start::Dispatched(json!({ "version": order.version })),
+        start: Start::Dispatched(inputs),
         speaker: "",
     };
     build.with_run(w, &sha, |w, run| {
@@ -245,7 +257,14 @@ fn fetched(w: &mut dyn ReleaseWorld, run: &str, order: &Order) -> Result<usize, 
     Symbols::drop_folder(&part)?;
     let files = w
         .fetch(run, FILES, &part)
-        .and_then(|()| checked(&part, &order.version))
+        .and_then(|()| {
+            if order.others {
+                w.fetch(run, FILES_LINUX, &part)?;
+                w.fetch(run, FILES_WINDOWS, &part)?;
+            }
+            Ok(())
+        })
+        .and_then(|()| checked(&part, &order.version, order.others))
         .and_then(|()| moved(&part, &order.folder));
     let dropped = Symbols::drop_folder(&part);
     let files = files?;
@@ -253,8 +272,12 @@ fn fetched(w: &mut dyn ReleaseWorld, run: &str, order: &Order) -> Result<usize, 
     Ok(files)
 }
 
-fn checked(folder: &Path, version: &str) -> Result<(), Error> {
-    let names = expected_assets(version);
+fn checked(folder: &Path, version: &str, others: bool) -> Result<(), Error> {
+    let names = if others {
+        expected_assets(version)
+    } else {
+        macos_assets(version)
+    };
     for name in &names {
         match fs::metadata(folder.join(name)) {
             Ok(file) if file.len() > 0 => {}
@@ -322,6 +345,12 @@ impl ReleaseWorld for Real {
     }
 }
 
+pub fn run_order(tools: &Path, order: &Order) -> Outcome {
+    let cloud = BranchCloud::of(tools, &order.checkout);
+    let state = DevHome::of(tools).join("state");
+    release_build(&mut Real { cloud, state }, order)
+}
+
 pub fn main(tools: &Path, args: &[String]) -> i32 {
     let order = match Order::parse(args) {
         Ok(order) => order,
@@ -331,9 +360,7 @@ pub fn main(tools: &Path, args: &[String]) -> i32 {
         }
     };
     Signals::trap();
-    let cloud = BranchCloud::of(tools, &order.checkout);
-    let state = DevHome::of(tools).join("state");
-    let outcome = release_build(&mut Real { cloud, state }, &order);
+    let outcome = run_order(tools, &order);
     if let Err(err) = writeln!(std::io::stdout(), "{}", outcome.line()) {
         if err.kind() != std::io::ErrorKind::BrokenPipe {
             eprintln!("releasebuild: stdout write failed: {err}");

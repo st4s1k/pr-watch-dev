@@ -27,25 +27,50 @@ const MADE: [&str; 6] = [
     "pr-watch-v1.2.3",
     "ticket-workflow-v1.2.3",
 ];
+const MADE_LINUX: [&str; 4] = [
+    "PR-Watch-v1.2.3-linux-x86_64.tar.gz",
+    "PR-Watch-Plus-v1.2.3-linux-x86_64.tar.gz",
+    "pr-watch-v1.2.3-linux-x86_64",
+    "ticket-workflow-v1.2.3-linux-x86_64",
+];
+const MADE_WINDOWS: [&str; 4] = [
+    "PR-Watch-v1.2.3-windows-x86_64.zip",
+    "PR-Watch-Plus-v1.2.3-windows-x86_64.zip",
+    "pr-watch-v1.2.3-windows-x86_64.exe",
+    "ticket-workflow-v1.2.3-windows-x86_64.exe",
+];
 const SYMBOLS: [&str; 2] = [
     "pr-watch-v1.2.3.dSYM.zip",
     "ticket-workflow-v1.2.3.dSYM.zip",
 ];
 
-fn release_files() -> Vec<(String, String)> {
-    let scratch = temp_dir("sums");
+fn hashed_files(tag: &str, names: &[&str]) -> Vec<(String, String)> {
+    let scratch = temp_dir(tag);
     let mut files = Vec::new();
-    for name in MADE {
+    for name in names {
         let text = format!("built {name}");
         fs::write(scratch.join(name), &text).unwrap();
         let sum = DocsPictures::sha256_file(&scratch.join(name)).unwrap();
-        files.push((name.to_string(), text));
+        files.push(((*name).to_string(), text));
         files.push((format!("{name}.sha256"), format!("{sum}  {name}\n")));
     }
+    files
+}
+
+fn release_files() -> Vec<(String, String)> {
+    let mut files = hashed_files("sums", &MADE);
     for name in SYMBOLS {
         files.push((name.to_string(), "symbols".to_string()));
     }
     files
+}
+
+fn linux_release_files() -> Vec<(String, String)> {
+    hashed_files("sums-linux", &MADE_LINUX)
+}
+
+fn windows_release_files() -> Vec<(String, String)> {
+    hashed_files("sums-windows", &MADE_WINDOWS)
 }
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -108,6 +133,9 @@ struct Made {
     looks: usize,
     stop_after: Option<usize>,
     files: Vec<(String, String)>,
+    linux_files: Vec<(String, String)>,
+    windows_files: Vec<(String, String)>,
+    others: bool,
     symbols: Table,
     checkout: PathBuf,
     out: PathBuf,
@@ -131,6 +159,9 @@ fn made(name: &str) -> Made {
         looks: 0,
         stop_after: None,
         files: release_files(),
+        linux_files: linux_release_files(),
+        windows_files: windows_release_files(),
+        others: false,
         symbols: Table::Whole,
         checkout: temp_dir(&format!("{name}-checkout")),
         out: temp_dir(name),
@@ -149,6 +180,7 @@ impl Made {
             checkout: self.checkout.clone(),
             folder: self.out.clone(),
             purpose,
+            others: self.others,
         };
         release_build(self, &order)
     }
@@ -185,13 +217,22 @@ impl Made {
     }
 
     fn change(&mut self, name: &str, text: Option<&str>) {
-        let at = self.files.iter().position(|(n, _)| n == name).unwrap();
-        match text {
-            Some(text) => self.files[at].1 = text.to_string(),
-            None => {
-                self.files.remove(at);
+        for list in [
+            &mut self.files,
+            &mut self.linux_files,
+            &mut self.windows_files,
+        ] {
+            if let Some(at) = list.iter().position(|(n, _)| n == name) {
+                match text {
+                    Some(text) => list[at].1 = text.to_string(),
+                    None => {
+                        list.remove(at);
+                    }
+                }
+                return;
             }
         }
+        panic!("file {name} not in release fixture");
     }
 }
 
@@ -298,8 +339,13 @@ impl ReleaseWorld for Made {
         if artifact == "app-symbols" {
             return self.fetch_symbols(folder);
         }
+        let source = match artifact {
+            "release-files-linux" => &self.linux_files,
+            "release-files-windows" => &self.windows_files,
+            _ => &self.files,
+        };
         fs::create_dir_all(folder).unwrap();
-        for (name, text) in &self.files {
+        for (name, text) in source {
             fs::write(folder.join(name), text).unwrap();
         }
         Ok(())
@@ -706,4 +752,68 @@ fn cloud_release_cut_holds_and_drops_marker_while_trial_and_switched_off_skip_it
     assert_eq!(w.run(Purpose::Trial).exit_code(), 0);
     assert!(!w.marker_active_during_wait);
     assert!(!state.join(CLOUD_MARKER).exists());
+}
+
+#[test]
+fn order_parse_handles_others_flag_alongside_trial() {
+    let to_args = |words: &[&str]| words.iter().map(|w| (*w).to_string()).collect::<Vec<_>>();
+    let plain = Order::parse(&to_args(&["v1.2.3", "--out", "/tmp/out"])).unwrap();
+    assert_eq!(plain.version, "v1.2.3");
+    assert_eq!(plain.folder, PathBuf::from("/tmp/out"));
+    assert_eq!(plain.purpose, Purpose::Cut);
+    assert!(!plain.others);
+
+    let cross = Order::parse(&to_args(&[
+        "v1.2.3", "--out", "/tmp/out", "--others", "--trial",
+    ]))
+    .unwrap();
+    assert_eq!(cross.purpose, Purpose::Trial);
+    assert!(cross.others);
+}
+
+#[test]
+fn others_dispatches_cross_os_fetches_all_three_artifacts_and_verifies_sums() {
+    let mut w = made("others-ok");
+    w.others = true;
+    let outcome = w.run(Purpose::Cut);
+    assert_eq!(outcome.exit_code(), 0, "{outcome:?}");
+    assert_eq!(
+        w.calls,
+        [
+            "push a1b2c3d4e5f6a7b8 release-build/cut",
+            r#"dispatch release-build/cut {"others":true,"version":"v1.2.3"}"#,
+            "fetch 901 release-files",
+            "fetch 901 release-files-linux",
+            "fetch 901 release-files-windows",
+            "fetch 901 app-symbols",
+            "drop release-build/cut",
+        ]
+    );
+    assert_eq!(names_in(&w.out).len(), 30);
+
+    for (name, text, why) in [
+        (
+            "PR-Watch-Plus-v1.2.3-linux-x86_64.tar.gz",
+            None,
+            "is missing",
+        ),
+        (
+            "pr-watch-v1.2.3-windows-x86_64.exe.sha256",
+            None,
+            "is missing",
+        ),
+        ("ticket-workflow-v1.2.3-linux-x86_64", Some(""), "is empty"),
+        (
+            "PR-Watch-v1.2.3-windows-x86_64.zip",
+            Some("corrupt-zip"),
+            "has not the hash",
+        ),
+    ] {
+        let mut bad = made("others-bad");
+        bad.others = true;
+        bad.change(name, text);
+        let line = bad.fails();
+        assert!(line.contains(&format!("{name} {why}")), "{line}");
+        assert!(line.contains(RUN), "{line}");
+    }
 }

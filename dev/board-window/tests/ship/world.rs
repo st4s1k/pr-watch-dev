@@ -567,9 +567,10 @@ fn release_cut_skips_cargo_slot_when_built_on_github_and_holds_it_otherwise() {
 
     let slot = Cargo::slots_in(&cargo)[0].clone();
     let seen = dir.join("seen.txt");
-    let script = repo.join("bin/release.sh");
+    let prw_dev = prw_dev::program::Program::of(&tools);
+    fs::create_dir_all(prw_dev.parent().unwrap()).unwrap();
     fs::write(
-        &script,
+        &prw_dev,
         format!(
             "#!/bin/sh\n\
              if [ -d \"{}\" ]; then locked=yes; else locked=no; fi\n\
@@ -579,7 +580,7 @@ fn release_cut_skips_cargo_slot_when_built_on_github_and_holds_it_otherwise() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&prw_dev, fs::Permissions::from_mode(0o755)).unwrap();
 
     let git = |args: &[&str]| {
         let out = Command::new("git")
@@ -599,8 +600,9 @@ fn release_cut_skips_cargo_slot_when_built_on_github_and_holds_it_otherwise() {
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
     git(&["init", "-q"]);
-    git(&["add", "bin/release.sh"]);
-    git(&["commit", "-q", "-m", "release script"]);
+    fs::write(repo.join("README.md"), "repo\n").unwrap();
+    git(&["add", "README.md"]);
+    git(&["commit", "-q", "-m", "initial commit"]);
     let sha = git(&["rev-parse", "HEAD"]);
 
     let mut w = Real::on(

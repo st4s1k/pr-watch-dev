@@ -122,8 +122,8 @@ impl Real {
                 .branch
                 .run(&rel, &["branch", "-q", "--set-upstream-to=origin/main"], "");
         }
-        let mut script = Command::new(rel.join("bin/release.sh"));
-        script.args(args);
+        let mut script = Command::new(Program::of(&self.q.tools));
+        script.args(["run", "release-cut"]).args(args);
         script
             .current_dir(&rel)
             .stdin(Stdio::null())
