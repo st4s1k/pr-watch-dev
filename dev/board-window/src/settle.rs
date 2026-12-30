@@ -5,7 +5,6 @@ use crate::topics;
 use crate::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fmt::Write as _;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -236,15 +235,19 @@ pub fn handover(s: &Settle) -> String {
         )
     };
     for p in &s.points {
-        let _ = writeln!(text, "- {p}");
+        text.push_str("- ");
+        text.push_str(p);
+        text.push('\n');
     }
     if !s.carried.trim().is_empty() {
-        let _ = if s.from.is_empty() {
-            writeln!(text, "\nThe maintainer's message, answer it first:")
+        if s.from.is_empty() {
+            text.push_str("\nThe maintainer's message, answer it first:\n");
         } else {
-            writeln!(text, "\nNo new message. The waiting topic {0} opens now (~/.pr-watch-dev/topics/{0}.md). Its message, answer it first:", s.from)
-        };
-        let _ = writeln!(text, "{}", s.carried);
+            let header = format!("\nNo new message. The waiting topic {0} opens now (~/.pr-watch-dev/topics/{0}.md). Its message, answer it first:\n", s.from);
+            text.push_str(&header);
+        }
+        text.push_str(&s.carried);
+        text.push('\n');
     }
     text
 }
@@ -278,13 +281,13 @@ fn table_text(tools: &Path, s: &Settle) -> Option<String> {
         text.push('\n');
     }
     for l in rows {
-        let _ = writeln!(
-            text,
-            "| {} | {} | {} |",
+        let row = format!(
+            "| {} | {} | {} |\n",
             cell(&l.rule),
             cell(&l.by),
             cell(&l.mistake)
         );
+        text.push_str(&row);
     }
     Some(text)
 }
@@ -330,7 +333,11 @@ fn flag_owner() -> String {
 pub fn clear_started(tools: &Path) {
     let flag = DevHome::of(tools).join(FLAG);
     if !dock_owned(&flag) {
-        let _ = fs::remove_file(&flag);
+        if let Err(err) = fs::remove_file(&flag) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("settle: could not remove {}: {err}", flag.display());
+            }
+        }
     }
 }
 
@@ -391,7 +398,9 @@ fn log(tools: &Path, session: &str, what: &str) {
         .create(true)
         .open(DevHome::of(tools).join(LOG))
     {
-        let _ = file.write_all(line.as_bytes());
+        if let Err(err) = file.write_all(line.as_bytes()) {
+            eprintln!("settle: could not append to {LOG}: {err}");
+        }
     }
 }
 
@@ -453,7 +462,9 @@ pub fn main(args: &[String]) -> i32 {
         },
         (Some("stop"), Some(tools)) => {
             let mut input = String::new();
-            let _ = std::io::stdin().read_to_string(&mut input);
+            if let Err(err) = std::io::stdin().read_to_string(&mut input) {
+                eprintln!("settle: could not read stdin: {err}");
+            }
             let hook = serde_json::from_str(&input).unwrap_or(Value::Null);
             if let Some(word) = stop(tools, &hook) {
                 println!("{word}");

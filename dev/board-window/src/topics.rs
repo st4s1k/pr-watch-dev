@@ -663,7 +663,14 @@ fn start(tools: &Path) -> Option<()> {
     let out = crate::devchat::DevChat::context_output(agy, "SessionStart", &text);
     println!("{out}");
     if dev_chat {
-        let _ = fs::remove_file(&handover_file);
+        if let Err(err) = fs::remove_file(&handover_file) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "topics: could not remove {}: {err}",
+                    handover_file.display()
+                );
+            }
+        }
         if source == "clear" {
             crate::settle::clear_started(tools);
         }
@@ -673,7 +680,7 @@ fn start(tools: &Path) -> Option<()> {
 
 pub fn main(args: &[String]) -> i32 {
     if let (Some("start"), Some(tools)) = (args.first().map(String::as_str), args.get(1)) {
-        let _ = start(Path::new(tools));
+        start(Path::new(tools));
     } else if let (Some("list"), Some(tools)) = (args.first().map(String::as_str), args.get(1)) {
         println!(
             "{}",

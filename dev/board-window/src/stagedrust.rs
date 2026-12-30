@@ -39,7 +39,11 @@ impl StagedRust {
         let made = Process::temp_dir("prw-fmt");
         let dir = std::fs::canonicalize(&made).unwrap_or(made);
         let clean = self.formatted_in(&dir, &staged);
-        let _ = std::fs::remove_dir_all(&dir);
+        if let Err(err) = std::fs::remove_dir_all(&dir) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("stagedrust: could not remove {}: {err}", dir.display());
+            }
+        }
         clean
     }
 
@@ -103,12 +107,16 @@ impl StagedRust {
         };
         let feeder = child.stdin.take().map(|mut input| {
             std::thread::spawn(move || {
-                let _ = input.write_all(&ids);
+                if let Err(err) = input.write_all(&ids) {
+                    eprintln!("stagedrust: could not write git cat-file stdin: {err}");
+                }
             })
         });
         let read = child.wait_with_output();
         if let Some(feeder) = feeder {
-            let _ = feeder.join();
+            if feeder.join().is_err() {
+                eprintln!("stagedrust: git cat-file feeder thread panicked");
+            }
         }
         let Ok(read) = read else {
             return Vec::new();
@@ -143,7 +151,9 @@ impl StagedRust {
         for config in ["rustfmt.toml", ".rustfmt.toml"] {
             let found = self.root.join(config);
             if found.is_file() {
-                let _ = std::fs::copy(&found, dir.join(config));
+                if let Err(err) = std::fs::copy(&found, dir.join(config)) {
+                    eprintln!("stagedrust: could not copy {config}: {err}");
+                }
             }
         }
         let files: Vec<PathBuf> = staged

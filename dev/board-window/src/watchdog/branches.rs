@@ -340,7 +340,9 @@ impl BranchHygieneWorld for RealBranchHygiene {
     }
 
     fn remote_branches(&self) -> Vec<BranchInfo> {
-        let _ = git_out(&self.repo, &["fetch", "-q", "--prune", "origin"]);
+        if git_out(&self.repo, &["fetch", "-q", "--prune", "origin"]).is_none() {
+            eprintln!("branches: could not fetch origin");
+        }
         let Some(listed) = git_out(&self.repo, &["ls-remote", "--heads", "origin"]) else {
             return Vec::new();
         };

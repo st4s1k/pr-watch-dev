@@ -29,13 +29,21 @@ pub fn tick(tools: &Path, now: i64) {
     if end.is_none() {
         if g.spend_until == "time" {
             if let Some(at) = g.spend_at.filter(|at| now >= *at) {
-                let _ = GateSet::run(tools, &[json!({"spend_end": at}).to_string()], false);
+                if let Err(err) =
+                    GateSet::run(tools, &[json!({"spend_end": at}).to_string()], false)
+                {
+                    eprintln!("spend: could not record spend_end: {err}");
+                }
                 end = Some(at);
             }
         } else {
             let lane = until_lane(&g.spend_until);
             if SPEND_LANES.contains(&lane) && lane_empty(tools, lane) {
-                let _ = GateSet::run(tools, &[json!({"spend_end": now}).to_string()], false);
+                if let Err(err) =
+                    GateSet::run(tools, &[json!({"spend_end": now}).to_string()], false)
+                {
+                    eprintln!("spend: could not record spend_end: {err}");
+                }
                 return;
             }
         }
@@ -49,7 +57,9 @@ pub fn tick(tools: &Path, now: i64) {
                 "spend_end": null,
             })
             .to_string();
-            let _ = GateSet::run(tools, &[clear], false);
+            if let Err(err) = GateSet::run(tools, &[clear], false) {
+                eprintln!("spend: could not clear spend: {err}");
+            }
             say(
                 tools,
                 &format!("Spend now ended, the gate is back at {} %", tenth(g.points)),

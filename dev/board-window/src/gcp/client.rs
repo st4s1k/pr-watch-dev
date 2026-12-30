@@ -125,8 +125,8 @@ fn form_encode(raw: &str) -> String {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
             out.push(byte as char);
         } else {
-            use std::fmt::Write as _;
-            let _ = write!(out, "%{byte:02X}");
+            let encoded = format!("%{byte:02X}");
+            out.push_str(&encoded);
         }
     }
     out

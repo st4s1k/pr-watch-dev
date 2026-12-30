@@ -51,7 +51,9 @@ pub fn main() -> i32 {
     let (code, relaunch) = app::run(tools);
     drop(lock);
     if let Some(exe) = relaunch {
-        let _ = crate::selfwatch::SelfWatch::spawn_detached(&exe, &["tray"]);
+        if !crate::selfwatch::SelfWatch::spawn_detached(&exe, &["tray"]) {
+            eprintln!("tray: could not relaunch");
+        }
     }
     code
 }

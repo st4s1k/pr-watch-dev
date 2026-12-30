@@ -201,8 +201,13 @@ impl SshTransport for SystemSsh {
         fs::create_dir_all(&paths.dir)?;
         set_mode(&paths.dir, 0o700)?;
         if !paths.private_key.is_file() || !paths.public_key.is_file() {
-            let _ = fs::remove_file(&paths.private_key);
-            let _ = fs::remove_file(&paths.public_key);
+            for key in [&paths.private_key, &paths.public_key] {
+                if let Err(err) = fs::remove_file(key) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("gcp-ssh: could not remove {}: {err}", key.display());
+                    }
+                }
+            }
             let out = Command::new(SSH_KEYGEN_BIN)
                 .args([
                     "-t",

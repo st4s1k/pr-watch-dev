@@ -71,24 +71,22 @@ impl<'a> RealSeed<'a> {
         text.starts_with("rustc ").then_some(text)
     }
 
+    #[cfg(target_os = "macos")]
     pub fn clone_apfs(from: &Path, to: &Path) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            Command::new("/bin/cp")
-                .args(["-c", "-R", "-p"])
-                .arg(from)
-                .arg(to)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (from, to);
-            false
-        }
+        Command::new("/bin/cp")
+            .args(["-c", "-R", "-p"])
+            .arg(from)
+            .arg(to)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn clone_apfs(_from: &Path, _to: &Path) -> bool {
+        false
     }
 }
 
@@ -120,7 +118,7 @@ pub struct WarmSeed;
 
 impl WarmSeed {
     pub fn say_through(say: impl Fn(&str) + Send + Sync + 'static) {
-        let _ = SAY.set(Box::new(say));
+        SAY.get_or_init(|| Box::new(say));
     }
 
     pub fn seed_cmd(cmd: &Command) {
@@ -317,11 +315,16 @@ impl WarmSeed {
                 .is_some_and(|n| n.starts_with(&prefix))
             {
                 let path = entry.path();
-                let _ = if path.is_dir() {
+                let removed = if path.is_dir() {
                     fs::remove_dir_all(&path)
                 } else {
                     fs::remove_file(&path)
                 };
+                if let Err(err) = removed {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("warmseed: could not remove {}: {err}", path.display());
+                    }
+                }
             }
         }
     }
@@ -385,19 +388,40 @@ impl WarmSeed {
             return false;
         };
         let temp = parent.join(format!("{name}{SEEDING}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&temp);
+        if let Err(err) = fs::remove_dir_all(&temp) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("warmseed: could not remove {}: {err}", temp.display());
+            }
+        }
         let started = Instant::now();
         if !w.clone_dir(&picked.candidate.target, &temp) {
-            let _ = fs::remove_dir_all(&temp);
+            if let Err(err) = fs::remove_dir_all(&temp) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("warmseed: could not remove {}: {err}", temp.display());
+                }
+            }
             return false;
         }
-        let _ = fs::remove_file(temp.join(STAMP));
-        let _ = fs::remove_file(temp.join(CARGO_LOCK));
+        for path in [temp.join(STAMP), temp.join(CARGO_LOCK)] {
+            if let Err(err) = fs::remove_file(&path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("warmseed: could not remove {}: {err}", path.display());
+                }
+            }
+        }
         if target.exists() {
-            let _ = fs::remove_dir_all(target);
+            if let Err(err) = fs::remove_dir_all(target) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("warmseed: could not remove {}: {err}", target.display());
+                }
+            }
         }
         if fs::rename(&temp, target).is_err() {
-            let _ = fs::remove_dir_all(&temp);
+            if let Err(err) = fs::remove_dir_all(&temp) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("warmseed: could not remove {}: {err}", temp.display());
+                }
+            }
             return false;
         }
         let secs = started.elapsed().as_secs();

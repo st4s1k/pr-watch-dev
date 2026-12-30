@@ -19,7 +19,6 @@ use crate::ship::short;
 use crate::stagedrust::StagedRust;
 use crate::Error;
 use std::cell::Cell;
-use std::fmt::Write as _;
 use std::io::Read;
 use std::os::unix::fs::symlink;
 use std::os::unix::process::{parent_id, CommandExt};
@@ -45,7 +44,8 @@ impl GitHooks {
             kept.pop();
         }
         kept.iter().fold(String::new(), |mut out, l| {
-            let _ = writeln!(out, "{l}");
+            out.push_str(l);
+            out.push('\n');
             out
         })
     }
@@ -177,7 +177,11 @@ impl GitHooks {
         if now == sent {
             return Ok(());
         }
-        let _ = std::fs::remove_dir_all(lock);
+        if let Err(err) = std::fs::remove_dir_all(lock) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("githooks: could not remove {}: {err}", lock.display());
+            }
+        }
         if now.is_empty() {
             return Err(Error::Refused(
                 "origin's main could not be read after this push waited: nothing pushed. Push again, or with prw-dev run hand-push."
@@ -220,7 +224,11 @@ impl GitHooks {
             },
             ahead: false,
         };
-        let _ = lock.parent().map(std::fs::create_dir_all);
+        if let Some(parent) = lock.parent() {
+            if let Err(err) = std::fs::create_dir_all(parent) {
+                eprintln!("githooks: could not create {}: {err}", parent.display());
+            }
+        }
         let main_now = || {
             git_out(&["ls-remote", remote, "refs/heads/main"])
                 .and_then(|out| out.split_whitespace().next().map(str::to_string))
@@ -419,9 +427,13 @@ impl GitHooks {
                     }
                     if !head.is_empty() {
                         if let Some(dir) = mark.parent() {
-                            let _ = std::fs::create_dir_all(dir);
+                            if let Err(err) = std::fs::create_dir_all(dir) {
+                                eprintln!("githooks: could not create {}: {err}", dir.display());
+                            }
                         }
-                        let _ = std::fs::write(&mark, &head);
+                        if let Err(err) = std::fs::write(&mark, &head) {
+                            eprintln!("githooks: could not write {}: {err}", mark.display());
+                        }
                     }
                 }
                 Ok(out) => {
@@ -458,7 +470,9 @@ impl GitHooks {
             ("post-merge", _) => Self::post_merge(),
             ("pre-push", remote) => {
                 let mut stdin = String::new();
-                let _ = std::io::stdin().read_to_string(&mut stdin);
+                if let Err(err) = std::io::stdin().read_to_string(&mut stdin) {
+                    eprintln!("githooks: could not read stdin: {err}");
+                }
                 Self::pre_push(remote.map_or("origin", String::as_str), &stdin)
             }
             _ => {
@@ -692,7 +706,11 @@ fn link(program: &Path, at: &Path) -> Result<bool, Error> {
     if std::fs::read_link(at).is_ok_and(|t| t == program) {
         return Ok(false);
     }
-    let _ = std::fs::remove_file(at);
+    if let Err(err) = std::fs::remove_file(at) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("githooks: could not remove {}: {err}", at.display());
+        }
+    }
     symlink(program, at).at(at.display().to_string())?;
     Ok(true)
 }

@@ -6,7 +6,6 @@ use reqwest::blocking::{Client, RequestBuilder, Response};
 use reqwest::header::HeaderMap;
 use reqwest::Method;
 use serde_json::Value;
-use std::fmt::Write;
 use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
@@ -402,7 +401,8 @@ fn encode_query(text: &str) -> String {
                 out.push(char::from(byte));
             }
             other => {
-                let _ = write!(out, "%{other:02X}");
+                let encoded = format!("%{other:02X}");
+                out.push_str(&encoded);
             }
         }
     }

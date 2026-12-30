@@ -87,7 +87,9 @@ pub fn main(args: &[String]) -> i32 {
     let said = match (args.first().map(String::as_str), tools) {
         (Some("take"), Some(tools)) => {
             let mut message = String::new();
-            let _ = std::io::stdin().read_to_string(&mut message);
+            if let Err(err) = std::io::stdin().read_to_string(&mut message) {
+                eprintln!("workertab: could not read stdin: {err}");
+            }
             take(tools, &message)
         }
         (Some("next"), Some(tools)) => next(tools, args.get(2).map_or("", String::as_str)),

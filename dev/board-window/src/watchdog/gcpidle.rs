@@ -160,7 +160,9 @@ impl GcpIdleWorld for RealGcpIdle {
     }
 
     fn save_state(&self, state: &GcpVmState) {
-        let _ = state.save(&self.state_dir);
+        if let Err(err) = state.save(&self.state_dir) {
+            eprintln!("gcpidle: could not save state: {err}");
+        }
     }
 
     fn stopped_all(&self) -> bool {
