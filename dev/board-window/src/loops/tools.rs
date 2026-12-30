@@ -57,8 +57,7 @@ pub trait ToolsWorld: PassWorld {
         false
     }
     fn first_lifted(&mut self) -> Option<Pick>;
-    fn picture_ready(&mut self, pick: &Pick) -> bool {
-        let _ = pick;
+    fn picture_ready(&mut self, _pick: &Pick) -> bool {
         true
     }
     fn unread_line(&mut self) -> String;

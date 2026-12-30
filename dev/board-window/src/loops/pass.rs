@@ -191,11 +191,15 @@ impl Pass {
 
     pub fn set_idle(&mut self, on: bool) {
         let mark = self.idle_mark();
-        let _ = if on {
-            fs::write(mark, "")
-        } else {
-            fs::remove_file(mark)
-        };
+        if on {
+            if let Err(err) = fs::write(&mark, "") {
+                eprintln!("pass: could not write {}: {err}", mark.display());
+            }
+        } else if let Err(err) = fs::remove_file(&mark) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("pass: could not remove {}: {err}", mark.display());
+            }
+        }
     }
 
     pub fn pause_mark(&mut self) -> String {
@@ -283,7 +287,9 @@ impl Pass {
                 s.tools = prev.tools;
             }
         }
-        let _ = s.write(&path);
+        if let Err(err) = s.write(&path) {
+            eprintln!("pass: could not write standing {}: {err}", path.display());
+        }
         standing::set_process_env(&path);
         self.standing_path = Some(path);
     }
@@ -295,7 +301,9 @@ impl Pass {
         let now = standing::now_seconds();
         let worker = Standing::worker_for(self.name(), self.waits.ship.lane.worker);
         let first = Standing::new(self.name(), &worker, Stage::Idle, now);
-        let _ = Standing::update(&path, Some(first), now, f);
+        if let Err(err) = Standing::update(&path, Some(first), now, f) {
+            eprintln!("pass: could not update standing {}: {err}", path.display());
+        }
     }
 
     pub fn standing_stage(&mut self, stage: Stage, item: &str) {

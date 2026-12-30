@@ -94,7 +94,11 @@ impl How {
             said = trouble;
             std::thread::sleep(Duration::from_secs(self.again));
         };
-        let _ = fs::remove_dir_all(&dir);
+        if let Err(err) = fs::remove_dir_all(&dir) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("shipbeside: could not remove {}: {err}", dir.display());
+            }
+        }
         answer
     }
 

@@ -106,7 +106,9 @@ impl ToolsWorld for Real {
     fn part_path(&mut self, item: &str, n: u32) -> String {
         let path = PartFiles::new(&self.tools(), LANE, item).path(n);
         if let Some(dir) = path.parent() {
-            let _ = fs::create_dir_all(dir);
+            if let Err(err) = fs::create_dir_all(dir) {
+                eprintln!("toolsworld: could not create {}: {err}", dir.display());
+            }
         }
         path.display().to_string()
     }

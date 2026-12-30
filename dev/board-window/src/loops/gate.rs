@@ -43,7 +43,11 @@ struct Turn(PathBuf);
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if let Err(err) = fs::remove_dir_all(&self.0) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("gate: could not remove {}: {err}", self.0.display());
+            }
+        }
     }
 }
 
@@ -130,7 +134,10 @@ impl GateAsk {
             Some(claim) => claims.insert(lane.to_string(), json!(claim)),
             None => claims.remove(lane),
         };
-        let _ = files::put_unique(&state.join(CLAIMS), &Value::Object(claims).to_string());
+        if let Err(err) = files::put_unique(&state.join(CLAIMS), &Value::Object(claims).to_string())
+        {
+            eprintln!("gate: could not write {CLAIMS}: {err}");
+        }
         ok
     }
 
@@ -200,7 +207,11 @@ impl GateAsk {
             word
         };
         if Gate::read(Some(&Value::Object(Self::record(state, "gate.json")))).mode == Mode::Whole {
-            let _ = fs::remove_file(state.join("gate-held.json"));
+            if let Err(err) = fs::remove_file(state.join("gate-held.json")) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("gate: could not remove gate-held.json: {err}");
+                }
+            }
             return settle(Some(String::new()), None);
         }
         let _turn = Self::turn(state, w);
@@ -249,7 +260,9 @@ impl GateAsk {
             .create(true)
             .open(DevHome::of(tools).join("state/queue.log"))
         {
-            let _ = writeln!(log, "{why}");
+            if let Err(err) = writeln!(log, "{why}") {
+                eprintln!("gate: could not append to queue.log: {err}");
+            }
         }
     }
 
@@ -324,7 +337,7 @@ impl GateAsk {
         let picked = Self::room_on(state, lane, &mut once, pools);
         if picked.is_some_and(|s| s != Step::Subscription) && pools.contains(&Step::Subscription) {
             again(once.w);
-            let _ = Self::room_on(state, lane, &mut once, &[Step::Subscription]);
+            Self::room_on(state, lane, &mut once, &[Step::Subscription]);
         }
         picked
     }

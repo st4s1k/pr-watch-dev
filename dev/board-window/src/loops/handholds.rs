@@ -47,7 +47,9 @@ impl HandHolds {
     }
 
     pub fn put(state: &Path, id: &str, folder: &str) -> bool {
-        let _ = std::fs::create_dir_all(state);
+        if let Err(err) = std::fs::create_dir_all(state) {
+            eprintln!("handholds: could not create {}: {err}", state.display());
+        }
         let hold = json!({ "folder": folder, "at": Self::now() });
         update_record(&Self::file(state), |record| {
             record.insert(id.to_string(), hold);
@@ -57,9 +59,11 @@ impl HandHolds {
 
     pub fn drop(state: &Path, id: &str) {
         if Self::file(state).exists() {
-            let _ = update_record(&Self::file(state), |record| {
+            if let Err(err) = update_record(&Self::file(state), |record| {
                 record.remove(id);
-            });
+            }) {
+                eprintln!("handholds: could not drop {id}: {err}");
+            }
         }
     }
 }

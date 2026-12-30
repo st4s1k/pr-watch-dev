@@ -124,7 +124,11 @@ impl History {
             .iter()
             .filter(|p| !listed.contains(*p))
         {
-            let _ = fs::remove_file(q.pairs.root.join(file));
+            if let Err(err) = fs::remove_file(q.pairs.root.join(file)) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("queue: could not remove {file}: {err}");
+                }
+            }
         }
         q.retarget(&[name], None, &format!("waits for {title} done"))
     }

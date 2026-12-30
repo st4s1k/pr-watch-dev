@@ -38,7 +38,9 @@ impl Outside {
             Self::send(&[pid], libc::SIGKILL);
         }
         Self::send(&below, libc::SIGKILL);
-        let _ = session.wait();
+        if let Err(err) = session.wait() {
+            eprintln!("session: could not wait for ended session: {err}");
+        }
     }
 
     pub fn line(&self, label: &str, pid: u32) -> String {

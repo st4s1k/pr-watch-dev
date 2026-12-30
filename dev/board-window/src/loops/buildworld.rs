@@ -450,7 +450,10 @@ impl BuildQueue for Real {
     }
 
     fn part_path(&self, item: &str, n: u32) -> String {
-        let _ = fs::create_dir_all(self.ship.borrow().state("items"));
+        let dir = self.ship.borrow().state("items");
+        if let Err(err) = fs::create_dir_all(&dir) {
+            eprintln!("buildworld: could not create {}: {err}", dir.display());
+        }
         self.part_files(item).path(n).display().to_string()
     }
 
@@ -617,7 +620,10 @@ impl BuildShip for Real {
         let log = DevHome::of(&tools)
             .join("sessions")
             .join(format!("recheck-{}.log", crate::ship::short(sha)));
-        let _ = fs::create_dir_all(DevHome::of(&tools).join("sessions"));
+        let sessions = DevHome::of(&tools).join("sessions");
+        if let Err(err) = fs::create_dir_all(&sessions) {
+            eprintln!("buildworld: could not create {}: {err}", sessions.display());
+        }
         let _slot = self.ship.borrow().take_slot(
             &Cargo::slots_in(&Cargo::home())[0],
             "recheck of the item's tests",
@@ -639,11 +645,15 @@ impl BuildShip for Real {
 
     fn mark_bugs(&self, n: usize) {
         let mark = self.ship.borrow().state(".queue-bugs-wait");
-        let _ = if n > 0 {
-            files::put_unique(&mark, &format!("{n}\n")).is_ok()
-        } else {
-            fs::remove_file(mark).is_ok()
-        };
+        if n > 0 {
+            if let Err(err) = files::put_unique(&mark, &format!("{n}\n")) {
+                eprintln!("buildworld: could not write {}: {err}", mark.display());
+            }
+        } else if let Err(err) = fs::remove_file(&mark) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("buildworld: could not remove {}: {err}", mark.display());
+            }
+        }
     }
 }
 

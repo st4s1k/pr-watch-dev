@@ -29,7 +29,13 @@ impl HoldWake {
         let (tell, heard) = sync_channel(1);
         let on_event = move |event: notify::Result<Event>| {
             if Self::stirs(&event) {
-                let _ = tell.try_send(());
+                match tell.try_send(()) {
+                    Ok(())
+                    | Err(
+                        std::sync::mpsc::TrySendError::Full(())
+                        | std::sync::mpsc::TrySendError::Disconnected(()),
+                    ) => {}
+                }
             }
         };
         let watcher: Option<Box<dyn Watcher + Send>> = if poll {

@@ -46,7 +46,9 @@ impl LaneStart<'_> {
     pub fn plan_path(&self, slug: &str) -> String {
         let ship = self.0;
         let plans = ship.state("plans");
-        let _ = fs::create_dir_all(&plans);
+        if let Err(err) = fs::create_dir_all(&plans) {
+            eprintln!("starts: could not create {}: {err}", plans.display());
+        }
         plans
             .join(format!("{}-{slug}.md", ship.lane.folder))
             .display()
@@ -55,12 +57,18 @@ impl LaneStart<'_> {
 
     pub fn plan_file(&self, slug: &str) -> String {
         let file = self.plan_path(slug);
-        let _ = fs::remove_file(&file);
+        if let Err(err) = fs::remove_file(&file) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("starts: could not remove {file}: {err}");
+            }
+        }
         file
     }
 
     pub fn write(&self, path: &str, text: &str) {
-        let _ = fs::write(path, text);
+        if let Err(err) = fs::write(path, text) {
+            eprintln!("starts: could not write {path}: {err}");
+        }
     }
 
     pub fn touched(&self, from: &str, to: &str, paths: &[String]) -> Option<Vec<String>> {

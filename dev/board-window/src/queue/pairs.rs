@@ -85,7 +85,11 @@ impl Pairs {
             return Ok(wrote);
         }
         if let Err(source) = fs::remove_file(self.root.join(from)) {
-            let _ = fs::remove_file(self.root.join(&wrote));
+            if let Err(err) = fs::remove_file(self.root.join(&wrote)) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("queue: could not clean up {wrote}: {err}");
+                }
+            }
             return Err(Error::IoAt {
                 at: format!("{from}: not moved"),
                 source,
@@ -104,7 +108,11 @@ impl Pairs {
             |item| Pairs::files_of(rel, &item),
         );
         for file in files {
-            let _ = fs::remove_file(self.root.join(file));
+            if let Err(err) = fs::remove_file(self.root.join(&file)) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("queue: could not remove {file}: {err}");
+                }
+            }
         }
     }
 
@@ -188,7 +196,11 @@ impl Pairs {
                     };
                     json["lane"] = Value::String(lane.to_string());
                     if let Ok(fixed) = check(&json.to_string(), &rel, lane) {
-                        let _ = Pairs::write_whole(&self.root.join(&rel), &Pairs::to_json(&fixed));
+                        if let Err(err) =
+                            Pairs::write_whole(&self.root.join(&rel), &Pairs::to_json(&fixed))
+                        {
+                            eprintln!("queue: could not update {rel}: {err}");
+                        }
                     }
                 }
             }

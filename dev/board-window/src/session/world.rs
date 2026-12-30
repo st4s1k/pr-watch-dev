@@ -107,7 +107,12 @@ impl Real {
     pub fn restart_held(&self, lane: &str) -> bool {
         let state = self.state();
         if !self.tmux.is_empty() {
-            let _ = std::fs::remove_file(state.join(format!(".restart-{}", self.tmux)));
+            let path = state.join(format!(".restart-{}", self.tmux));
+            if let Err(err) = std::fs::remove_file(&path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("session: could not remove {}: {err}", path.display());
+                }
+            }
         }
         Holds::shown(&state)
             .stopped
@@ -257,7 +262,9 @@ impl Real {
 
     fn append(path: &str, text: &str) {
         if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = file.write_all(text.as_bytes());
+            if let Err(err) = file.write_all(text.as_bytes()) {
+                eprintln!("session: could not append to {path}: {err}");
+            }
         }
     }
 
@@ -497,11 +504,17 @@ impl SessionState for Real {
     }
 
     fn login_write(&self, text: &str) {
-        let _ = fs::write(self.state().join("login-failed"), text);
+        if let Err(err) = fs::write(self.state().join("login-failed"), text) {
+            eprintln!("session: could not write login-failed: {err}");
+        }
     }
 
     fn login_clear(&self) {
-        let _ = fs::remove_file(self.state().join("login-failed"));
+        if let Err(err) = fs::remove_file(self.state().join("login-failed")) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("session: could not remove login-failed: {err}");
+            }
+        }
     }
 
     fn say(&self, line: &str) {
@@ -518,7 +531,9 @@ impl SessionState for Real {
     }
 
     fn write(&self, path: &str, text: &str) {
-        let _ = fs::write(path, text);
+        if let Err(err) = fs::write(path, text) {
+            eprintln!("session: could not write {path}: {err}");
+        }
     }
 
     fn read(&self, path: &str) -> String {
@@ -582,7 +597,9 @@ impl SessionConfig for Real {
 
     fn started(&self, answer: &str) {
         if !self.started.is_empty() {
-            let _ = fs::write(&self.started, format!("{answer}\n"));
+            if let Err(err) = fs::write(&self.started, format!("{answer}\n")) {
+                eprintln!("session: could not write {}: {err}", self.started);
+            }
         }
     }
 
@@ -838,7 +855,9 @@ impl Sessions for Real {
         let mut exit_code = None;
         match started {
             Ok(mut claude) => {
-                let _ = fs::write(&pid, format!("{}\n", claude.id()));
+                if let Err(err) = fs::write(&pid, format!("{}\n", claude.id())) {
+                    eprintln!("session: could not write {pid}: {err}");
+                }
                 let peak = (label == "build").then(RamPeak::start);
                 let kept = claude.stderr.take().map(|stderr| {
                     let (to, secrets) = (PathBuf::from(&err), secrets.clone());
@@ -848,23 +867,39 @@ impl Sessions for Real {
                     Ok(code) => exit_code = code,
                     Err(outside) => {
                         Outside::end(&mut claude);
-                        let _ = live.kill();
-                        let _ = live.wait();
+                        if let Err(err) = live.kill() {
+                            eprintln!("session: could not kill live helper: {err}");
+                        }
+                        if let Err(err) = live.wait() {
+                            eprintln!("session: could not reap live helper: {err}");
+                        }
                         self.say(&outside.line(label, claude.id()));
-                        let _ = fs::remove_file(&pid);
+                        if let Err(err) = fs::remove_file(&pid) {
+                            if err.kind() != std::io::ErrorKind::NotFound {
+                                eprintln!("session: could not remove {pid}: {err}");
+                            }
+                        }
                         std::process::exit(outside.code());
                     }
                 }
                 ram = peak.map_or(0, RamPeak::finish);
                 if let Some(kept) = kept {
-                    let _ = kept.join();
+                    if kept.join().is_err() {
+                        eprintln!("session: stderr redaction thread panicked");
+                    }
                 }
             }
             Err(why) => Self::append(&err, &format!("{bin}: {why}\n")),
         }
         Signals::release();
-        let _ = live.wait();
-        let _ = fs::remove_file(&pid);
+        if let Err(err) = live.wait() {
+            eprintln!("session: could not wait for live helper: {err}");
+        }
+        if let Err(err) = fs::remove_file(&pid) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("session: could not remove {pid}: {err}");
+            }
+        }
         let lane = if self.ship.lane.env.is_empty() {
             "queue"
         } else {
@@ -874,7 +909,9 @@ impl Sessions for Real {
         if !left.is_empty() {
             self.say(&left);
         }
-        let _ = TestSweep::run(self.tools(), &[self.dir.display().to_string()]);
+        if let Err(err) = TestSweep::run(self.tools(), &[self.dir.display().to_string()]) {
+            eprintln!("session: test-sweep failed: {err}");
+        }
         ClaudeRun { ram, exit_code }
     }
 
@@ -915,13 +952,21 @@ impl Sessions for Real {
             PathBuf::from(reuse)
         };
         let agents = dir.join(".agents");
-        let _ = fs::create_dir_all(&agents);
+        if let Err(err) = fs::create_dir_all(&agents) {
+            eprintln!("session: could not create {}: {err}", agents.display());
+        }
         let dir_str = dir.display().to_string();
-        let _ = fs::write(
+        if let Err(err) = fs::write(
             agents.join("hooks.json"),
             Texts::agy_guard_hooks(&self.tools().display().to_string(), &dir_str),
-        );
-        let _ = fs::remove_file(dir.join(GIVEN_FILE));
+        ) {
+            eprintln!("session: could not write hooks.json: {err}");
+        }
+        if let Err(err) = fs::remove_file(dir.join(GIVEN_FILE)) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("session: could not remove {GIVEN_FILE}: {err}");
+            }
+        }
         let task_path = dir.join(TASK_FILE);
         #[cfg(unix)]
         {
@@ -933,13 +978,20 @@ impl Sessions for Real {
                 .mode(0o600)
                 .open(&task_path)
             {
-                let _ = file.write_all(task.as_bytes());
-                let _ = fs::set_permissions(&task_path, fs::Permissions::from_mode(0o600));
+                if let Err(err) = file.write_all(task.as_bytes()) {
+                    eprintln!("session: could not write {}: {err}", task_path.display());
+                }
+                if let Err(err) = fs::set_permissions(&task_path, fs::Permissions::from_mode(0o600))
+                {
+                    eprintln!("session: could not chmod {}: {err}", task_path.display());
+                }
             }
         }
         #[cfg(not(unix))]
         {
-            let _ = fs::write(&task_path, task);
+            if let Err(err) = fs::write(&task_path, task) {
+                eprintln!("session: could not write {}: {err}", task_path.display());
+            }
         }
         dir_str
     }
@@ -950,7 +1002,11 @@ impl Sessions for Real {
 
     fn agy_guard_drop(&self, dir: &str) {
         if !dir.is_empty() {
-            let _ = fs::remove_dir_all(dir);
+            if let Err(err) = fs::remove_dir_all(dir) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("session: could not remove {dir}: {err}");
+                }
+            }
         }
     }
 

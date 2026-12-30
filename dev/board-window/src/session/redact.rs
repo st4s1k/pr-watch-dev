@@ -24,7 +24,10 @@ impl Redact {
         let mut raw = Vec::new();
         while lines.read_until(b'\n', &mut raw).is_ok_and(|read| read > 0) {
             let text = String::from_utf8_lossy(&raw).into_owned();
-            let _ = file.write_all(Self::line(&text, &refs).as_bytes());
+            if let Err(err) = file.write_all(Self::line(&text, &refs).as_bytes()) {
+                eprintln!("redact: could not write redacted line: {err}");
+                break;
+            }
             raw.clear();
         }
     }

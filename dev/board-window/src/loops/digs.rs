@@ -12,7 +12,6 @@ use crate::topics::{self, state_word, DigClass, DigDecision};
 use crate::Error;
 use jiff::Zoned;
 pub use prw_dev_reader::loops::digs::{in_order, rank, read_in_order, Dig, DIG};
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -91,13 +90,17 @@ pub fn append_fallback_note(path: &Path, reason: &str) {
     text.push_str("\n## Auto-settle fallback\n- ");
     text.push_str(reason.trim());
     text.push('\n');
-    let _ = fs::write(path, text);
+    if let Err(err) = fs::write(path, text) {
+        eprintln!("digs: could not write {}: {err}", path.display());
+    }
 }
 
 fn append_away_note(tools: &Path, topic: &str, id: &str, summary: &str) {
     let path = DevHome::of(tools).join("topics/away.md");
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        if let Err(err) = fs::create_dir_all(parent) {
+            eprintln!("digs: could not create {}: {err}", parent.display());
+        }
     }
     let mut text = fs::read_to_string(&path).unwrap_or_else(|_| "# away\n\n".to_string());
     if !text.is_empty() && !text.ends_with('\n') {
@@ -109,8 +112,11 @@ fn append_away_note(tools: &Path, topic: &str, id: &str, summary: &str) {
     } else {
         summary.trim()
     };
-    let _ = writeln!(text, "- {stamp} Went with {pick} (topic {topic} -> {id})");
-    let _ = fs::write(&path, text);
+    let entry = format!("- {stamp} Went with {pick} (topic {topic} -> {id})\n");
+    text.push_str(&entry);
+    if let Err(err) = fs::write(&path, text) {
+        eprintln!("digs: could not write {}: {err}", path.display());
+    }
 }
 
 pub fn apply_settled_topic(
@@ -123,9 +129,13 @@ pub fn apply_settled_topic(
 ) {
     let path = DevHome::of(tools).join(format!("topics/{topic}.md"));
     if tracks {
-        let _ = topics::add_track(&path, id);
-    } else {
-        let _ = fs::remove_file(&path);
+        if let Err(err) = topics::add_track(&path, id) {
+            eprintln!("digs: could not add track to {}: {err}", path.display());
+        }
+    } else if let Err(err) = fs::remove_file(&path) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("digs: could not remove {}: {err}", path.display());
+        }
     }
     if away {
         append_away_note(tools, topic, id, summary);

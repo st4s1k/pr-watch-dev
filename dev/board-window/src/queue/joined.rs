@@ -76,8 +76,14 @@ impl Joined {
     pub fn close(state: &Path, title: &str) -> Option<String> {
         let close = || {
             Self::of(state, title).or_else(|| {
-                let _ = fs::create_dir_all(state.join("landing"));
-                let _ = fs::write(Self::landing(state, title), std::process::id().to_string());
+                let dir = state.join("landing");
+                if let Err(err) = fs::create_dir_all(&dir) {
+                    eprintln!("queue: could not create {}: {err}", dir.display());
+                }
+                let path = Self::landing(state, title);
+                if let Err(err) = fs::write(&path, std::process::id().to_string()) {
+                    eprintln!("queue: could not write {}: {err}", path.display());
+                }
                 None
             })
         };
@@ -86,7 +92,12 @@ impl Joined {
     }
 
     pub fn open(state: &Path, title: &str) {
-        let _ = fs::remove_file(Self::landing(state, title));
+        let path = Self::landing(state, title);
+        if let Err(err) = fs::remove_file(&path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("queue: could not remove {}: {err}", path.display());
+            }
+        }
     }
 
     pub fn closed(state: &Path, title: &str) -> bool {
@@ -97,6 +108,11 @@ impl Joined {
     }
 
     pub fn drop(state: &Path, title: &str) {
-        let _ = fs::remove_file(Self::path(state, title));
+        let path = Self::path(state, title);
+        if let Err(err) = fs::remove_file(&path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("queue: could not remove {}: {err}", path.display());
+            }
+        }
     }
 }

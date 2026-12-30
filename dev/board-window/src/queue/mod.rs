@@ -439,9 +439,13 @@ impl Queue {
         })?;
         self.moved(lane, &title, from, to, why);
         if to == "done" || to == "parked" {
-            let _ = fs::remove_file(
-                DevHome::of(&self.tools).join(format!("state/plans/{lane}-{}.md", slug_of(&title))),
-            );
+            let plan =
+                DevHome::of(&self.tools).join(format!("state/plans/{lane}-{}.md", slug_of(&title)));
+            if let Err(err) = fs::remove_file(&plan) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("queue: could not remove {}: {err}", plan.display());
+                }
+            }
         }
         if from == "parked" && to != "parked" {
             self.remove_delete_topic(name);
@@ -450,7 +454,12 @@ impl Queue {
     }
 
     fn remove_delete_topic(&self, name: &str) {
-        let _ = fs::remove_file(DevHome::of(&self.tools).join(format!("topics/delete-{name}.md")));
+        let path = DevHome::of(&self.tools).join(format!("topics/delete-{name}.md"));
+        if let Err(err) = fs::remove_file(&path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("queue: could not remove {}: {err}", path.display());
+            }
+        }
     }
 
     pub fn parked_session_pids(

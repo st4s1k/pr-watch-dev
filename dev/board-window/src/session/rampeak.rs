@@ -74,7 +74,9 @@ impl RamPeak {
 
     pub fn finish(self) -> u64 {
         self.over.store(true, Ordering::Relaxed);
-        let _ = self.sampler.join();
+        if self.sampler.join().is_err() {
+            eprintln!("rampeak: sampler thread panicked");
+        }
         if let Some(used) = Self::used_bytes() {
             self.peak.fetch_max(used, Ordering::Relaxed);
         }

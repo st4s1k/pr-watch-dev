@@ -238,7 +238,9 @@ impl ToolsTree {
                 .create(true)
                 .append(true)
                 .open(self.ship.borrow().state("queue.log"));
-            let _ = log.map(|mut log| log.write_all(said.as_bytes()));
+            if let Err(err) = log.and_then(|mut log| log.write_all(said.as_bytes())) {
+                eprintln!("toolstree: could not append to queue.log: {err}");
+            }
         }
     }
 
@@ -317,10 +319,18 @@ impl ToolsTree {
             if !link.is_symlink() {
                 return;
             }
-            let _ = fs::remove_file(&link);
+            if let Err(err) = fs::remove_file(&link) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("toolstree: could not remove {}: {err}", link.display());
+                }
+            }
         }
-        let _ = fs::create_dir_all(&work);
-        let _ = std::os::unix::fs::symlink(&app, &link);
+        if let Err(err) = fs::create_dir_all(&work) {
+            eprintln!("toolstree: could not create {}: {err}", work.display());
+        }
+        if let Err(err) = std::os::unix::fs::symlink(&app, &link) {
+            eprintln!("toolstree: could not symlink {}: {err}", link.display());
+        }
     }
 
     fn tree_at(&self, branch: &str, start: &str) -> bool {
@@ -330,7 +340,11 @@ impl ToolsTree {
             return false;
         }
         self.ensure_app_link();
-        let _ = tree.parent().map(fs::create_dir_all);
+        if let Some(parent) = tree.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("toolstree: could not create {}: {err}", parent.display());
+            }
+        }
         let place = tree.display().to_string();
         self.logged(
             &repo,
@@ -395,7 +409,11 @@ impl ToolsTree {
         let path = tree.display().to_string();
         self.git(&repo, &["worktree", "unlock", &path]);
         if tree.is_dir() && !self.ok(&repo, &["worktree", "remove", "--force", &path]) {
-            let _ = fs::remove_dir_all(&tree);
+            if let Err(err) = fs::remove_dir_all(&tree) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("toolstree: could not remove {}: {err}", tree.display());
+                }
+            }
         }
         self.git(&repo, &["worktree", "prune"]);
         if !branch.is_empty() {

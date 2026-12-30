@@ -142,13 +142,15 @@ impl Worker {
             unsaved_said: false,
         };
         if let Some((file, _)) = &worker.claims {
-            let _ = update_record(file, |record| {
+            if let Err(err) = update_record(file, |record| {
                 record.retain(|who, list| {
                     who.parse::<u32>().map_or(true, |n| {
                         n <= count || Self::worker_has_flight(file, n, list)
                     })
                 });
-            });
+            }) {
+                eprintln!("workers: could not prune {}: {err}", file.display());
+            }
         }
         worker.note();
         worker
@@ -169,15 +171,19 @@ impl Worker {
 
     fn note(&self) {
         if let Some((file, me)) = &self.claims {
-            let _ = update_record(file, |record| {
+            if let Err(err) = update_record(file, |record| {
                 drop(record.insert(me.clone(), json!(self.held(&self.building))));
-            });
+            }) {
+                eprintln!("workers: could not update {}: {err}", file.display());
+            }
         }
     }
 
     pub fn leave(&self) {
         if let Some((file, me)) = &self.claims {
-            let _ = update_record(file, |record| drop(record.remove(me.as_str())));
+            if let Err(err) = update_record(file, |record| drop(record.remove(me.as_str()))) {
+                eprintln!("workers: could not leave {}: {err}", file.display());
+            }
         }
     }
 

@@ -54,15 +54,30 @@ impl PartFiles {
     }
 
     pub fn remove(&self, n: u32) {
-        let _ = fs::remove_file(self.path(n));
-        let _ = fs::remove_file(self.plain());
+        for path in [self.path(n), self.plain()] {
+            if let Err(err) = fs::remove_file(&path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("partfiles: could not remove {}: {err}", path.display());
+                }
+            }
+        }
     }
 
     pub fn drop(&self, n: u32) {
-        let _ = fs::remove_file(self.path(n));
-        let stale = fs::read_to_string(self.plain()).is_ok_and(|text| Parts::hand(&text) > n);
+        let path = self.path(n);
+        if let Err(err) = fs::remove_file(&path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("partfiles: could not remove {}: {err}", path.display());
+            }
+        }
+        let plain = self.plain();
+        let stale = fs::read_to_string(&plain).is_ok_and(|text| Parts::hand(&text) > n);
         if stale {
-            let _ = fs::remove_file(self.plain());
+            if let Err(err) = fs::remove_file(&plain) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("partfiles: could not remove {}: {err}", plain.display());
+                }
+            }
         }
     }
 
@@ -74,7 +89,14 @@ impl PartFiles {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
             if name.starts_with(&head) && name.ends_with(tail) {
-                let _ = fs::remove_file(entry.path());
+                if let Err(err) = fs::remove_file(entry.path()) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!(
+                            "partfiles: could not remove {}: {err}",
+                            entry.path().display()
+                        );
+                    }
+                }
             }
         }
     }

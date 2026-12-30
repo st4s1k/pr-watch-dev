@@ -86,7 +86,9 @@ impl LaneQueue<'_> {
         );
         let agent = (ship.draw)(ship, id, &brief);
         if agent {
-            let _ = Waits::put(&state, id, Wait { agent, ..wait });
+            if let Err(err) = Waits::put(&state, id, Wait { agent, ..wait }) {
+                eprintln!("lanequeue: could not update wait for {id}: {err}");
+            }
         }
         let tail = if agent {
             "the mockup agent draws it again"
@@ -108,14 +110,16 @@ impl LaneQueue<'_> {
             .filter(|(_, w)| w.agent && !drawn(w, &ship.home))
         {
             if Waits::end_file(&state, id).is_file() {
-                let _ = Waits::put(
+                if let Err(err) = Waits::put(
                     &state,
                     id,
                     Wait {
                         agent: false,
                         ..wait.clone()
                     },
-                );
+                ) {
+                    eprintln!("lanequeue: could not update wait for {id}: {err}");
+                }
                 ship.q.say(&format!(
                     "{}: the mockup agent ended and {} is still missing",
                     wait.title,
@@ -270,7 +274,11 @@ impl LaneQueue<'_> {
                 }
             }
         }
-        let _ = files::put_unique(file, &serde_json::to_string(&names).unwrap_or_default());
+        if let Err(err) =
+            files::put_unique(file, &serde_json::to_string(&names).unwrap_or_default())
+        {
+            eprintln!("lanequeue: could not write {}: {err}", file.display());
+        }
         Some((seen, names))
     }
 

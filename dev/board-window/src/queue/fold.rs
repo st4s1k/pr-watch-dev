@@ -5,7 +5,6 @@ use crate::reader::items::{dots_off, Item};
 use crate::reader::parts::{join_parts, lines_of, list_line, need_of, split_parts};
 use crate::Error;
 use std::collections::HashSet;
-use std::fmt::Write as _;
 
 pub struct Fold;
 
@@ -33,7 +32,8 @@ impl Fold {
         text.lines()
             .filter(|l| !(l.starts_with("Built in ") && l.contains(" parts")))
             .fold(String::new(), |mut out, l| {
-                let _ = writeln!(out, "{l}");
+                out.push_str(l);
+                out.push('\n');
                 out
             })
     }

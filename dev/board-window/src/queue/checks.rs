@@ -1,5 +1,4 @@
 use regex::Regex;
-use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 pub(crate) static TAG: LazyLock<&'static Regex> =
@@ -220,13 +219,14 @@ impl Checks {
                     out.push(ch);
                 }
                 _ if ch != ' ' && UNPRINTABLE.is_match(ch.encode_utf8(&mut [0; 4])) => {
-                    let _ = if c < 0x100 {
-                        write!(out, "\\x{c:02x}")
+                    let escaped = if c < 0x100 {
+                        format!("\\x{c:02x}")
                     } else if c < 0x10000 {
-                        write!(out, "\\u{c:04x}")
+                        format!("\\u{c:04x}")
                     } else {
-                        write!(out, "\\U{c:08x}")
+                        format!("\\U{c:08x}")
                     };
+                    out.push_str(&escaped);
                 }
                 _ => out.push(ch),
             }

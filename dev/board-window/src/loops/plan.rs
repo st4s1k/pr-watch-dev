@@ -38,8 +38,7 @@ pub trait Build: Plans {
     fn review_file(&mut self) -> String;
     fn review_task(&mut self, file: &str, sha: &str) -> String;
     fn review_on(&mut self, size: &str) -> String;
-    fn cloud_task(&mut self, plan: &str) -> Option<CloudTask> {
-        let _ = plan;
+    fn cloud_task(&mut self, _plan: &str) -> Option<CloudTask> {
         None
     }
     fn planned(&self, size: &str, multi_part: bool) -> bool {

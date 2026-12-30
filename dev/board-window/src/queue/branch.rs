@@ -40,8 +40,12 @@ impl Branch {
         let (tx, rx) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
             let mut text = String::new();
-            let _ = from.read_to_string(&mut text);
-            let _ = tx.send(text);
+            if let Err(err) = from.read_to_string(&mut text) {
+                eprintln!("queue: could not read git output: {err}");
+            }
+            if let Err(err) = tx.send(text) {
+                eprintln!("queue: could not deliver git output: {err}");
+            }
         });
         rx
     }
@@ -153,7 +157,9 @@ impl Branch {
             Err(e) => return Ran::failed(format!("{}: {e}", self.bin.display())),
         };
         if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(input.as_bytes());
+            if let Err(err) = stdin.write_all(input.as_bytes()) {
+                eprintln!("queue: could not write git stdin: {err}");
+            }
         }
         let (out, err) = (
             child.stdout.take().map(Branch::drain),
@@ -164,8 +170,12 @@ impl Branch {
             match child.try_wait() {
                 Ok(Some(s)) => break Some(s.code().unwrap_or(1)),
                 Ok(None) if began.elapsed() > self.timeout => {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    if let Err(err) = child.kill() {
+                        eprintln!("queue: could not kill timed-out git: {err}");
+                    }
+                    if let Err(err) = child.wait() {
+                        eprintln!("queue: could not reap timed-out git: {err}");
+                    }
                     self.say(&format!("queue git timed out: {}", args.join(" ")));
                     break None;
                 }
@@ -293,7 +303,10 @@ impl Branch {
         } else if !local && !self.make_branch() {
             return false;
         }
-        let _ = fs::create_dir_all(self.root.parent().unwrap_or(&self.root));
+        let parent = self.root.parent().unwrap_or(&self.root);
+        if let Err(err) = fs::create_dir_all(parent) {
+            eprintln!("queue: could not create {}: {err}", parent.display());
+        }
         let left = format!(
             "queue.before is left from an earlier set-up at {}",
             aside.display()
@@ -319,7 +332,11 @@ impl Branch {
             if added.ok() {
                 match Branch::copy_dir(&aside, &self.root) {
                     Ok(()) => {
-                        let _ = fs::remove_dir_all(&aside);
+                        if let Err(err) = fs::remove_dir_all(&aside) {
+                            if err.kind() != std::io::ErrorKind::NotFound {
+                                eprintln!("queue: could not remove {}: {err}", aside.display());
+                            }
+                        }
                     }
                     Err(e) => self.say(&format!(
                         "could not copy queue.before into the queue folder ({e}): its items stay at {}",
@@ -327,8 +344,14 @@ impl Branch {
                     )),
                 }
             } else {
-                let _ = fs::remove_dir_all(&self.root);
-                let _ = fs::rename(&aside, &self.root);
+                if let Err(err) = fs::remove_dir_all(&self.root) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("queue: could not remove {}: {err}", self.root.display());
+                    }
+                }
+                if let Err(err) = fs::rename(&aside, &self.root) {
+                    eprintln!("queue: could not restore {}: {err}", self.root.display());
+                }
             }
         }
         if !added.ok() {
