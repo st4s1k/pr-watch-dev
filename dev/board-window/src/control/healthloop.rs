@@ -52,11 +52,17 @@ impl HealthLoop<'_> {
     }
 
     fn check(&self) {
-        let _ = self
+        if let Err(err) = self
             .command()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .status();
+            .status()
+        {
+            files::say(
+                self.tools,
+                &format!("health: health-check failed to start: {err}"),
+            );
+        }
     }
 
     pub fn lanes_run(listed: Result<Vec<String>, crate::Error>) -> Option<bool> {
@@ -104,8 +110,14 @@ impl HealthLoop<'_> {
         let standing_path = DevHome::of(self.tools)
             .join("state")
             .join(Standing::worker_file("health"));
-        let _ = Standing::new("health", "health", Stage::Idle, standing::now_seconds())
-            .write(&standing_path);
+        if let Err(err) = Standing::new("health", "health", Stage::Idle, standing::now_seconds())
+            .write(&standing_path)
+        {
+            files::say(
+                self.tools,
+                &format!("health: could not write standing: {err}"),
+            );
+        }
         let _guard = standing::scope(standing_path.clone(), false);
         standing::set_process_env(&standing_path);
         let code = Pass::own_code();

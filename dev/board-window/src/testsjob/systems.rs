@@ -342,11 +342,16 @@ impl BrokenList {
     }
 
     pub fn write(&self, system: System, names: &[String]) {
-        let _ = fs::create_dir_all(&self.state);
+        if let Err(err) = fs::create_dir_all(&self.state) {
+            eprintln!("tests: could not create {}: {err}", self.state.display());
+        }
         let mut text = names.join("\n");
         if !text.is_empty() {
             text.push('\n');
         }
-        let _ = put_unique(&self.path(system), &text);
+        let path = self.path(system);
+        if let Err(err) = put_unique(&path, &text) {
+            eprintln!("tests: could not write {}: {err}", path.display());
+        }
     }
 }

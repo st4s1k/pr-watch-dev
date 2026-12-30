@@ -110,7 +110,9 @@ impl StopAll<'_> {
             .append(true)
             .open(self.w.state(name))
         {
-            let _ = writeln!(file, "{line}");
+            if let Err(err) = writeln!(file, "{line}") {
+                eprintln!("stop: could not append to {name}: {err}");
+            }
         }
     }
 
@@ -154,7 +156,9 @@ impl StopAll<'_> {
             ) {
                 match prev {
                     Some(bytes) => {
-                        let _ = std::fs::write(&mark, bytes);
+                        if let Err(err) = std::fs::write(&mark, bytes) {
+                            eprintln!("stop: could not restore {}: {err}", mark.display());
+                        }
                     }
                     None => w.remove(STOPPED),
                 }
@@ -291,7 +295,9 @@ impl StopAll<'_> {
         let mut job = files::object(&path);
         job.insert("state".into(), json!("off"));
         job.insert("at".into(), json!(at));
-        let _ = files::put_unique(&path, &files::pretty(&Value::Object(job)));
+        if let Err(err) = files::put_unique(&path, &files::pretty(&Value::Object(job))) {
+            eprintln!("stop: could not write {}: {err}", path.display());
+        }
     }
 
     fn end_all(&self) {

@@ -11,7 +11,6 @@ use crate::Error;
 use jiff::civil::Date;
 use lazy_regex::regex;
 use serde_json::Value;
-use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -344,7 +343,9 @@ impl<'a> ActionsClient<'a> {
     }
 
     fn delete_release_branch(&self) {
-        let _ = self.push_origin(&["--delete", RELEASE_BRANCH]);
+        if !self.push_origin(&["--delete", RELEASE_BRANCH]) {
+            eprintln!("tests: could not delete {RELEASE_BRANCH}");
+        }
     }
 
     fn runs_for(&self, commit: &str) -> Result<Vec<Value>, Error> {
@@ -387,7 +388,9 @@ impl<'a> ActionsClient<'a> {
         let began = Instant::now();
         loop {
             if stopped() {
-                let _ = self.api.cancel(run_id);
+                if let Err(err) = self.api.cancel(run_id) {
+                    eprintln!("tests: could not cancel run {run_id}: {err}");
+                }
                 return ActionsSuite::Stopped;
             }
             if let Ok(jobs) = self.api.jobs(run_id) {
@@ -396,7 +399,9 @@ impl<'a> ActionsClient<'a> {
                 }
             }
             if began.elapsed() >= self.wait_limit {
-                let _ = self.api.cancel(run_id);
+                if let Err(err) = self.api.cancel(run_id) {
+                    eprintln!("tests: could not cancel run {run_id}: {err}");
+                }
                 return ActionsSuite::Unavailable("github actions timed out".to_string());
             }
             std::thread::sleep(self.poll);
@@ -484,15 +489,21 @@ fn write_combined_log(log_path: &str, jobs: &[ActionsJob]) {
     }
     let path = Path::new(log_path);
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        if let Err(err) = fs::create_dir_all(parent) {
+            eprintln!("tests: could not create {}: {err}", parent.display());
+        }
     }
     let mut combined = String::new();
     for job in jobs {
-        let _ = writeln!(combined, "== {} ==", job.name);
+        combined.push_str("== ");
+        combined.push_str(&job.name);
+        combined.push_str(" ==\n");
         combined.push_str(&job.log);
         if !job.log.ends_with('\n') {
             combined.push('\n');
         }
     }
-    let _ = fs::write(path, combined);
+    if let Err(err) = fs::write(path, combined) {
+        eprintln!("tests: could not write {}: {err}", path.display());
+    }
 }

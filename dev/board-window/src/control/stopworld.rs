@@ -66,7 +66,11 @@ impl Ends for RealEnds<'_> {
             if let Some(pid) = pid.filter(|pid| Self::still_ours(&file, *pid)) {
                 left.push(pid);
             }
-            let _ = std::fs::remove_file(&file);
+            if let Err(err) = std::fs::remove_file(&file) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("stop: could not remove {}: {err}", file.display());
+                }
+            }
         }
         left
     }

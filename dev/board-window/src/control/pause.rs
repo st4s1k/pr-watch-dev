@@ -285,9 +285,11 @@ impl Pauses<'_> {
         } else {
             json!({"at": title, "why": why.trim()})
         };
-        let _ = update_record(&w.state(&LaneMark::file_name(lane)), |marks| {
+        if let Err(err) = update_record(&w.state(&LaneMark::file_name(lane)), |marks| {
             marks.insert("pause-here".into(), value);
-        });
+        }) {
+            eprintln!("pause: could not save pause-here for {lane}: {err}");
+        }
     }
 
     pub(crate) fn at(&self, lane: &str, title: &str, why: &str) -> Told {

@@ -24,7 +24,6 @@ pub use sessionhost::{
     attach_hint, mux, note_refusal, restart_detached, take_refused, EnvVar, ExecSpec, HostSessions,
     SessionHost,
 };
-use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 pub use stopworld::Ends;
@@ -96,7 +95,11 @@ impl World<'_> {
         self.state(name).exists()
     }
     pub(crate) fn remove(&self, name: &str) {
-        let _ = std::fs::remove_file(self.state(name));
+        if let Err(err) = std::fs::remove_file(self.state(name)) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("control: could not remove {name}: {err}");
+            }
+        }
     }
     pub(crate) fn touch(&self, name: &str) {
         if let Ok(file) = std::fs::OpenOptions::new()
@@ -104,7 +107,9 @@ impl World<'_> {
             .append(true)
             .open(self.state(name))
         {
-            let _ = file.set_modified(std::time::SystemTime::now());
+            if let Err(err) = file.set_modified(std::time::SystemTime::now()) {
+                eprintln!("control: could not update {name}: {err}");
+            }
         }
     }
     pub(crate) fn named(&self, start: &str) -> Vec<String> {
@@ -229,7 +234,9 @@ impl World<'_> {
             }
         }
         if matches!(name, "start" | "boot") {
-            let _ = crate::cmds::queuedir::run(tools, &["ensure".into()]);
+            if let Err(err) = crate::cmds::queuedir::run(tools, &["ensure".into()]) {
+                eprintln!("control: queuedir ensure failed: {err}");
+            }
         }
         Self::real_on(tools, &HostSessions::for_tools(tools), by, |w| w.run(args))
     }
@@ -255,7 +262,8 @@ pub use prw_dev_reader::control::{id_of, lane_named, tag_of};
 
 pub(crate) fn lines(said: &[String]) -> Told {
     Told::said(said.iter().fold(String::new(), |mut out, l| {
-        let _ = writeln!(out, "{l}");
+        out.push_str(l);
+        out.push('\n');
         out
     }))
 }

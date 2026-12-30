@@ -249,7 +249,9 @@ impl SessionHost for HostSessions {
     fn kill(&self, name: &str) {
         let pids = self.read_pids(name);
         if let Ok(id) = name.parse::<SessionId>() {
-            let _ = Client::new(&self.state).end(&id);
+            if let Err(err) = Client::new(&self.state).end(&id) {
+                eprintln!("sessionhost: could not end {name}: {err}");
+            }
         }
         if let Ok(id) = name.parse::<SessionId>() {
             self.launch().leave_launchd(&id);
@@ -281,8 +283,13 @@ impl SessionHost for HostSessions {
             }
             std::thread::sleep(Duration::from_millis(25));
         }
-        let _ = std::fs::remove_file(&meta);
-        let _ = std::fs::remove_file(&sock);
+        for path in [&meta, &sock] {
+            if let Err(err) = std::fs::remove_file(path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("sessionhost: could not remove {}: {err}", path.display());
+                }
+            }
+        }
     }
 
     fn list(&self) -> Vec<String> {
@@ -330,5 +337,7 @@ pub fn restart_detached_with(exe: &Path, tools: &Path, name: &str, command: &str
     for key in CLEAR_INHERITED {
         cmd.env_remove(key);
     }
-    let _ = cmd.spawn().inspect_err(note_refusal);
+    if let Err(err) = cmd.spawn() {
+        note_refusal(&err);
+    }
 }

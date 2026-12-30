@@ -61,7 +61,9 @@ impl BugWorld for Bugs<'_> {
             .create(true)
             .append(true)
             .open(self.0.state("flaky.log"));
-        let _ = log.and_then(|mut log| log.write_all(line.as_bytes()));
+        if let Err(err) = log.and_then(|mut log| log.write_all(line.as_bytes())) {
+            eprintln!("tests: could not append to flaky.log: {err}");
+        }
     }
 
     fn fixed_after(&mut self, test: &str, run: &str) -> Option<String> {

@@ -20,7 +20,9 @@ impl Starts<'_> {
         if !first.is_empty() && !crate::ship::valid_sha(first) {
             return Told::failed(2, format!("invalid sha: {first}"));
         }
-        let _ = std::fs::create_dir_all(self.w.dir());
+        if let Err(err) = std::fs::create_dir_all(self.w.dir()) {
+            eprintln!("start: could not create {}: {err}", self.w.dir().display());
+        }
         let note = self.w.there(STOPPED).then(|| self.start_again()).flatten();
         let mut told = self.start_all(first);
         if let Some(note) = note {
@@ -34,7 +36,9 @@ impl Starts<'_> {
         if self.w.there(STOPPED) {
             return lines(&["stopped by you: nothing started (Start starts it all)".to_string()]);
         }
-        let _ = std::fs::create_dir_all(self.w.dir());
+        if let Err(err) = std::fs::create_dir_all(self.w.dir()) {
+            eprintln!("start: could not create {}: {err}", self.w.dir().display());
+        }
         self.start_all("")
     }
 

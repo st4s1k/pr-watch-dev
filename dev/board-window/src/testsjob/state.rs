@@ -162,8 +162,14 @@ impl JobFile<'_> {
     }
 
     fn write(&self, value: &Value) {
-        let _ = self.path.parent().map(std::fs::create_dir_all);
-        let _ = put_unique(self.path, &pretty(value));
+        if let Some(parent) = self.path.parent() {
+            if let Err(err) = std::fs::create_dir_all(parent) {
+                eprintln!("tests: could not create {}: {err}", parent.display());
+            }
+        }
+        if let Err(err) = put_unique(self.path, &pretty(value)) {
+            eprintln!("tests: could not write {}: {err}", self.path.display());
+        }
     }
 
     pub fn write_step(&self, step: Step, tag: &str, detail: &str, now: &Zoned) {

@@ -24,7 +24,12 @@ impl Lock {
     }
 
     pub fn remove(q: &Queue, folder: &Path) {
-        let _ = fs::remove_file(Self::path(q, folder));
+        let path = Self::path(q, folder);
+        if let Err(err) = fs::remove_file(&path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("tests: could not remove {}: {err}", path.display());
+            }
+        }
     }
 
     fn path(q: &Queue, folder: &Path) -> PathBuf {

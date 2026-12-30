@@ -26,7 +26,11 @@ impl Yielding {
         every: Duration,
         append: bool,
     ) -> Ran {
-        let _ = log.parent().map(fs::create_dir_all);
+        if let Some(parent) = log.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("tests: could not create {}: {err}", parent.display());
+            }
+        }
         let opened = fs::OpenOptions::new()
             .create(true)
             .write(true)
@@ -56,7 +60,9 @@ impl Yielding {
             .try_clone()
             .and_then(|stdout| run.stdout(stdout).spawn());
         let Ok(mut child) = spawned else {
-            let _ = writeln!(out, "{program}: did not start");
+            if let Err(err) = writeln!(out, "{program}: did not start") {
+                eprintln!("tests: could not write {}: {err}", log.display());
+            }
             return Ran::Done {
                 status: 127,
                 lines: Self::lines_of(log),

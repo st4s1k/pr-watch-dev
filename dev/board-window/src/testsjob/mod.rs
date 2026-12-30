@@ -134,7 +134,9 @@ impl TestsJob {
             return Err(Error::Refused("a full suite run is already running".into()));
         }
         let stamp = format!("{}\n", now.strftime("%Y-%m-%dT%H:%M:%S"));
-        let _ = std::fs::create_dir_all(&state);
+        if let Err(err) = std::fs::create_dir_all(&state) {
+            eprintln!("tests: could not create {}: {err}", state.display());
+        }
         files::put_unique(&state.join(MANUAL_TRIGGER), &stamp)
             .map_err(|err| Error::Failed(format!("tests: could not save run request: {err}")))
     }
@@ -145,7 +147,13 @@ impl TestsJob {
             let command = LoopSessions::tests_command(&tools.display().to_string());
             host.start(TESTS, &command);
             if !host.has(TESTS) {
-                let _ = std::fs::remove_file(DevHome::of(tools).join("state").join(MANUAL_TRIGGER));
+                if let Err(err) =
+                    std::fs::remove_file(DevHome::of(tools).join("state").join(MANUAL_TRIGGER))
+                {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("tests: could not remove {MANUAL_TRIGGER}: {err}");
+                    }
+                }
                 return Err(Error::Failed(
                     "session host did not start the tests job".into(),
                 ));
@@ -453,7 +461,7 @@ impl TestsJob {
             w.say("tests: cannot run full suite: no main commit");
             return;
         }
-        let _ = Self::release_suite(w, &sha);
+        Self::release_suite(w, &sha);
         if !tag.is_empty() {
             w.scanned(&tag);
             Self::scan(w, &tag);

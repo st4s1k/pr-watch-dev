@@ -109,7 +109,9 @@ impl Real {
     }
 
     fn set_mark(&self, name: &str, text: &str) {
-        let _ = fs::write(self.ship.state(name), format!("{text}\n"));
+        if let Err(err) = fs::write(self.ship.state(name), format!("{text}\n")) {
+            eprintln!("tests: could not write {name}: {err}");
+        }
     }
 
     fn swept(&mut self, sweep: Result<String, Error>) {
@@ -371,11 +373,17 @@ impl TestsWorld for Real {
 
     fn run(&mut self, names: &[String], jobs: u32, log: &str) -> Ran {
         let (tools, test, home) = (self.ship.q.tools.clone(), self.test(), self.cargo.clone());
-        let _ = Path::new(log).parent().map(fs::create_dir_all);
+        if let Some(parent) = Path::new(log).parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("tests: could not create {}: {err}", parent.display());
+            }
+        }
         let cargo = home.join("bin/cargo");
         if !cargo.exists() {
             let line = format!("{}: not found", cargo.display());
-            let _ = fs::write(log, format!("{line}\n"));
+            if let Err(err) = fs::write(log, format!("{line}\n")) {
+                eprintln!("tests: could not write {log}: {err}");
+            }
             return Ran::Done {
                 status: 127,
                 lines: vec![line],
@@ -389,7 +397,9 @@ impl TestsWorld for Real {
         if whole {
             self.swept(TargetSweep::used(&tools, &self.cargo, &test));
         }
-        let _ = TestSweep::run(&tools, &[test.display().to_string()]);
+        if let Err(err) = TestSweep::run(&tools, &[test.display().to_string()]) {
+            eprintln!("tests: test-sweep failed: {err}");
+        }
         ran
     }
 
@@ -447,7 +457,11 @@ impl TestsWorld for Real {
     }
 
     fn clear_manual_request(&mut self) {
-        let _ = fs::remove_file(self.ship.state(MANUAL_TRIGGER));
+        if let Err(err) = fs::remove_file(self.ship.state(MANUAL_TRIGGER)) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("tests: could not remove {MANUAL_TRIGGER}: {err}");
+            }
+        }
     }
 }
 
@@ -482,10 +496,12 @@ impl SonarWorld for Real {
     }
 
     fn save_seen(&mut self, seen: &Seen) {
-        let _ = put_unique(
+        if let Err(err) = put_unique(
             &self.ship.state(SEEN),
             &pretty(&json!({ "keys": seen.keys, "commit": seen.commit, "at": seen.at })),
-        );
+        ) {
+            eprintln!("tests: could not write {SEEN}: {err}");
+        }
     }
 
     fn scan(&mut self) -> Scan {

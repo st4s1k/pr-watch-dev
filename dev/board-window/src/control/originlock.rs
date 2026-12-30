@@ -148,10 +148,16 @@ impl Origin {
     fn save(&self, s: Option<&LockFile>) {
         match s.and_then(|s| serde_json::to_string(s).ok()) {
             Some(text) => {
-                let _ = files::put_unique(&self.state_file(), &format!("{text}\n"));
+                if let Err(err) = files::put_unique(&self.state_file(), &format!("{text}\n")) {
+                    eprintln!("originlock: could not save lock state: {err}");
+                }
             }
             None => {
-                let _ = std::fs::remove_file(self.state_file());
+                if let Err(err) = std::fs::remove_file(self.state_file()) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("originlock: could not remove lock state: {err}");
+                    }
+                }
             }
         }
     }

@@ -7,7 +7,6 @@ use jiff::civil::Date;
 use jiff::{Span, Timestamp, Zoned};
 use prw_types::ConversationId;
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -128,7 +127,13 @@ impl LogDay<'_> {
         for e in read.flatten() {
             if e.path().symlink_metadata().is_ok_and(|m| m.is_dir()) {
                 Self::tidy(&e.path());
-                let _ = fs::remove_dir(e.path());
+                if let Err(err) = fs::remove_dir(e.path()) {
+                    if err.kind() != std::io::ErrorKind::DirectoryNotEmpty
+                        && err.kind() != std::io::ErrorKind::NotFound
+                    {
+                        eprintln!("logs: could not remove {}: {err}", e.path().display());
+                    }
+                }
             }
         }
     }
@@ -295,7 +300,7 @@ impl LogDay<'_> {
                 archives + session_files + temp_files
             );
             if conversations > 0 {
-                let _ = write!(line, ", {conversations} agy conversations");
+                line = format!("{line}, {conversations} agy conversations");
             }
             files::say(tools, &line);
             Ok(traced)

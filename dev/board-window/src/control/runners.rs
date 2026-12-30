@@ -307,9 +307,11 @@ impl LoopSessions<'_> {
                 !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '_')
             }) && crate::cmds::files::object(&file).contains_key("seen")
             {
-                let _ = update_record(&file, |marks| {
+                if let Err(err) = update_record(&file, |marks| {
                     marks.remove("seen");
-                });
+                }) {
+                    eprintln!("runners: could not clear seen in {}: {err}", file.display());
+                }
             }
         }
     }
