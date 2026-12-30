@@ -881,6 +881,11 @@ fn open_waiting_topic_rolls_back_new_file_when_dig_add_fails_and_keeps_existing(
     );
     assert!(!res.ok, "empty brief fails DigAdd::add: {}", res.said);
     assert!(
+        res.said.contains("empty dig brief"),
+        "must fail for empty brief, not queue setup: {}",
+        res.said
+    );
+    assert!(
         !new_file.exists(),
         "failed DigAdd::add must roll back newly created State: open topic file"
     );
@@ -891,9 +896,14 @@ fn open_waiting_topic_rolls_back_new_file_when_dig_add_fails_and_keeps_existing(
         &w.tools(),
         "already",
         "# already\n\nState: open\n",
-        "",
+        "   ",
     );
     assert!(!res2.ok);
+    assert!(
+        res2.said.contains("empty dig brief"),
+        "must fail for whitespace brief, not queue setup: {}",
+        res2.said
+    );
     assert_eq!(
         fs::read_to_string(&existing).unwrap(),
         "# already\n\nState: asking\n",

@@ -40,6 +40,9 @@ impl DigAdd {
         if !crate::topics::valid_slug(topic) {
             return Err(Error::Failed(format!("invalid topic slug: {topic}")));
         }
+        if brief.trim().is_empty() {
+            return Err(Error::Failed("empty dig brief".into()));
+        }
         let topic_file = DevHome::of(tools).join(format!("topics/{topic}.md"));
         if !topic_file.is_file() {
             return Err(Error::Failed(format!(

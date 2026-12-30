@@ -1633,13 +1633,17 @@ fn an_after_note_keeps_its_width_and_its_click_jumps() {
     rows.push(QueueRow {
         after: vec![need.into()],
         waits: "waits for The needed item".into(),
-        ..waiting("last", "The one that waits")
+        ..waiting("last", "Wait")
     });
     let mut h = noted(rows);
     let frame = common::card(&h, "FEATURES QUEUE").frame;
     let pill = format!("After {need}");
     let (drawn, cut) = painted_text(&h, &pill, frame);
-    assert!(!cut && drawn.width() > 140.0, "pill {} px", drawn.width());
+    assert!(
+        !cut && drawn.width() > 140.0,
+        "pill {} px, cut={cut}",
+        drawn.width()
+    );
     h.hover_at(drawn.center());
     h.drag_at(drawn.center());
     h.drop_at(drawn.center());
