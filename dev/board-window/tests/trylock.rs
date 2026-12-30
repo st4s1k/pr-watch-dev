@@ -255,3 +255,49 @@ fn worktree_lock_blocks_a_second_loop_on_the_same_worktree_and_allows_other_work
     assert!(LoopCmd::worktree_lock(&dir, "bugs-2").is_ok());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn worktree_lock_for_separates_workers_on_the_same_lane() {
+    use prw_dev::loops::cmd::LoopCmd;
+    use prw_dev::ship::lane::Lane;
+
+    let dir = folder("worktree-lock-lane");
+    let bugs1 = Lane::of("bugs", "1", "", "");
+    let bugs2 = Lane::of("bugs", "2", "", "");
+    let tools1 = Lane::of("tools", "1", "", "");
+    let tools2 = Lane::of("tools", "2", "", "");
+
+    let g_bugs1 = LoopCmd::worktree_lock_for(&dir, &bugs1).unwrap();
+    let g_bugs2 = LoopCmd::worktree_lock_for(&dir, &bugs2).unwrap();
+    let g_tools1 = LoopCmd::worktree_lock_for(&dir, &tools1).unwrap();
+    let g_tools2 = LoopCmd::worktree_lock_for(&dir, &tools2).unwrap();
+
+    assert!(dir.join(".worktree-bugs.lock").exists());
+    assert!(dir.join(".worktree-bugs-2.lock").exists());
+    assert!(dir.join(".worktree-tools.lock").exists());
+    assert!(dir.join(".worktree-tools-2.lock").exists());
+
+    let me = std::process::id().cast_signed();
+    assert_eq!(
+        LoopCmd::worktree_lock_for(&dir, &bugs1).err(),
+        Some(Some(me))
+    );
+    assert_eq!(
+        LoopCmd::worktree_lock_for(&dir, &bugs2).err(),
+        Some(Some(me))
+    );
+    assert_eq!(
+        LoopCmd::worktree_lock_for(&dir, &tools1).err(),
+        Some(Some(me))
+    );
+    assert_eq!(
+        LoopCmd::worktree_lock_for(&dir, &tools2).err(),
+        Some(Some(me))
+    );
+
+    drop(g_bugs1);
+    drop(g_bugs2);
+    drop(g_tools1);
+    drop(g_tools2);
+    let _ = fs::remove_dir_all(&dir);
+}

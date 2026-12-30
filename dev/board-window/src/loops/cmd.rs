@@ -5,6 +5,7 @@ use super::passworld::LoopEnd;
 use super::tools::ToolsLoop;
 use super::toolsworld::Real;
 use crate::cmds::devhome::DevHome;
+use crate::ship::lane::Lane;
 use crate::ship::release::ShipRelease as _;
 use crate::ship::trylock::{TryLock, TryLockGuard};
 use crate::ship::world::Real as Ship;
@@ -102,6 +103,10 @@ impl LoopCmd {
         TryLock::guard(&lock).ok_or_else(|| TryLock::holder(&lock))
     }
 
+    pub fn worktree_lock_for(state: &Path, lane: &Lane) -> Result<TryLockGuard, Option<i32>> {
+        Self::worktree_lock(state, &lane.dev)
+    }
+
     fn locked_out(ship: &Ship, folder: &str, holder: Option<i32>) -> i32 {
         standing::update_current(|s, now| s.set_stop(Stop::Error, now));
         let by = holder.map_or_else(String::new, |pid| format!(" (pid {pid})"));
@@ -114,13 +119,13 @@ impl LoopCmd {
     fn main(tools: &Path) -> i32 {
         std::env::set_var("LANE", "tools");
         let mut real = Real::at(tools);
-        let (state, folder) = {
+        let (state, lane) = {
             let ship = real.tree.ship.borrow();
-            (ship.state(""), ship.lane.folder.clone())
+            (ship.state(""), ship.lane.clone())
         };
-        let _lock = match Self::worktree_lock(&state, &folder) {
+        let _lock = match Self::worktree_lock_for(&state, &lane) {
             Ok(guard) => guard,
-            Err(holder) => return Self::locked_out(&real.tree.ship.borrow(), &folder, holder),
+            Err(holder) => return Self::locked_out(&real.tree.ship.borrow(), &lane.dev, holder),
         };
         Self::exit_of(tools, || ToolsLoop::run(&mut real), || {})
     }
@@ -131,13 +136,13 @@ impl LoopCmd {
         }
         let first = std::env::var("FIRST").unwrap_or_default();
         let world = buildworld::Real::at(tools);
-        let (state, folder) = {
+        let (state, lane) = {
             let ship = world.ship.borrow();
-            (ship.state(""), ship.lane.folder.clone())
+            (ship.state(""), ship.lane.clone())
         };
-        let _lock = match Self::worktree_lock(&state, &folder) {
+        let _lock = match Self::worktree_lock_for(&state, &lane) {
             Ok(guard) => guard,
-            Err(holder) => return Self::locked_out(&world.ship.borrow(), &folder, holder),
+            Err(holder) => return Self::locked_out(&world.ship.borrow(), &lane.dev, holder),
         };
         Self::exit_of(
             tools,
