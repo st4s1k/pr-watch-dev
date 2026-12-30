@@ -11,7 +11,7 @@ use crate::gcp::state::{GcpVmState, VmStatus};
 use crate::gcp::{GcpError, SystemClock};
 use crate::program::Program;
 use crate::ship::ciworld::RealCi;
-use crate::ship::gcpci::{GcpCi, RepoKind};
+use crate::ship::gcpci::{GcpCi, RepoKind, PROVISIONING_EXIT};
 use crate::ship::short;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -64,16 +64,18 @@ impl RemoteCargo {
             "true"
         };
         let stubs = stubs_setup_snippet();
+        let toolchain_ready = GcpCi::toolchain_ready_snippet(kind);
         let checkout = GcpCi::checkout_workspace(kind, &run_dir, sha, app_sha).join("\n");
         let release_dir = GcpCi::release_dir(kind, &run_dir);
         format!(
             "set -euo pipefail\n\
              touch {REMOTE_HEARTBEAT}\n\
              trap 'touch {REMOTE_HEARTBEAT}; rm -rf {run_dir}' EXIT\n\
+             export PATH=\"$HOME/.cargo/bin:$PATH:{REMOTE_STUBS_DIR}\"\n\
+             {toolchain_ready}\n\
              {stubs}\n\
              {checkout}\n\
              {apply_patch}\n\
-             export PATH=\"$HOME/.cargo/bin:$PATH:{REMOTE_STUBS_DIR}\"\n\
              export PRW_RELEASE_DIR={release_dir}\n\
              export CARGO_INCREMENTAL=0\n\
              export RUSTFLAGS=\"-C link-arg=-fuse-ld=lld\"\n\
@@ -161,6 +163,11 @@ impl RemoteCargo {
 
         if output.status == 255 {
             return Err(GcpError::Ssh("SSH transport dropped".to_string()));
+        }
+        if output.status == PROVISIONING_EXIT {
+            return Err(GcpError::Network(
+                "GCP VM toolchain is still provisioning".to_string(),
+            ));
         }
         if output.status != 0 {
             if let Ok(Some(info)) = client.get(&cfg) {

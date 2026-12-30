@@ -163,6 +163,23 @@ impl GcpCi {
         }
     }
 
+    pub fn toolchain_ready_snippet(kind: RepoKind) -> String {
+        let windows_target = if kind == RepoKind::App {
+            " || ! rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-msvc"
+        } else {
+            ""
+        };
+        format!(
+            "if ! cargo fmt --version >/dev/null 2>&1 || ! cargo clippy --version >/dev/null 2>&1 || ! cargo nextest --version >/dev/null 2>&1 || ! command -v lld >/dev/null 2>&1{windows_target}; then echo 'GCP VM toolchain still provisioning' >&2; exit {PROVISIONING_EXIT}; fi"
+        )
+    }
+
+    pub fn is_toolchain_error(output: &str) -> bool {
+        output.contains("is not installed for the toolchain")
+            || output.contains("linker `lld` not found")
+            || output.contains("can't find crate for `core`")
+    }
+
     pub fn check_script(
         kind: RepoKind,
         sha: &str,
@@ -176,9 +193,7 @@ impl GcpCi {
             format!("touch {REMOTE_HEARTBEAT}"),
             format!("trap 'touch {REMOTE_HEARTBEAT}; rm -rf {run_dir}' EXIT"),
             format!("export PATH=\"$HOME/.cargo/bin:$PATH:{REMOTE_STUBS_DIR}\""),
-            format!(
-                "if ! cargo fmt --version >/dev/null 2>&1 || ! cargo clippy --version >/dev/null 2>&1 || ! cargo nextest --version >/dev/null 2>&1; then echo 'GCP VM toolchain still provisioning' >&2; exit {PROVISIONING_EXIT}; fi"
-            ),
+            Self::toolchain_ready_snippet(kind),
             format!(
                 "if ! command -v gdb >/dev/null 2>&1 && ! command -v eu-stack >/dev/null 2>&1; then \
                  if sudo -n true >/dev/null 2>&1; then \
@@ -453,6 +468,9 @@ impl GcpCi {
         if output.status == 0 {
             let _ = env.record_checked(sha, &tree);
             return CiOutcome::Green { tree };
+        }
+        if Self::is_toolchain_error(&combined) {
+            return CiOutcome::Unavailable("GCP VM toolchain is incomplete".to_string());
         }
         let mut bad = Cargo::failed_tests(&combined);
         if bad.is_empty() {

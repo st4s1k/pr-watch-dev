@@ -1171,3 +1171,84 @@ fn scrub_poisoned_static_libs_removes_missing_or_empty_archives_and_keeps_health
         "x86_64-pc-windows-msvc stub build dir kept untouched"
     );
 }
+
+#[test]
+fn gcp_ci_falls_back_on_toolchain_errors_and_remote_cargo_falls_back_on_provisioning_exit() {
+    use prw_dev::ship::cargo::Checks;
+    use prw_dev::ship::gcpci::PROVISIONING_EXIT;
+
+    let app_checks = Checks::of(&["crates/core/src/lib.rs".to_string()]);
+    let app_script = GcpCi::check_script(RepoKind::App, "1234567890abcdef", None, &app_checks);
+    assert!(app_script.contains("command -v lld"));
+    assert!(app_script.contains("rustup target list --installed"));
+    assert!(app_script.contains("x86_64-pc-windows-msvc"));
+
+    let dev_checks = Checks::of(&["dev/board-window/src/lib.rs".to_string()]);
+    let dev_script = GcpCi::check_script(
+        RepoKind::Dev,
+        "1234567890abcdef",
+        Some("abcdef1234567890"),
+        &dev_checks,
+    );
+    assert!(dev_script.contains("command -v lld"));
+    assert!(!dev_script.contains("rustup target list --installed"));
+
+    let remote_script = RemoteCargo::remote_script(
+        RepoKind::App,
+        "1234567890abcdef",
+        None,
+        &["check".to_string()],
+        false,
+    );
+    assert!(remote_script.contains(&format!("exit {PROVISIONING_EXIT}")));
+    let syntax = std::process::Command::new("bash")
+        .args(["-n", "-c", &remote_script])
+        .output()
+        .unwrap();
+    assert!(
+        syntax.status.success(),
+        "remote_script bash syntax error: {}",
+        String::from_utf8_lossy(&syntax.stderr)
+    );
+
+    let dir = temp_dir("toolchain-fallback");
+    let now = 1_798_243_200;
+    let cfg = GcpVmConfig {
+        enabled: true,
+        project: "prw-test".to_string(),
+        monthly_cap_usd: 80.0,
+        ..GcpVmConfig::default()
+    };
+    cfg.save(&dir).unwrap();
+
+    let env = FakeCiEnv::new(dir.clone(), vec!["crates/core/src/lib.rs".to_string()], now);
+    let client = FakeGcpClient::running("34.120.2.9");
+    let missing_fmt = FakeSsh::ok(
+        1,
+        "",
+        "error: 'cargo-fmt' is not installed for the toolchain `stable-x86_64-unknown-linux-gnu`\n",
+    );
+    let outcome = GcpCi::run_check(&env, &client, &missing_fmt, "1234567890abcdef", &|| false);
+    assert!(
+        matches!(outcome, CiOutcome::Unavailable(ref why) if why.contains("toolchain")),
+        "expected CiOutcome::Unavailable on missing cargo-fmt, got {outcome:?}"
+    );
+
+    let remote_world = FakeRemoteWorld {
+        dir,
+        kind: RepoKind::App,
+        sibling_sha: "cafebabe98765432".to_string(),
+        now,
+        pushes: Mutex::new(Vec::new()),
+        local_calls: Mutex::new(Vec::new()),
+    };
+    let provisioning = FakeSsh::ok(
+        PROVISIONING_EXIT,
+        "",
+        "GCP VM toolchain still provisioning\n",
+    );
+    let args = vec!["check".to_string()];
+    let ran = RemoteCargo::run(&remote_world, &client, &provisioning, &args);
+    assert!(!ran.used_remote);
+    assert_eq!(remote_world.local_calls.lock().unwrap().len(), 1);
+}
