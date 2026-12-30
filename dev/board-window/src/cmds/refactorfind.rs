@@ -1,5 +1,6 @@
 pub use super::refactoraudit::RefactorAudit;
 pub use super::silentdrops::{SilentDropScan, SilentDrops};
+pub use super::uselesstests::{self, MutationReport, RefactorTestsState};
 use super::{files, limited, queueadd};
 use crate::cmds::devhome::DevHome;
 use crate::control::SessionHost;
@@ -39,6 +40,7 @@ pub enum Kind {
     Unused,
     SilentDrop,
     Repaired,
+    UselessTests,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -67,6 +69,9 @@ pub trait FinderWorld {
     fn say(&mut self, line: &str);
     fn needs_let_underscore_lint(&mut self) -> bool {
         false
+    }
+    fn mutation_findings(&mut self) -> String {
+        String::new()
     }
 }
 
@@ -103,6 +108,11 @@ pub(super) fn ask(m: &Measure) -> (&'static str, String, String) {
             format!("Handle silent error drops in {what}."),
             format!("{n} silent drops removed in {what}"),
         ),
+        Kind::UselessTests => (
+            "useless-tests",
+            format!("Remove or harden useless tests in {what}."),
+            format!("{n} useless tests removed in {what}"),
+        ),
         Kind::Repaired => ("repaired", String::new(), String::new()),
     }
 }
@@ -112,10 +122,14 @@ pub fn find_item(m: &Measure, at: &str) -> Option<(String, String, String)> {
         return None;
     }
     let (kind, title, gain) = ask(m);
-    let note = if m.kind == Kind::SilentDrop {
-        " Handle or propagate each dropped Result or Option cleanly rather than adding crutches."
-    } else {
-        ""
+    let note = match m.kind {
+        Kind::SilentDrop => {
+            " Handle or propagate each dropped Result or Option cleanly rather than adding crutches."
+        }
+        Kind::UselessTests => {
+            " Verify with `cargo mutants -p <crate> --test-tool nextest --profile mutants` before and after: 0 previously killed mutants lost for deletions/consolidations, and strictly higher mutation score for hardening."
+        }
+        _ => "",
     };
     let text = format!(
         "**{title}** *(S · refactor)* Found by the finder pass ({at}), measure: {kind} {}, {}. It changes no behaviour: the tests pass unchanged.{note}\n\
@@ -133,7 +147,7 @@ pub fn find_item(m: &Measure, at: &str) -> Option<(String, String, String)> {
 pub fn lane_of(m: &Measure) -> &'static str {
     let is_dev = match m.kind {
         Kind::File | Kind::Function | Kind::Complex | Kind::Repaired => m.what.starts_with("dev/"),
-        Kind::SilentDrop | Kind::Unused => {
+        Kind::SilentDrop | Kind::Unused | Kind::UselessTests => {
             matches!(
                 m.what.as_str(),
                 "prw-dev" | "prw-dev-reader" | "prw-dev-ui" | "ticketboard" | "cargo-slot"
@@ -215,7 +229,7 @@ pub fn finder_pass_now(w: &mut dyn FinderWorld, now: bool) {
 
 fn crate_of(m: &Measure) -> Option<String> {
     match m.kind {
-        Kind::Unused | Kind::SilentDrop => {
+        Kind::Unused | Kind::SilentDrop | Kind::UselessTests => {
             if matches!(m.what.as_str(), "prw-dev" | "prw-dev-reader" | "prw-dev-ui") {
                 Some(m.what.clone())
             } else {
@@ -453,6 +467,7 @@ struct Real {
     w: Ship,
     unread: Vec<String>,
     let_underscores: Option<u64>,
+    test_smells: Vec<uselesstests::TestSmell>,
 }
 
 impl Real {
@@ -624,11 +639,39 @@ impl FinderWorld for Real {
         let unused = self.unused();
         let drops = SilentDrops::scan_repos(&self.w.q.branch.repo, &self.dev_repo());
         self.let_underscores = Some(drops.let_underscores);
+        let useless = uselesstests::scan_repos(&self.w.q.branch.repo, &self.dev_repo());
+        self.test_smells = useless.smells;
+        let state_path = DevHome::of(&self.w.q.tools)
+            .join("state")
+            .join(uselesstests::REFACTOR_TESTS_FILE);
+        let mut tests_state = RefactorTestsState::read(&state_path).unwrap_or_default();
+        let rotating: Vec<String> = useless.measures.iter().map(|m| m.what.clone()).collect();
+        if !rotating.is_empty() {
+            let mut runner = uselesstests::RealMutantRunner;
+            let now = jiff::Timestamp::now().as_second();
+            let repo = self.w.q.branch.repo.clone();
+            let tools = self.w.q.tools.clone();
+            let mut notices = Vec::new();
+            let _ = uselesstests::run_rotating_crate_mutants(
+                &mut runner,
+                &repo,
+                None,
+                &mut tests_state,
+                &rotating,
+                now,
+                &mut |line| notices.push(line.to_string()),
+            );
+            for line in notices {
+                files::say(&tools, &line);
+            }
+            let _ = tests_state.write(&state_path);
+        }
         worst_first(vec![
             functions,
             complex,
             unused,
             drops.measures,
+            useless.measures,
             lints_of(&clippy),
             self.files(),
             self.repaired(),
@@ -752,6 +795,37 @@ impl FinderWorld for Real {
         });
         count == 0
     }
+
+    fn mutation_findings(&mut self) -> String {
+        let app_repo = self.w.q.branch.repo.clone();
+        let diff = self
+            .git_in(
+                &app_repo,
+                &[
+                    "log",
+                    "--since=24 hours ago",
+                    "-p",
+                    "--no-merges",
+                    "origin/main",
+                    "--",
+                    "crates/",
+                ],
+            )
+            .stdout;
+        let mut runner = uselesstests::RealMutantRunner;
+        let mut notices = Vec::new();
+        let report = uselesstests::run_diff_mutants(&mut runner, &app_repo, &diff, &mut |line| {
+            notices.push(line.to_string());
+        });
+        for line in notices {
+            self.w.say(&line);
+        }
+        if self.test_smells.is_empty() {
+            let scan = uselesstests::scan_repos(&self.w.q.branch.repo, &self.dev_repo());
+            self.test_smells = scan.smells;
+        }
+        uselesstests::format_mutation_summary(report.as_ref(), &self.test_smells)
+    }
 }
 
 pub fn read_answer(end: &End) -> Option<String> {
@@ -770,6 +844,7 @@ pub fn real(tools: &Path) -> impl FinderWorld {
         w: Ship::at(tools, ""),
         unread: vec![],
         let_underscores: None,
+        test_smells: vec![],
     }
 }
 

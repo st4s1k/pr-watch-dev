@@ -1,4 +1,5 @@
 use super::refactorfind::{ask, worst_crates, FinderWorld, Kind, Measure, MOST_ITEMS};
+use super::uselesstests::{TAXONOMY, VERIFICATION_GATE};
 use crate::decisionlist::DecisionList;
 use crate::queue::checks::Checks;
 use crate::reader::jobclock::{DAY, WEEK};
@@ -8,12 +9,13 @@ use std::path::Path;
 pub struct RefactorAudit;
 
 const QUALITY_CHECKS: &str = "\
-Hunt specifically for these five code-quality defects:\n\
+Hunt specifically for these six code-quality defects:\n\
 1. Copied faulty neighbor patterns.\n\
 2. Crutches or caller-side workarounds instead of fixing the owner.\n\
 3. Hanging or silently dropped Result or Option errors (let _ =, bare .ok() hiding failures) or unhandled state branches.\n\
 4. Missing tests for new branches, error paths, or edge cases.\n\
-5. Badly built modules that should be cleanly rewritten (L · refactor) rather than patched.";
+5. Badly built modules that should be cleanly rewritten (L · refactor) rather than patched.\n\
+6. Useless, tautological, or doubled tests (follows DECISIONS \"Tests: one rule, a table per lane (2026-10-27).\" and prw-tests two-edit test). Every queued useless-test item MUST cite exact file:line, taxonomy class (1-5), why it proves nothing (or which surviving test owns the rule), and the cargo-mutants verification gate.";
 
 const ITEM_FORMAT: &str = "\
 Write at most 3 items. Route each finding to its lane:\n\
@@ -63,11 +65,18 @@ impl RefactorAudit {
              Read these crates' code in {where_code} and find what counts miss: a wrong owner, bug-prone code, a rule written twice. Read \
              the settled choices first ({decisions}).\n\
              {QUALITY_CHECKS}\n\
+             Useless-test 5-class taxonomy:\n\
+             {TAXONOMY}\n\
+             {VERIFICATION_GATE}\n\
              {ITEM_FORMAT}"
         )
     }
 
     pub fn diff_prompt(tools: &str, repo: &str, diff: &str) -> String {
+        Self::diff_prompt_with(tools, repo, diff, "")
+    }
+
+    pub fn diff_prompt_with(tools: &str, repo: &str, diff: &str, findings: &str) -> String {
         let dev_repo = DecisionList::dev_repo_of(tools, repo);
         let decisions = DecisionList::ask_in(&dev_repo);
         let where_code = if dev_repo == Path::new(repo) {
@@ -75,10 +84,18 @@ impl RefactorAudit {
         } else {
             format!("{repo} (and dev commits in {})", dev_repo.display())
         };
+        let extra = if findings.trim().is_empty() {
+            String::new()
+        } else {
+            format!("\nMutation and static test-smell findings:\n{findings}\n")
+        };
         format!(
             "You are the finder's daily diff audit, and nobody is watching. These commits landed on origin/main in the last 24 hours across crates/ and dev/:\n{diff}\n\
              Inspect these commits and their surrounding modules in {where_code} (for example with git show <sha>). Read the settled choices first ({decisions}).\n\
              {QUALITY_CHECKS}\n\
+             Useless-test 5-class taxonomy:\n\
+             {TAXONOMY}\n\
+             {VERIFICATION_GATE}{extra}\n\
              {ITEM_FORMAT}"
         )
     }
@@ -174,7 +191,8 @@ impl RefactorAudit {
         }
         w.say("finder: the daily diff audit starts");
         let (tools, repo) = w.places();
-        let Some(answer) = w.read(&Self::diff_prompt(&tools, &repo, &diff)) else {
+        let findings = w.mutation_findings();
+        let Some(answer) = w.read(&Self::diff_prompt_with(&tools, &repo, &diff, &findings)) else {
             return w.say("finder: the daily diff audit was cut; the next pass tries again");
         };
         w.diff_read_done(started);

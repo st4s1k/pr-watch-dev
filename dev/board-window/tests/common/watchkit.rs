@@ -191,6 +191,7 @@ pub fn world() -> Made {
     let files = [
         (".watchdog-finder", format!("{NOW}\n")),
         (".watchdog-optimizer", format!("{NOW}\n")),
+        (".watchdog-ux", format!("{NOW}\n")),
     ]
     .map(|(name, text)| (name.to_string(), text));
     Made {

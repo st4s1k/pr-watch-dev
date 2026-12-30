@@ -7,7 +7,7 @@ use prw_dev_ui::{live, Board};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const EXPECTED_LABELS: [&str; 547] = [
+const EXPECTED_LABELS: [&str; 559] = [
     "#",
     "#",
     "#",
@@ -149,6 +149,8 @@ const EXPECTED_LABELS: [&str; 547] = [
     "Pause",
     "Pause",
     "Pause all",
+    "Pause job",
+    "Pause job",
     "Pause job",
     "Pause job",
     "Pause job",
@@ -333,6 +335,10 @@ const EXPECTED_LABELS: [&str; 547] = [
     "Run now",
     "Run now",
     "Run now",
+    "Run now",
+    "Run now",
+    "Session",
+    "Session",
     "Session",
     "Session",
     "Session",
@@ -526,6 +532,8 @@ const EXPECTED_LABELS: [&str; 547] = [
     "runs on runner",
     "runs on testfix",
     "runs on tools",
+    "security effort",
+    "security model",
     "source bugs",
     "source dig",
     "source docsfull",
@@ -536,9 +544,11 @@ const EXPECTED_LABELS: [&str; 547] = [
     "source optimizer",
     "source refactor",
     "source runner",
+    "source security",
     "source testfix",
     "source tools",
     "source triage",
+    "source ux",
     "spend until",
     "testfix build effort",
     "testfix build model",
@@ -550,6 +560,8 @@ const EXPECTED_LABELS: [&str; 547] = [
     "tools plan model",
     "triage effort",
     "triage model",
+    "ux effort",
+    "ux model",
     "workflows bugs",
     "workflows refactor",
     "workflows runner",

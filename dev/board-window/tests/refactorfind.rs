@@ -1603,3 +1603,268 @@ fn model_read_uses_six_hour_cooldown_when_refactor_runs_dry_and_week_otherwise()
     finder_pass(&mut week_due);
     assert_eq!(week_due.sessions, 1, "7 d cooldown still triggers");
 }
+
+#[test]
+fn useless_test_smell_scanner_flags_all_hollow_and_tautological_patterns_without_false_positives() {
+    use prw_dev::cmds::refactorfind::lane_of;
+    use prw_dev::cmds::uselesstests::{scan_source, SmellKind};
+
+    let src = r#"
+#[test]
+fn hollow_no_assert() {
+    let x = 1 + 1;
+    let _ = x;
+}
+
+#[test]
+fn hollow_is_ok_only() {
+    let res: Result<i32, ()> = Ok(42);
+    assert!(res.is_ok());
+}
+
+#[test]
+fn tautology_true_and_self_eq() {
+    let x = 5;
+    assert!(true);
+    assert_eq!(x, x);
+}
+
+#[test]
+fn tautology_struct_literal_self_check() {
+    let cfg = Config { port: 8080 };
+    assert_eq!(cfg.port, 8080);
+}
+
+#[test]
+fn source_text_grep_detector() {
+    let body = include_str!("../src/lib.rs");
+    assert!(body.contains("fn main"));
+}
+
+#[test]
+fn dup_one() {
+    assert_eq!(compute(1), 2);
+    assert_eq!(compute(2), 4);
+}
+
+#[test]
+fn dup_two() {
+    assert_eq!(compute(1), 2);
+    assert_eq!(compute(2), 4);
+}
+
+#[test]
+#[should_panic]
+fn panics_on_bad_input() {
+    panic_fn();
+}
+
+#[test]
+fn real_behaviour_assertion() {
+    assert_eq!(add(2, 3), 5);
+}
+
+#[test]
+fn mockall_expectation_counts() {
+    let mut m = MockStore::new();
+    m.expect_load().returning(|| Ok(1));
+    run(&m);
+}
+
+#[test]
+fn helper_assertion_counts() {
+    check_invariants(&state);
+    assert_valid(&out);
+}
+"#;
+    let smells = scan_source("core", "crates/core/tests/sample.rs", src);
+    let pairs: Vec<(&str, SmellKind)> = smells
+        .iter()
+        .map(|s| (s.test_name.as_str(), s.kind))
+        .collect();
+    assert!(
+        pairs.contains(&("hollow_no_assert", SmellKind::HollowNoAssert)),
+        "{pairs:?}"
+    );
+    assert!(
+        pairs.contains(&("hollow_is_ok_only", SmellKind::HollowIsOkOnly)),
+        "{pairs:?}"
+    );
+    assert!(
+        pairs.contains(&("tautology_true_and_self_eq", SmellKind::Tautology)),
+        "{pairs:?}"
+    );
+    assert!(
+        pairs.contains(&("tautology_struct_literal_self_check", SmellKind::Tautology)),
+        "{pairs:?}"
+    );
+    assert!(
+        pairs.contains(&("source_text_grep_detector", SmellKind::SourceTextGrep)),
+        "{pairs:?}"
+    );
+    assert!(
+        pairs.contains(&("dup_two", SmellKind::RedundantBlock)),
+        "{pairs:?}"
+    );
+    for clean in [
+        "panics_on_bad_input",
+        "real_behaviour_assertion",
+        "mockall_expectation_counts",
+        "helper_assertion_counts",
+    ] {
+        assert!(
+            !pairs.iter().any(|(name, _)| *name == clean),
+            "false positive on {clean}: {pairs:?}"
+        );
+    }
+
+    let app_m = measure(Kind::UselessTests, "core", 4);
+    assert_eq!(lane_of(&app_m), "refactor");
+    let (_, _, text) = find_item(&app_m, "2026-12-30 06:00").unwrap();
+    assert!(
+        text.contains("Gain: 4 useless tests removed in core"),
+        "{text}"
+    );
+    assert!(text.contains("cargo mutants"), "{text}");
+
+    let dev_m = measure(Kind::UselessTests, "prw-dev", 3);
+    assert_eq!(lane_of(&dev_m), "tools");
+}
+
+struct MissingMutantRunner;
+
+impl prw_dev::cmds::uselesstests::MutantRunner for MissingMutantRunner {
+    fn run_in_diff(
+        &mut self,
+        _repo: &Path,
+        _diff_file: &Path,
+    ) -> prw_dev::cmds::uselesstests::MutantExecResult {
+        prw_dev::cmds::uselesstests::MutantExecResult {
+            missing: true,
+            outcomes_json: None,
+            detail: "not installed".into(),
+        }
+    }
+    fn run_crate(
+        &mut self,
+        _repo: &Path,
+        _manifest: Option<&Path>,
+        _crate_name: &str,
+        _shard: Option<&str>,
+    ) -> prw_dev::cmds::uselesstests::MutantExecResult {
+        prw_dev::cmds::uselesstests::MutantExecResult {
+            missing: true,
+            outcomes_json: None,
+            detail: "not installed".into(),
+        }
+    }
+}
+
+#[test]
+fn cargo_mutants_parser_comparator_and_missing_binary_fallback_work() {
+    use prw_dev::cmds::uselesstests::{
+        run_diff_mutants, MutationReport, RefactorTestsState, REFACTOR_TESTS_FILE,
+    };
+
+    let before_json = r#"{
+        "outcomes": [
+            {"scenario": {"Mutant": {"file": "crates/core/src/a.rs", "span": {"start": {"line": 10}}, "function": {"function_name": "calc"}, "replacement": "0"}}, "summary": "CaughtMutant"},
+            {"scenario": {"Mutant": {"file": "crates/core/src/a.rs", "span": {"start": {"line": 20}}, "function": {"function_name": "check"}, "replacement": "true"}}, "summary": "MissedMutant"},
+            {"scenario": {"Mutant": {"file": "crates/core/src/a.rs", "span": {"start": {"line": 30}}, "function": {"function_name": "bad"}, "replacement": "x"}}, "summary": "Unviable"},
+            {"scenario": {"Mutant": {"file": "crates/core/src/a.rs", "span": {"start": {"line": 40}}, "function": {"function_name": "loop_fn"}, "replacement": "false"}}, "summary": "Timeout"}
+        ]
+    }"#;
+    let before = MutationReport::parse_outcomes(before_json).unwrap();
+    assert_eq!(
+        (
+            before.caught,
+            before.missed,
+            before.unviable,
+            before.timeout
+        ),
+        (1, 1, 1, 1)
+    );
+    assert!((before.score_pct() - 50.0).abs() < 0.01);
+    assert_eq!(before.missed_locations().len(), 1);
+
+    let after_ok_json = r#"{
+        "outcomes": [
+            {"scenario": {"Mutant": {"file": "crates/core/src/a.rs", "span": {"start": {"line": 10}}, "function": {"function_name": "calc"}, "replacement": "0"}}, "summary": "CaughtMutant"},
+            {"scenario": {"Mutant": {"file": "crates/core/src/a.rs", "span": {"start": {"line": 20}}, "function": {"function_name": "check"}, "replacement": "true"}}, "summary": "CaughtMutant"}
+        ]
+    }"#;
+    let after_ok = MutationReport::parse_outcomes(after_ok_json).unwrap();
+    let gate_ok = MutationReport::compare(&before, &after_ok);
+    assert!(gate_ok.deletion_ok);
+    assert!(gate_ok.hardening_ok);
+    assert_eq!(gate_ok.lost_mutants, Vec::<String>::new());
+
+    let after_regressed_json = r#"{
+        "outcomes": [
+            {"scenario": {"Mutant": {"file": "crates/core/src/a.rs", "span": {"start": {"line": 10}}, "function": {"function_name": "calc"}, "replacement": "0"}}, "summary": "MissedMutant"},
+            {"scenario": {"Mutant": {"file": "crates/core/src/a.rs", "span": {"start": {"line": 20}}, "function": {"function_name": "check"}, "replacement": "true"}}, "summary": "MissedMutant"}
+        ]
+    }"#;
+    let after_regressed = MutationReport::parse_outcomes(after_regressed_json).unwrap();
+    let gate_bad = MutationReport::compare(&before, &after_regressed);
+    assert!(!gate_bad.deletion_ok);
+    assert_eq!(gate_bad.lost_mutants.len(), 1);
+
+    let mut notices = Vec::new();
+    let none = run_diff_mutants(
+        &mut MissingMutantRunner,
+        Path::new("/repo"),
+        "diff --git a b",
+        &mut |s| {
+            notices.push(s.to_string());
+        },
+    );
+    assert!(none.is_none());
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("cargo-mutants"));
+
+    let dir = std::env::temp_dir().join(format!("refactor-tests-state-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(REFACTOR_TESTS_FILE);
+    let mut state = RefactorTestsState::default();
+    let crates = vec!["core".into(), "prw-dev".into()];
+    assert_eq!(state.pick_next_crate(&crates).as_deref(), Some("core"));
+    assert_eq!(state.pick_next_crate(&crates).as_deref(), Some("prw-dev"));
+    assert_eq!(state.pick_next_crate(&crates).as_deref(), Some("core"));
+    state.record_report("core", 1_800_000_000, &after_ok);
+    state.write(&path).unwrap();
+    let round = RefactorTestsState::read(&path).unwrap();
+    assert_eq!(round, state);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn audit_prompts_include_useless_test_taxonomy_two_edit_rule_and_mutation_gate() {
+    let crates = vec![(
+        "core".to_string(),
+        vec![measure(Kind::UselessTests, "core", 3)],
+    )];
+    let read = RefactorAudit::read_prompt("dev", "repo", &crates);
+    let diff = RefactorAudit::diff_prompt_with(
+        "dev",
+        "repo",
+        "abc1234 2026-12-30 fix",
+        "Missed mutant: crates/core/src/a.rs:20",
+    );
+    for prompt in [&read, &diff] {
+        for needle in [
+            "Hollow / assertion-free",
+            "Tautological / transcription",
+            "Over-mocked / mock-testing",
+            "Change-detector",
+            "Subsumed / redundant",
+            "two-edit test",
+            "cargo mutants -p <crate> --test-tool nextest --profile mutants",
+            "0 previously killed mutants",
+        ] {
+            assert!(prompt.contains(needle), "missing {needle:?} in {prompt}");
+        }
+    }
+    assert!(diff.contains("Missed mutant: crates/core/src/a.rs:20"));
+}

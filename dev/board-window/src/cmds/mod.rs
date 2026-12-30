@@ -70,6 +70,7 @@ pub mod trace;
 pub mod tracetally;
 pub mod unpark;
 pub mod usage;
+pub mod uselesstests;
 pub mod uxaudit;
 
 use crate::control;
