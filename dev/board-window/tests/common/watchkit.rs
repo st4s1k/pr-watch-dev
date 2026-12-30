@@ -108,7 +108,7 @@ pub struct Demand {
     pub finder_room: bool,
     pub optimizer_pending: bool,
     pub optimizer_room: bool,
-    pub security_room: bool,
+    pub extra_rooms: BTreeSet<&'static str>,
     pub main_head: String,
 }
 
@@ -120,7 +120,7 @@ impl Default for Demand {
             finder_room: false,
             optimizer_pending: true,
             optimizer_room: false,
-            security_room: false,
+            extra_rooms: BTreeSet::new(),
             main_head: String::new(),
         }
     }
@@ -323,6 +323,10 @@ pub fn optimizer_due(w: &mut Made) {
 
 pub fn security_due(w: &mut Made) {
     with_cell(w, |c| Daily::security_due(c, c, c, c));
+}
+
+pub fn ux_due(w: &mut Made) {
+    with_cell(w, |c| Daily::ux_due(c, c, c, c));
 }
 
 pub fn docs_due(w: &mut Made) {
@@ -528,8 +532,7 @@ impl Releases for Roles {
             "dig" => self.borrow().dig.room,
             "finder" => self.borrow().demand.finder_room,
             "optimizer" => self.borrow().demand.optimizer_room,
-            "security" => self.borrow().demand.security_room,
-            _ => false,
+            other => self.borrow().demand.extra_rooms.contains(other),
         }
     }
     fn groom_tick(&self) -> String {

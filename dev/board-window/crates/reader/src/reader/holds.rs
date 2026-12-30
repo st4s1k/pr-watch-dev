@@ -17,7 +17,7 @@ pub(crate) const PAUSE_ROWS: [(&str, &str); 6] = [
     ("suite", "tests"),
 ];
 pub(crate) const RUNNERS: usize = 5;
-pub const JOB_PAUSES: [(&str, &str); 10] = [
+pub const JOB_PAUSES: [(&str, &str); 11] = [
     ("groom", "groom"),
     ("dig", "dig"),
     ("docsweep", "docsweep"),
@@ -27,6 +27,7 @@ pub const JOB_PAUSES: [(&str, &str); 10] = [
     ("finder", "finder"),
     ("optimizer", "optimizer"),
     ("security", "security"),
+    ("ux", "ux"),
     ("release", "release"),
 ];
 

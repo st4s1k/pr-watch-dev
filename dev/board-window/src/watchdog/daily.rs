@@ -21,7 +21,7 @@ const CUT_WAIT: &str = ".watchdog-cut-wait";
 pub const GAP: i64 = 3600;
 pub use prw_dev_reader::watchdog::daily::{
     FINDER, FINDER_DEMAND_GAP, FINDER_TRIED, OPTIMIZER, OPTIMIZER_DEMAND_GAP, OPTIMIZER_TRIED,
-    SECURITY, SECURITY_TRIED,
+    SECURITY, SECURITY_TRIED, UX_AUDIT, UX_AUDIT_DEMAND_GAP, UX_AUDIT_TRIED,
 };
 
 pub struct Daily;
@@ -231,6 +231,34 @@ impl Daily {
             SECURITY,
             &format!(
                 "LANE=tools {} security-scan{extra}",
+                Program::utility_line(Path::new(&state.tools()))
+            ),
+        );
+    }
+
+    pub fn ux_due(
+        clock: &dyn Clock,
+        state: &dyn WatchState,
+        sessions: &dyn Sessions,
+        releases: &dyn Releases,
+    ) {
+        if sessions.has(UX_AUDIT) || Daily::paused(state, "ux") || releases.held() {
+            return;
+        }
+        let now = clock.seconds();
+        let tried = Daily::tried(state, UX_AUDIT_TRIED);
+        let daily = tried + DAY <= now;
+        let demand = tried + UX_AUDIT_DEMAND_GAP <= now
+            && releases.queued("app") <= 1
+            && releases.job_room("ux");
+        if !daily && !demand {
+            return;
+        }
+        state.write(UX_AUDIT_TRIED, &format!("{now}\n"));
+        sessions.start(
+            UX_AUDIT,
+            &format!(
+                "LANE=tools {} ux-audit",
                 Program::utility_line(Path::new(&state.tools()))
             ),
         );

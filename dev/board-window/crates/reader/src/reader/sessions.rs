@@ -321,6 +321,7 @@ fn runner_sessions(
         ("finder", crate::watchdog::daily::FINDER),
         ("optimizer", crate::watchdog::daily::OPTIMIZER),
         ("security", crate::watchdog::daily::SECURITY),
+        ("ux", crate::watchdog::daily::UX_AUDIT),
         ("docsweep", crate::cmds::docsweep::sweep::DOCS_SWEEP),
     ];
     for (tmux, _) in panes {

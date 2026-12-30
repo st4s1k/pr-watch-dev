@@ -6,6 +6,7 @@ pub mod optimizer;
 pub mod securityscan;
 pub mod setsetting;
 pub mod usage;
+pub mod uxaudit;
 
 use std::path::PathBuf;
 

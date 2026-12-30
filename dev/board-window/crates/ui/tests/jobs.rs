@@ -46,6 +46,7 @@ fn there_is_a_row_for_each_job() {
             ("finder", "Refactor finder"),
             ("optimizer", "Optimizer"),
             ("security", "Security scanner"),
+            ("ux", "UX/UI audit"),
             ("release", "Release cut"),
             ("tests", "Full suite"),
         ]
@@ -61,6 +62,7 @@ fn there_is_a_row_for_each_job() {
         "Errors triage",
         "Optimizer",
         "Security scanner",
+        "UX/UI audit",
         "Release cut",
         "Full suite",
     ] {
@@ -164,6 +166,7 @@ fn run_now_is_on_every_row_and_a_greyed_one_says_why() {
                 "finder",
                 "optimizer",
                 "security",
+                "ux",
                 "tests"
             ]
             .contains(&job.key.as_str()),
@@ -787,4 +790,42 @@ fn security_scanner_row_run_now_and_hover_tip_work() {
     common::settle(&mut h);
     common::wait_for(&mut h, &rec, 1);
     assert_eq!(rec.calls(), ["security-scan start"]);
+}
+
+#[test]
+fn ux_audit_row_run_now_and_hover_tip_work() {
+    assert_eq!(
+        prw_dev_ui::jobs::Jobs::run_now("ux", false),
+        Ok(vec![vec!["ux-audit".into(), "start".into()]])
+    );
+    assert_eq!(
+        prw_dev_ui::jobs::Jobs::run_now("ux", true),
+        Err(prw_dev_ui::tips::Tips::tip("Running", "ux"))
+    );
+
+    let t = Tools::new("jobs-ux");
+    t.file(
+        "state/ux-audit.json",
+        &json!({
+            "cursor": 1,
+            "last_run_at": local("2026-11-06T12:00:00").unwrap().timestamp().as_second(),
+            "last_group": "PRs and My PRs",
+            "audited_screens": ["All PRs", "My PRs"],
+            "mechanical_hits": 2,
+            "queued": 1,
+            "topics": 1
+        })
+        .to_string(),
+    );
+    let rows = jobs_of(&t, "2026-11-06T14:00:00", vec![]);
+    let ux = rows.iter().find(|j| j.key == "ux").unwrap();
+    assert_eq!(ux.name, "UX/UI audit");
+    assert!(ux.tip.contains("PRs and My PRs"), "{}", ux.tip);
+    assert!(ux.tip.contains("2 mechanical"), "{}", ux.tip);
+    let rec = Recorder::new();
+    let mut h = running(board_with_jobs(&rows), &rec, WIDE);
+    run_now_of(&h, "UX/UI audit").click();
+    common::settle(&mut h);
+    common::wait_for(&mut h, &rec, 1);
+    assert_eq!(rec.calls(), ["ux-audit start"]);
 }

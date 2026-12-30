@@ -353,7 +353,7 @@ pub fn job(all: &Map<String, Value>, key: &str) -> JobSet {
         app.resolved(&sizes, Step::Subscription.word(), stage_name, "M");
     let (default_model, default_effort) = match key {
         "finder" => ("fable", "high"),
-        "groom" | "optimizer" | "dig" | "retry" | "security" => ("opus", "high"),
+        "groom" | "optimizer" | "dig" | "retry" | "security" | "ux" => ("opus", "high"),
         "queue-add" => ("sonnet", "low"),
         _ => (stage_model.as_str(), stage_effort.as_str()),
     };

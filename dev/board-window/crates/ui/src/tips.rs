@@ -44,6 +44,8 @@ impl Tips {
         ("Running", "finder", "A refactor finder pass runs now (session pr-watch-finder). Another cannot start until it ends."),
         ("Run now", "security", "Starts the Security scanner pass now, in its own session. It checks CVEs, secrets, static hygiene, and threat surfaces."),
         ("Running", "security", "A security scan runs now (session pr-watch-security). Another cannot start until it ends."),
+        ("Run now", "ux", "Starts the UX/UI audit pass now, in its own session. It checks spacing grammar, dark and light themes, contrast, and shared component reuse."),
+        ("Running", "ux", "A UX/UI audit runs now (session pr-watch-ux). Another cannot start until it ends."),
         ("Run now", "tests", "Starts the full test suite now on main, in the tests job."),
         ("Running", "tests", "The full suite runs now (session pr-watch-tests). Another cannot start until it ends."),
         ("Pause", "", ""),

@@ -24,7 +24,7 @@ pub fn tools_of(label: &str) -> Option<&'static str> {
     match label {
         "build" | "review" | "fix" | "groom" | "retry" => Some(WAIT_TOOLS),
         "plan" | "queue-add" | "triage" | "rebase" | "dig" => Some(BASE_TOOLS),
-        "docsfull" | "docsweep" | "security" => Some(READ_TOOLS),
+        "docsfull" | "docsweep" | "security" | "ux" => Some(READ_TOOLS),
         _ => None,
     }
 }

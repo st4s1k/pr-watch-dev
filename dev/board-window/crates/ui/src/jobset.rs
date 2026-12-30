@@ -132,6 +132,16 @@ pub fn settings(ui: &mut Ui, b: &mut Board) {
                                             ),
                                         );
                                     }
+                                    "ux" => {
+                                        drop(
+                                            ui.label(
+                                                RichText::new(
+                                                    "once a day · 6 h when App queue <= 1",
+                                                )
+                                                .color(t.faint),
+                                            ),
+                                        );
+                                    }
                                     "retry" => {
                                         drop(ui.label(RichText::new("on retry").color(t.faint)));
                                     }

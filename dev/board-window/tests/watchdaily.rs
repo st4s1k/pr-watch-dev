@@ -626,7 +626,7 @@ fn security_scanner_triggers_per_commit_and_daily_full_and_respects_holds() {
     use prw_dev::watchdog::daily::SECURITY;
 
     let mut w = world();
-    w.demand.security_room = true;
+    w.demand.extra_rooms.insert("security");
     w.demand.main_head = "sha2".into();
     w.set(
         SECURITY_FILE,
@@ -648,7 +648,7 @@ fn security_scanner_triggers_per_commit_and_daily_full_and_respects_holds() {
     );
 
     let mut full = world();
-    full.demand.security_room = true;
+    full.demand.extra_rooms.insert("security");
     full.demand.main_head = "sha1".into();
     full.set(
         SECURITY_FILE,
@@ -669,21 +669,75 @@ fn security_scanner_triggers_per_commit_and_daily_full_and_respects_holds() {
     );
 
     let mut running = world();
-    running.demand.security_room = true;
+    running.demand.extra_rooms.insert("security");
     running.demand.main_head = "sha2".into();
     running.tmux.insert(SECURITY.into());
     watchkit::security_due(&mut running);
-    assert!(running.started.is_empty());
+    assert_eq!(running.started, Vec::<String>::new());
 
     let mut held_pause = paused("security", world());
-    held_pause.demand.security_room = true;
+    held_pause.demand.extra_rooms.insert("security");
     held_pause.demand.main_head = "sha2".into();
     watchkit::security_due(&mut held_pause);
-    assert!(held_pause.started.is_empty());
+    assert_eq!(held_pause.started, Vec::<String>::new());
 
     let mut no_room = world();
-    no_room.demand.security_room = false;
     no_room.demand.main_head = "sha2".into();
     watchkit::security_due(&mut no_room);
-    assert!(no_room.started.is_empty());
+    assert_eq!(no_room.started, Vec::<String>::new());
+}
+
+#[test]
+fn ux_audit_triggers_daily_or_on_low_app_queue_and_respects_holds() {
+    use prw_dev::watchdog::daily::{UX_AUDIT, UX_AUDIT_DEMAND_GAP, UX_AUDIT_TRIED};
+
+    let mut daily = world();
+    daily.set(UX_AUDIT_TRIED, &format!("{}\n", NOW - DAY.cast_signed()));
+    watchkit::ux_due(&mut daily);
+    assert_eq!(daily.started.len(), 1);
+    assert!(
+        daily.started[0].starts_with(UX_AUDIT),
+        "{:?}",
+        daily.started
+    );
+    assert!(
+        daily.started[0].ends_with("ux-audit"),
+        "{:?}",
+        daily.started
+    );
+
+    let mut demand = world();
+    demand.set(UX_AUDIT_TRIED, &format!("{}\n", NOW - UX_AUDIT_DEMAND_GAP));
+    demand.demand.app_queued = 1;
+    demand.demand.extra_rooms.insert("ux");
+    watchkit::ux_due(&mut demand);
+    assert_eq!(demand.started.len(), 1);
+
+    let mut busy_app = world();
+    busy_app.set(UX_AUDIT_TRIED, &format!("{}\n", NOW - UX_AUDIT_DEMAND_GAP));
+    busy_app.demand.app_queued = 2;
+    busy_app.demand.extra_rooms.insert("ux");
+    watchkit::ux_due(&mut busy_app);
+    assert_eq!(busy_app.started, Vec::<String>::new());
+
+    let mut cooldown = world();
+    cooldown.set(
+        UX_AUDIT_TRIED,
+        &format!("{}\n", NOW - UX_AUDIT_DEMAND_GAP + 60),
+    );
+    cooldown.demand.app_queued = 0;
+    cooldown.demand.extra_rooms.insert("ux");
+    watchkit::ux_due(&mut cooldown);
+    assert_eq!(cooldown.started, Vec::<String>::new());
+
+    let mut paused_ux = paused("ux", world());
+    paused_ux.set(UX_AUDIT_TRIED, &format!("{}\n", NOW - DAY.cast_signed()));
+    watchkit::ux_due(&mut paused_ux);
+    assert_eq!(paused_ux.started, Vec::<String>::new());
+
+    let mut running = world();
+    running.set(UX_AUDIT_TRIED, &format!("{}\n", NOW - DAY.cast_signed()));
+    running.tmux.insert(UX_AUDIT.into());
+    watchkit::ux_due(&mut running);
+    assert_eq!(running.started, Vec::<String>::new());
 }

@@ -1333,7 +1333,7 @@ impl<'a> Session<'a> {
 
     pub fn name(lane: &str, label: &str) -> String {
         match (label, lane) {
-            ("doctor" | "triage" | "finder" | "optimizer" | "security", _) => {
+            ("doctor" | "triage" | "finder" | "optimizer" | "security" | "ux", _) => {
                 format!("pr-watch-{label}")
             }
             ("docsweep" | "docsfull", _) => "pr-watch-docs".to_string(),

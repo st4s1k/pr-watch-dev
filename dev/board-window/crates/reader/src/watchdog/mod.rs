@@ -15,6 +15,9 @@ pub mod daily {
     pub const OPTIMIZER_DEMAND_GAP: i64 = 4 * 3600;
     pub const SECURITY: &str = "pr-watch-security";
     pub const SECURITY_TRIED: &str = ".watchdog-security";
+    pub const UX_AUDIT: &str = "pr-watch-ux";
+    pub const UX_AUDIT_TRIED: &str = ".watchdog-ux";
+    pub const UX_AUDIT_DEMAND_GAP: i64 = 6 * 3600;
 }
 
 pub mod handover {

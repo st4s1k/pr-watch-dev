@@ -11,12 +11,13 @@ use crate::cmds::devhome::DevHome;
 use crate::cmds::optimizer::scorecard::{Scorecard, SCORECARD_FILE, TRACKED_LANES};
 use crate::cmds::refactorfind::RefactorAudit;
 use crate::cmds::securityscan::{SecurityState, SECURITY_FILE};
+use crate::cmds::uxaudit::{UxAuditState, UX_AUDIT_FILE};
 use crate::queue::text::slug_of;
 use crate::said::Said;
 use crate::standing::{Stage, Standing};
 use crate::watchdog::daily::{
     FINDER, FINDER_DEMAND_GAP, FINDER_TRIED, OPTIMIZER, OPTIMIZER_DEMAND_GAP, OPTIMIZER_TRIED,
-    SECURITY, SECURITY_TRIED,
+    SECURITY, SECURITY_TRIED, UX_AUDIT, UX_AUDIT_DEMAND_GAP, UX_AUDIT_TRIED,
 };
 use crate::watchdog::trouble::CUT;
 use jiff::civil::DateTime;
@@ -408,6 +409,39 @@ fn security(
     }
 }
 
+fn ux(
+    kept: &mut Kept,
+    tools: &Path,
+    now: &Zoned,
+    panes: &[(String, String)],
+    session_runs: bool,
+) -> Job {
+    let state = kept
+        .read(&DevHome::of(tools).join("state").join(UX_AUDIT_FILE))
+        .map(|text| UxAuditState::of(&text))
+        .unwrap_or_default();
+    let gap = if queued_ids(kept, tools, "app").len() <= 1 {
+        UX_AUDIT_DEMAND_GAP
+    } else {
+        DAY
+    };
+    daily_job(
+        kept,
+        tools,
+        now,
+        panes,
+        session_runs,
+        DailyJob {
+            key: "ux",
+            name: "UX/UI audit",
+            tried: UX_AUDIT_TRIED,
+            pane: UX_AUDIT,
+            gap,
+            tip: state.summary_tip(now),
+        },
+    )
+}
+
 pub fn read(
     kept: &mut Kept,
     tools: &Path,
@@ -441,6 +475,7 @@ pub fn read(
             "finder" => finder(kept, tools, now, panes, session_runs),
             "optimizer" => optimizer(kept, tools, now, panes, session_runs),
             "security" => security(kept, tools, now, panes, session_runs),
+            "ux" => ux(kept, tools, now, panes, session_runs),
             _ => Job {
                 state: if session_runs {
                     "Running".into()

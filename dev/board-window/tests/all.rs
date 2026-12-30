@@ -177,6 +177,7 @@ mod usagefiles;
 mod usagegate;
 mod usagereport;
 mod usageseries;
+mod uxaudit;
 mod watchdaily;
 mod watchdog;
 mod watchlook;

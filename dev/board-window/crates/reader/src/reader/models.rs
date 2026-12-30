@@ -133,6 +133,7 @@ pub(crate) fn ran(text: &str) -> (String, String) {
             | "finder"
             | "optimizer"
             | "security"
+            | "ux"
     ) {
         parts.next().unwrap_or("")
     } else {
