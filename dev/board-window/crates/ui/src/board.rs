@@ -171,7 +171,8 @@ const WIDEST: f32 = 1100.0;
 
 const FAR: f32 = 1e7;
 
-const FOLDED: [&str; 9] = [
+const FOLDED: [&str; 10] = [
+    "VELOCITY",
     "NEXT RELEASE",
     "ESTIMATES",
     "SETTINGS",

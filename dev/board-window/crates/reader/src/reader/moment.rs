@@ -7,7 +7,7 @@ use super::testsjob::TestsJob;
 use super::{
     buildcosts, building, doctors, done, errors, flight, holds, itemcosts, items, jobrows, lanes,
     later, originlock, parked, queue, quota, releases, runner, sessions, settings, shares, stuck,
-    systems, testsjob, tools, transcripts, usage, waiting, watchdog, Kept,
+    systems, testsjob, tools, transcripts, usage, velocity, waiting, watchdog, Kept,
 };
 use crate::cmds::devhome::DevHome;
 use crate::control::worker::LaneWorker;
@@ -553,6 +553,14 @@ impl Moment {
                 .iter()
                 .filter_map(|j| j.why.as_ref().map(|why| format!("{}: {why}", j.name))),
         );
+        let vel = velocity::Velocity::compute(&velocity::VelocityInputs {
+            log_exists: at.log.is_file(),
+            apart: &apart,
+            runners: &runners,
+            settings: &set,
+            usage: &used,
+            now,
+        });
         read.insert("runners".into(), Self::by_key(&runners));
         read.insert("flights".into(), Self::by_key(&flights));
         read.insert("tests_job".into(), json!(job));
@@ -560,6 +568,7 @@ impl Moment {
         read.remove("errors_counts");
         read.insert("releases".into(), json!(released));
         read.insert("next_release".into(), json!(next_release));
+        read.insert("velocity".into(), json!(vel));
         read.insert("systems".into(), json!(red));
         read.insert("usage".into(), json!(used));
         read.insert("quota".into(), json!(q));

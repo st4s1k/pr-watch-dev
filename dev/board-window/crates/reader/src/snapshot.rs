@@ -25,6 +25,7 @@ use crate::reader::stuck::StuckRow;
 use crate::reader::systems::RedSystem;
 use crate::reader::testsjob::TestsJob;
 use crate::reader::usage::Usage;
+use crate::reader::velocity::{Velocity, VELOCITY_LANES};
 use crate::reader::waiting::Waiting;
 use crate::reader::watchdog::Watchdog;
 use crate::runners::{APP_BUGS, APP_FEATURES};
@@ -145,6 +146,7 @@ pub struct Snapshot {
     pub errors: Arc<Result<Errors, Error>>,
     pub releases: Arc<Released>,
     pub next_release: Arc<NextRelease>,
+    pub velocity: Arc<Velocity>,
     pub systems: Arc<Vec<RedSystem>>,
     pub item_costs: Arc<Vec<SizeRow>>,
     pub item_history: Arc<BTreeMap<Step, History>>,
@@ -393,6 +395,7 @@ impl Snapshot {
             errors: Arc::new(Err(Error::Unread("not read".into()))),
             releases: Arc::new(Released::default()),
             next_release: Arc::new(NextRelease::default()),
+            velocity: Arc::new(Velocity::loading()),
             systems: Arc::new(vec![]),
             item_costs: Arc::new(vec![]),
             item_history: Arc::new(BTreeMap::new()),
@@ -473,12 +476,21 @@ impl Snapshot {
             .collect();
         let has_pace = r.get("pace").is_some();
         let pace = Self::pace_opt(r);
+        let usage = Self::usage_of(r);
+        let settings = Self::settings_of(r);
         let agy_series = Self::agy_series_of(r);
+        let velocity = Self::velocity_of(
+            r,
+            &lanes,
+            &workers,
+            &settings,
+            pace.as_ref().unwrap_or(&usage),
+        );
         Self {
             loaded: true,
             now: Self::text(r, "now").to_string(),
             holds: Arc::new(holds),
-            settings: Arc::new(Self::settings_of(r)),
+            settings: Arc::new(settings),
             watchdog: Arc::new(watchdog_of(r)),
             auto_scale_cap: r["auto_scale_cap"]
                 .as_str()
@@ -492,7 +504,7 @@ impl Snapshot {
             gcp_vm: Arc::new(typed(r, "gcp_vm")),
             sessions: Arc::new(sessions_of(r)),
             log: Arc::new(made(&r["log"], "log")),
-            usage: Arc::new(Self::usage_of(r)),
+            usage: Arc::new(usage),
             pace: Arc::new(pace),
             has_pace,
             quota: Arc::new(quota_of(r)),
@@ -506,6 +518,7 @@ impl Snapshot {
             errors: Arc::new(made(&r["errors"], "errors")),
             releases: Arc::new(typed(r, "releases")),
             next_release: Arc::new(typed(r, "next_release")),
+            velocity: Arc::new(velocity),
             systems: Arc::new(typed(r, "systems")),
             item_costs: Arc::new(Vec::deserialize(&r["item_costs"]).unwrap_or_default()),
             item_history: Arc::new(item_history_of(r)),
@@ -618,6 +631,7 @@ impl Snapshot {
             && (Arc::ptr_eq(&self.errors, &other.errors) || same_res(&self.errors, &other.errors))
             && same_arc(&self.releases, &other.releases)
             && same_arc(&self.next_release, &other.next_release)
+            && same_arc(&self.velocity, &other.velocity)
             && same_arc(&self.systems, &other.systems)
             && same_arc(&self.item_costs, &other.item_costs)
             && same_arc(&self.item_history, &other.item_history)
@@ -731,5 +745,40 @@ impl Snapshot {
 
     pub fn errors_of(r: &Value) -> Result<Errors, Error> {
         made(&r["errors"], "errors")
+    }
+
+    fn velocity_of(
+        r: &Value,
+        lanes: &[Lane],
+        workers: &BTreeMap<String, Vec<Lane>>,
+        settings: &Settings,
+        usage: &Usage,
+    ) -> Velocity {
+        if let Some(mut v) = (!r["velocity"].is_null())
+            .then(|| Velocity::deserialize(&r["velocity"]).ok())
+            .flatten()
+        {
+            if r.get("pace").is_some() {
+                v.apply_usage(usage);
+            }
+            return v;
+        }
+        let up = |l: &Lane| l.runner.as_ref().is_ok_and(|runner| runner.running);
+        let running = lanes
+            .iter()
+            .chain(workers.values().flatten())
+            .filter(|l| up(l))
+            .count();
+        let configured: u32 = VELOCITY_LANES
+            .iter()
+            .map(|&(_, set_key, _)| settings.lanes.get(set_key).map_or(1, |s| s.workers))
+            .sum();
+        let hail_mary = settings.lanes.values().any(|s| s.hail_mary);
+        Velocity::from_fallback(
+            u32::try_from(running).unwrap_or(u32::MAX),
+            configured,
+            hail_mary,
+            usage,
+        )
     }
 }

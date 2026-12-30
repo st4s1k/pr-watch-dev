@@ -104,6 +104,7 @@ mod tray;
 mod usage;
 mod usagecalendar;
 mod usagelabels;
+mod velocity;
 mod watchdog;
 mod weekchart;
 mod whatsnew;

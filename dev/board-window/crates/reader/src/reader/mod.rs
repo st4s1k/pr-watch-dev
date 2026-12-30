@@ -81,6 +81,7 @@ pub mod testsjob;
 pub mod tools;
 pub mod transcripts;
 pub mod usage;
+pub mod velocity;
 pub mod waiting;
 pub mod watchdog;
 pub mod when;

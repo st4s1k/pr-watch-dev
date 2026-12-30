@@ -55,6 +55,27 @@ impl ShipTimes<'_> {
         (!took.is_empty()).then(|| Self::middle_of_last_ten(&took))
     }
 
+    pub(crate) fn cycle_samples(&self) -> Vec<f64> {
+        let mut took = Vec::new();
+        let mut began = None;
+        for l in self.0 {
+            let at = Self::stamp(l);
+            if is_start(l) && at.is_some() {
+                began = at;
+            } else if Self::pushed_sha(l).is_some() {
+                if let (Some(at), Some(started)) = (at, began) {
+                    if at >= started {
+                        took.push((at - started).to_f64().unwrap_or_default() / 60.0);
+                    }
+                    began = None;
+                }
+            } else if Self::is_terminal_build_session(l) && !l.contains("build session: READY") {
+                began = None;
+            }
+        }
+        took
+    }
+
     pub fn usual(apart: &[(&'static str, Vec<String>)]) -> Vec<(&'static str, Option<f64>)> {
         let of = |key: &str| {
             apart

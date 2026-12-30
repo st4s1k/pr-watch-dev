@@ -19,6 +19,7 @@ use crate::snapshot::Lane;
 use crate::tables::{col, nothing, table, text_inset, Cell, Col, Row, RowCut, Table};
 use crate::testruns::TestRuns;
 use crate::topicscard::TopicsCard;
+use crate::velocity::VelocityStrip;
 use crate::Board;
 use eframe::egui::{Label, RichText, Ui};
 use prw_ui::icons::Icon;
@@ -58,6 +59,8 @@ impl Lanes {
     pub fn body(ui: &mut Ui, b: &mut Board) {
         let snap = Arc::clone(&b.snap);
         let unit = snap.usage.week_unit;
+        VelocityStrip::show(ui, b, &snap.velocity);
+        ui.add_space(LANE_GAP);
         if NextReleaseStrip::show(ui, b, &snap.next_release) {
             ui.add_space(LANE_GAP);
         }

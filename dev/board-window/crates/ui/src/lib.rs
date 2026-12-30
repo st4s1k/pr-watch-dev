@@ -128,6 +128,7 @@ pub use prw_dev_reader::topics;
 pub mod topicscard;
 pub use prw_dev_reader::tray;
 pub mod usage;
+pub mod velocity;
 pub use prw_dev_reader::watchdog;
 pub mod weekchart;
 pub use prw_dev_reader::whatsnew;

@@ -69,6 +69,7 @@ pub use prw_dev_reader::testhome;
 pub mod testsjob;
 pub mod topics;
 pub mod tray;
+pub use prw_dev_reader::reader::velocity;
 pub use prw_dev_reader::usage;
 pub mod warmseed;
 pub mod watchdog;

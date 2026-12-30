@@ -1716,23 +1716,79 @@ fn the_release_build_leaves_the_apps_symbols_from_the_arm64_job_alone() {
 
 #[test]
 fn the_release_build_makes_the_windows_and_linux_files_when_asked() {
+    struct Target {
+        name: &'static str,
+        bundler: &'static str,
+        archive: &'static str,
+        tool: &'static str,
+    }
     let text = workflow(RELEASE_BUILD);
-    for (name, archive) in [
-        ("windows", "windows-x86_64.zip"),
-        ("linux", "linux-x86_64.tar.gz"),
+    assert!(
+        text.contains("run: cargo build --release --locked -p prw-bundle\n"),
+        "release-build.yml misses the prw-bundle build step"
+    );
+    for target in [
+        Target {
+            name: "windows",
+            bundler: "target/release/prw-bundle.exe",
+            archive: "windows-x86_64.zip",
+            tool: "windows-x86_64.exe",
+        },
+        Target {
+            name: "linux",
+            bundler: "target/release/prw-bundle",
+            archive: "linux-x86_64.tar.gz",
+            tool: "linux-x86_64",
+        },
     ] {
+        let name = target.name;
         let body = job(&text, name);
+        let bundle = step(body, "Bundle");
+        let files = step(body, "Every file is there");
+        assert!(
+            body.contains("- &bundler\n") || body.contains("- *bundler\n"),
+            "{name} misses the bundler build step"
+        );
         for expected in [
             "if: inputs.others\n".to_string(),
-            "prw-bundle --list".to_string(),
-            format!("sha256sum \"PR-Watch-$VERSION-{archive}\""),
             format!("name: release-files-{name}\n"),
         ] {
             assert!(body.contains(&expected), "{name} misses {expected}");
         }
+        for expected in [
+            "for edition in reviews-only plus; do\n".to_string(),
+            format!(
+                "{} \"--$edition\" --version \"$VERSION\" --out dist\n",
+                target.bundler
+            ),
+        ] {
+            assert!(
+                bundle.contains(&expected),
+                "{name} Bundle misses {expected}"
+            );
+        }
+        for expected in [
+            format!("\"PR-Watch-$VERSION-{}\"", target.archive),
+            format!("\"PR-Watch-$VERSION-{}.sha256\"", target.archive),
+            format!("\"PR-Watch-Plus-$VERSION-{}\"", target.archive),
+            format!("\"PR-Watch-Plus-$VERSION-{}.sha256\"", target.archive),
+            format!("\"pr-watch-$VERSION-{}\"", target.tool),
+            format!("\"pr-watch-$VERSION-{}.sha256\"", target.tool),
+            format!("\"ticket-workflow-$VERSION-{}\"", target.tool),
+            format!("\"ticket-workflow-$VERSION-{}.sha256\"", target.tool),
+        ] {
+            assert!(
+                files.contains(&expected),
+                "{name} Every file is there misses {expected}"
+            );
+        }
         assert!(
             !body.contains("git ls-files"),
             "{name} has its own file list"
+        );
+        assert!(
+            !body.contains("PR-Watch-Dev") && !bundle.contains(" dev"),
+            "{name} must not bundle a dev edition"
         );
     }
 }

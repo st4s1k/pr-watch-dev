@@ -17,7 +17,7 @@ use common::{next, saved};
 use prw_dev_ui::Recorder;
 use std::time::Duration;
 
-const CARDS: [&str; 40] = [
+const CARDS: [&str; 41] = [
     "USAGE",
     "WEEK CHART",
     "RUNNERS",
@@ -30,6 +30,7 @@ const CARDS: [&str; 40] = [
     "SESSIONS",
     "RELEASED",
     "QUEUES",
+    "VELOCITY",
     "NEXT RELEASE",
     "ESTIMATES",
     "FEATURES",
@@ -665,6 +666,7 @@ fn one_look_per_kind() {
             let r = n.rect();
             let name = n.accesskit_node().label().unwrap_or_default();
             let inner_arrow = name.ends_with(" up") || name.ends_with(" down");
+            let velocity_strip = name == "Velocity" && r.height() >= 24.0;
             let header_button = r.width() > 22.5
                 && matches!(
                     name.as_str(),
@@ -672,7 +674,7 @@ fn one_look_per_kind() {
                 );
             let want = if header_button { 20.0 } else { 22.0 };
             assert!(
-                inner_arrow || (r.height() - want).abs() <= 0.5,
+                inner_arrow || velocity_strip || (r.height() - want).abs() <= 0.5,
                 "{name} is {} tall, not {want} ({mode})",
                 r.height()
             );
