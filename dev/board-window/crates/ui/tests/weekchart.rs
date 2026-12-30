@@ -495,14 +495,17 @@ fn antigravity_mid_week_refill_shows_post_refill_used_and_day_reset_total() {
 fn antigravity_pool_week_chart_hover_and_footer_show_builds_split() {
     use prw_dev_ui::reader::series::{read_agy_rows, AgyWindow};
     use prw_dev_ui::reader::Kept;
+    use std::time::{Duration, SystemTime};
 
-    let tz = TimeZone::system();
+    let tz = TimeZone::UTC;
     let now_ts = Timestamp::now().as_second();
     let end = now_ts + 3 * DAY;
     let start = end - 7 * DAY;
     let t_build = now_ts - 3600;
     let t_user = now_ts - 1800;
     let t_prw = now_ts - 900;
+    let built_at =
+        SystemTime::UNIX_EPOCH + Duration::from_secs(u64::try_from(t_build + 900).unwrap());
 
     for (pool, step_word, model_source, model_reply) in [
         (
@@ -537,8 +540,9 @@ fn antigravity_pool_week_chart_hover_and_footer_show_builds_split() {
             .strftime("%Y%m%d-%H%M%S")
             .to_string();
         let base = format!("{stamp}-build.txt");
+        let source_path = sessions_dir.join(format!("{base}.source"));
         std::fs::write(
-            sessions_dir.join(format!("{base}.source")),
+            &source_path,
             serde_json::json!({
                 "source": "antigravity",
                 "step": step_word,
@@ -548,7 +552,16 @@ fn antigravity_pool_week_chart_hover_and_footer_show_builds_split() {
             .to_string(),
         )
         .unwrap();
-        std::fs::write(sessions_dir.join(format!("{base}.tokens")), "600000\n").unwrap();
+        let tokens_path = sessions_dir.join(format!("{base}.tokens"));
+        std::fs::write(&tokens_path, "600000\n").unwrap();
+        for path in [&source_path, &tokens_path] {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(built_at)
+                .unwrap();
+        }
 
         let db_path = dir.join("missing.db");
         let log_dir = brain.join("sid-user").join(".system_generated/logs");
