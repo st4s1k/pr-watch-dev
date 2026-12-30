@@ -25,7 +25,7 @@ It also fails when a line's section, its **(Retired …)** mark and its file's `
 
 - **[PR Watch is one developer's tool.](decisions/pr-watch-is-one-developers-tool.md)** — 2026-10-03
 - **[PR Watch knows only the tools it runs on: Git, GitHub, Jira, Claude Code or Antigravity, tmux and macOS.](decisions/pr-watch-knows-only-the-tools-it-runs-on-git.md)** — 2026-10-19
-- **[PR Watch calls GitHub, Jira and Slack itself, with pasted tokens for GitHub and Jira and browser sign-in for Slack (2026-12-23).](decisions/jira-goes-through-acli-like-github-through-gh.md)** — 2026-11-24
+- **[PR Watch calls GitHub and Jira itself with pasted tokens, and has no Slack integration (2026-12-30).](decisions/jira-goes-through-acli-like-github-through-gh.md)** — 2026-11-24
 - **[The word stays "check"](decisions/the-word-stays-check.md)** — 2026-10-03
 - **[Automatic review has no default limits.](decisions/automatic-review-has-no-default-limits.md)** — 2026-10-03
 - **[Security is weighed against ease of use: a fix costs you a prompt or a press only when the harm is likely (2026-12-17).](decisions/security-is-weighed-against-ease-of-use.md)** — 2026-12-17

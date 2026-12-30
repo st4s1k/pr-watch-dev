@@ -5,7 +5,7 @@ section: product
 state: in force
 ---
 
-# PR Watch calls GitHub, Jira and Slack itself, with pasted tokens for GitHub and Jira and browser sign-in for Slack (2026-12-23).
+# PR Watch calls GitHub and Jira itself with pasted tokens, and has no Slack integration (2026-12-30).
 
 PR Watch reads and writes Jira by running `acli`, the way it runs `gh` for GitHub. It keeps no Jira email or API token
 of its own. The sign-in is acli's (`acli jira auth login --web`), done once. PR Watch only checks that acli is
@@ -40,3 +40,7 @@ Jira token lies in a plain file, although SECURITY.md says that tokens are in th
 Then (2026-12-23, topic oauth-sign-in): Slack signs in with one browser button through OAuth PKCE. It needs no secret, no server, and only 10 read scopes. It starts as an internal app in your workspace so reads keep full speed. GitHub and Jira keep pasted tokens with links that tick the scopes, saved in the system's password store. Every service keeps a hidden paste field as a way out. Why: on 2026-12-23, the maintainer settled [oauth-ghes-app] and [oauth-slack-home]. Keeping GitHub and Jira on pasted tokens avoids an app visible to company admins and needs no server for Jira's 1-hour refresh. It also keeps `prw jira fetch` and `prw jira credential` working. An internal Slack app avoids the May 2025 1 req/min cap on unlisted outside apps.
 
 Was: PR Watch calls the Jira and GitHub APIs itself, with a token you paste in the app, and needs neither acli nor gh (2026-12-08).
+
+Then (2026-12-30): PR Watch drops Slack. It calls only GitHub and Jira, both with pasted tokens. Why: on 2026-12-30, the maintainer dropped Slack. Official OAuth needs a Slack app and workspace approval. Browser cookies are risky on a work workspace.
+
+Was: PR Watch calls GitHub, Jira and Slack itself, with pasted tokens for GitHub and Jira and browser sign-in for Slack (2026-12-23).
