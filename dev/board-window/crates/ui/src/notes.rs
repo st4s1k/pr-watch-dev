@@ -1,5 +1,5 @@
 use crate::cards::{chevron, section, Head};
-use crate::controls::{dot, web_link, Controls, Kind};
+use crate::controls::{dot, Controls, Kind};
 use crate::lane::Lanes;
 use crate::links::Links;
 use crate::nosession::{ActionFace, NoSession};
@@ -294,7 +294,7 @@ fn notifications_rows(ui: &mut Ui, b: &mut Board, all: Vec<Note>) {
                         ui.add(Label::new(RichText::new(&words).color(t.text)).wrap());
                         titles(ui, &key, &lines);
                         for link in &links {
-                            web_link(ui, &link.label, &link.url);
+                            Controls::file_link(ui, &link.label, &link.url);
                         }
                     });
                 },

@@ -69,6 +69,9 @@ Batch git show and git grep calls per turn (parallel calls or grouped commands, 
 {which} \
 Scope: {pages}. \
 Drift = words != app (button/setting/step/name gone, renamed, moved); verify vs origin/main code, never memory. \
+Also flag as drift: \
+(1) user-facing terminal commands in README.md or docs/ (excluding docs/development/ and internal session/skill/hook docs) that invoke bundled off-PATH binaries (ticket-workflow, pr-watch, prw) without a runnable path or where an app UI control already owns the action; \
+(2) contradictions against settled DECISIONS.md rules (off-PATH binaries, edition names/capabilities, \"Everything from the dashboard.\"). \
 Ignore pixel sizes, animation trivia, and internal flags omitted on purpose to keep user docs scannable. \
 Record each: {t}/{PROGRAM} run docsweep drift <page> \"<old, few words>\" \"<now, few words>\" <vX.Y.Z> (<page> = repo-root path). \
 Skip drifts already in {home}/queue/app/*.json. \

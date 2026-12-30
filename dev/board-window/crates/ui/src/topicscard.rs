@@ -1,6 +1,6 @@
 use crate::cards::{part, section, Column, Head};
 use crate::cmds::devhome::DevHome;
-use crate::controls::web_link;
+use crate::controls::Controls;
 use crate::discuss::Discuss;
 use crate::links::Links;
 use crate::parts::{fact, quiet, Fact};
@@ -283,7 +283,7 @@ impl TopicsCard {
                     let label = format!("~/.pr-watch-dev/topics/{}.md", t.stem);
                     let path = Self::topic_path(b, &t.stem);
                     match Links::file(&path.to_string_lossy()) {
-                        Some(url) => web_link(ui, &label, &url),
+                        Some(url) => Controls::file_link(ui, &label, &url),
                         None => {
                             ui.add(Label::new(
                                 RichText::new(label).font(regular(BODY)).color(tok.faint),

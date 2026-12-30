@@ -320,7 +320,7 @@ fn a_session_says_its_result_its_cost_and_what_it_ran_on() {
     assert_eq!(Session::mcp_without(None), r#"{"mcpServers":{}}"#);
     assert_eq!(
         Texts::guard_settings("/t's"),
-        r#"{"hooks":{"PreToolUse":[{"matcher":"Bash|Monitor","hooks":[{"type":"command","command":"'/t'\\''s/board-window/target/release/prw-dev' run screenguard"}]}]}}"#
+        r#"{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"'/t'\\''s/board-window/target/release/prw-dev' run screenguard"}]}]}}"#
     );
 }
 

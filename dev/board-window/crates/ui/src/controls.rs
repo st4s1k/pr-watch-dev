@@ -478,6 +478,32 @@ impl Controls {
         Self::pick_with(ui, b, id, read, options, &extras, cmd);
     }
 
+    pub fn file_link(ui: &mut Ui, words: &str, url: &str) {
+        let t = theme::tokens(ui.ctx());
+        let colour = if ui.is_enabled() {
+            theme::Tone::Blue.colour(t)
+        } else {
+            t.faint
+        };
+        let mut text = egui::RichText::new(words)
+            .font(theme::regular(theme::BODY))
+            .color(colour);
+        if theme::forced_hover(ui.ctx()) {
+            text = text.underline();
+        }
+        if ui.link(text).clicked() && url.starts_with("file:///") {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+    }
+
+    pub fn open_link(ui: &mut Ui, words: &str, url: &str) {
+        if url.starts_with("file:///") {
+            Self::file_link(ui, words, url);
+        } else {
+            web_link(ui, words, url);
+        }
+    }
+
     fn pick_with<S: AsRef<str>>(
         ui: &mut Ui,
         b: &mut Board,

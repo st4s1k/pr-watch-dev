@@ -536,6 +536,10 @@ fn a_day_after_the_last_sweep_runs_one_session_then_queues() {
         "dev/runner/charter.md",
         "/t/board-window/target/release/prw-dev run docsweep drift <page> \"<old, few words>\" \"<now, few words>\" <vX.Y.Z>",
         "never edit, commit, push, or queue",
+        "bundled off-PATH binaries (ticket-workflow, pr-watch, prw)",
+        "excluding docs/development/ and internal session/skill/hook docs",
+        "DECISIONS.md",
+        "Everything from the dashboard.",
     ] {
         assert!(task.contains(words), "{words}");
     }

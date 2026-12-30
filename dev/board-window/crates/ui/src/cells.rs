@@ -487,7 +487,7 @@ impl<'a> Cells<'a> {
             ui.add(Label::new(RichText::new(line).color(Self::fade(t.muted, faded))).wrap());
         }
         if let Some((words, url)) = &r.link {
-            crate::controls::web_link(ui, words, url);
+            crate::controls::Controls::open_link(ui, words, url);
         }
         if let Some(p) = &r.parts {
             crate::partslist::in_row(ui, b, p);

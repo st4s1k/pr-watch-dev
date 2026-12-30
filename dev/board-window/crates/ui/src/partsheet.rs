@@ -231,6 +231,12 @@ pub fn sheet(ui: &mut Ui, b: &mut Board) {
         part(ui, b, "web_link", NORMAL, |ui, _, _, _| {
             controls::web_link(ui, "A page", "https://example.invalid");
         });
+        part(ui, b, "file_link", NORMAL, |ui, _, _, _| {
+            Controls::file_link(ui, "A file", "file:///example.md");
+        });
+        part(ui, b, "open_link", NORMAL, |ui, _, _, _| {
+            Controls::open_link(ui, "A link", "https://example.invalid");
+        });
         part(ui, b, "dot", NORMAL, |ui, _, l, _| {
             controls::dot(ui, tone(l).colour(t), true);
         });

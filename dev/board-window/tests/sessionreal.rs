@@ -621,7 +621,7 @@ fn a_refusal_on_antigravity_rests_the_key_tells_the_dev_chat_and_goes_on_as_clau
     let settings = r#"settings={"modelProvider":"gemini"}"#;
     assert_eq!(
         h.out("agy"),
-        format!("gemini-4-neon low key=gem-made-up api=none {settings}\n")
+        format!("gemini-4-neon high key=gem-made-up api=none {settings}\n")
     );
     assert_eq!(
         h.out("agy-prompt").trim(),
@@ -862,7 +862,7 @@ fn on_the_sign_in_agy_starts_with_no_key_disables_g1_credits_and_a_refusal_rests
     let h = &run.home;
     assert_eq!(
         h.out("agy"),
-        "gemini-4-neon medium key=none api=none settings={\"useG1Credits\":false}\n"
+        "gemini-4-neon high key=none api=none settings={\"useG1Credits\":false}\n"
     );
     let asked = h.out("agy-args");
     assert!(

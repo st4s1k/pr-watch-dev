@@ -1277,7 +1277,7 @@ fn the_source_dropdown_has_the_six_sources_and_the_table_follows_the_pick() {
         Some("Claude subscription")
     );
     assert_eq!(
-        h.get_by_label("by size plan xl effort").value().as_deref(),
+        h.get_by_label("by size build xl effort").value().as_deref(),
         Some("high")
     );
     h.get_by_label("by size source").click();
@@ -1313,7 +1313,7 @@ fn the_source_dropdown_has_the_six_sources_and_the_table_follows_the_pick() {
         Some("Antigravity Gemini subscription")
     );
     assert_eq!(
-        h.get_by_label("by size plan xl effort").value().as_deref(),
+        h.get_by_label("by size build xl effort").value().as_deref(),
         Some("xhigh"),
         "the table shows the picked source's cells"
     );
