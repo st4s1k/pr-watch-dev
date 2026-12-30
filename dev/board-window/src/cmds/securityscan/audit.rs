@@ -162,7 +162,13 @@ impl SecurityEngine {
     }
 
     pub fn format_cve_item(cve: &CveFinding, today: &str) -> (String, String) {
-        let slug = slug_of(&format!("security-cve-{}-{}", cve.id, cve.package));
+        let target = if cve.package.is_empty() {
+            format!("{} ({})", cve.id, cve.lockfile)
+        } else {
+            format!("{} {} ({})", cve.id, cve.package, cve.lockfile)
+        };
+        let title = format!("{target}: fix security advisory");
+        let slug = slug_of(&title);
         let patch_note = if cve.patched.is_empty() {
             "No patched version listed yet; mitigate or replace the affected dependency."
                 .to_string()
@@ -173,45 +179,45 @@ impl SecurityEngine {
             )
         };
         let text = format!(
-            "**Fix security advisory {} in {}** *(S · bug)*\n\
+            "**{title}** *(S · bug)*\n\
              Found by Security scanner ({today}) at {}:1.\n\
              Severity: {}. Advisory: {}.\n\
              Exploit/impact: vulnerable dependency in `{}`.\n\
              Fix: {patch_note}\n\
              Test: verify `cargo audit -f {}` reports 0 matches for {}.\n",
-            cve.id,
-            cve.package,
-            cve.lockfile,
-            cve.severity,
-            cve.title,
-            cve.lockfile,
-            cve.lockfile,
-            cve.id
+            cve.lockfile, cve.severity, cve.title, cve.lockfile, cve.lockfile, cve.id
         );
         (slug, text)
     }
 
     pub fn format_secret_item(secret: &SecretFinding, today: &str) -> (String, String) {
-        let slug = slug_of(&format!("security-secret-{}-{}", secret.rule, secret.file));
+        let base = file_basename(&secret.file);
+        let title = format!(
+            "{base}:{}: remove {} secret in {}",
+            secret.line, secret.rule, secret.file
+        );
+        let slug = slug_of(&title);
         let lane_file = &secret.file;
         let text = format!(
-            "**Remove leaked secret ({}) in {}** *(S · bug)*\n\
+            "**{title}** *(S · bug)*\n\
              Found by Security scanner ({today}) at {lane_file}:{}.\n\
              Rule: `{}`. Detail: {}.\n\
              Fix: revoke/rotate the secret, remove it from `{lane_file}`, and add a regression check so secrets never enter tracked files.\n",
-            secret.rule, secret.file, secret.line, secret.rule, secret.description
+            secret.line, secret.rule, secret.description
         );
         (slug, text)
     }
 
     pub fn format_static_item(hit: &StaticFinding, today: &str) -> (String, String) {
-        let slug = slug_of(&format!("security-{}-{}", hit.kind, hit.file));
+        let base = file_basename(&hit.file);
+        let title = format!("{base}:{}: fix {} in {}", hit.line, hit.kind, hit.file);
+        let slug = slug_of(&title);
         let text = format!(
-            "**Fix {} security finding in {}** *(S · bug)*\n\
+            "**{title}** *(S · bug)*\n\
              Found by Security scanner ({today}) at {}:{}.\n\
              Detail: {}.\n\
              Fix: remediate the root cause at {}:{} and add a red-first regression test.\n",
-            hit.kind, hit.file, hit.file, hit.line, hit.detail, hit.file, hit.line
+            hit.file, hit.line, hit.detail, hit.file, hit.line
         );
         (slug, text)
     }
@@ -390,6 +396,14 @@ impl SecurityEngine {
             topics,
         }
     }
+}
+
+fn file_basename(path: &str) -> &str {
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or(path)
 }
 
 fn normalize_asking_topic(raw: &str, today: &str) -> String {

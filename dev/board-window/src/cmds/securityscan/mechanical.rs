@@ -211,7 +211,7 @@ pub fn parse_gitleaks(json: &str) -> Vec<SecretFinding> {
         .collect()
 }
 
-fn is_sha40(text: &str) -> bool {
+pub fn is_sha40(text: &str) -> bool {
     text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -418,11 +418,22 @@ pub fn read_github_alerts(text: &str) -> Vec<AlertNotice> {
 
 pub struct ScanPlan<'a> {
     pub repo: &'a Path,
+    pub dev_repo: &'a Path,
     pub full: bool,
     pub from_sha: &'a str,
     pub changed_files: &'a [String],
     pub diff: &'a str,
     pub gh_alerts_json: &'a str,
+}
+
+impl ScanPlan<'_> {
+    pub fn root_for(&self, rel: &str) -> &Path {
+        if rel.starts_with("dev/") {
+            self.dev_repo
+        } else {
+            self.repo
+        }
+    }
 }
 
 pub fn run_mechanical(tool: &mut dyn MechanicalTool, plan: &ScanPlan<'_>) -> MechanicalReport {
@@ -448,8 +459,9 @@ pub fn run_mechanical(tool: &mut dyn MechanicalTool, plan: &ScanPlan<'_>) -> Mec
 
     let mut audit_missing = false;
     for lock in &lockfiles {
+        let lock_root = plan.root_for(lock);
         if !audit_missing {
-            let res = tool.run_tool("cargo", &["audit", "--json", "-f", lock], plan.repo);
+            let res = tool.run_tool("cargo", &["audit", "--json", "-f", lock], lock_root);
             if res.missing || is_cargo_subcommand_missing(&res) {
                 audit_missing = true;
                 missing.insert("cargo-audit".to_string());
@@ -465,7 +477,7 @@ pub fn run_mechanical(tool: &mut dyn MechanicalTool, plan: &ScanPlan<'_>) -> Mec
             |p| format!("{}/deny.toml", p.display()),
         );
         if tool.file_exists(&deny_toml) {
-            let workdir = dir.map_or_else(|| plan.repo.to_path_buf(), |p| plan.repo.join(p));
+            let workdir = dir.map_or_else(|| lock_root.to_path_buf(), |p| lock_root.join(p));
             let res = tool.run_tool(
                 "cargo",
                 &[
@@ -489,8 +501,9 @@ pub fn run_mechanical(tool: &mut dyn MechanicalTool, plan: &ScanPlan<'_>) -> Mec
         tool.run_tool(
             "gitleaks",
             &[
-                "detect",
-                "--no-git",
+                "git",
+                "--log-level",
+                "error",
                 "--report-format",
                 "json",
                 "--report-path",
@@ -504,7 +517,9 @@ pub fn run_mechanical(tool: &mut dyn MechanicalTool, plan: &ScanPlan<'_>) -> Mec
         tool.run_tool(
             "gitleaks",
             &[
-                "detect",
+                "git",
+                "--log-level",
+                "error",
                 "--log-opts",
                 &range,
                 "--report-format",

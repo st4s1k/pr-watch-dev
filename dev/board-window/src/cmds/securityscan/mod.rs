@@ -11,12 +11,14 @@ use crate::control::holds::Holds;
 use crate::control::SessionHost;
 use crate::program::Program;
 use crate::queue::priority::Priorities;
+use crate::queue::ran::Ran;
 use crate::reader::holds::pause_id;
 use crate::reader::items::Priority;
 use crate::session::cmd::SessionCmd;
 use crate::session::flags::Flags;
 use crate::session::{End, Opts};
 use crate::ship::release::ShipRelease as _;
+use crate::ship::shipenv::ShipEnv;
 use crate::ship::world::Real as Ship;
 use crate::topics;
 use crate::watchdog::alerts::FILE as ALERTS_FILE;
@@ -26,6 +28,7 @@ use audit::{SecurityEngine, SecurityWorld};
 use jiff::{Timestamp, Zoned};
 use mechanical::{MechanicalReport, MechanicalTool, ScanPlan, ToolRun};
 use state::{write_state, SecurityState, SECURITY_FILE};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -33,12 +36,16 @@ use std::time::Duration;
 
 const TOOL_LIMIT: Duration = Duration::from_secs(120);
 
-struct RealTool {
+pub struct RealTool {
     repo: PathBuf,
     dev_repo: PathBuf,
 }
 
 impl RealTool {
+    pub fn new(repo: PathBuf, dev_repo: PathBuf) -> Self {
+        Self { repo, dev_repo }
+    }
+
     fn resolve(&self, rel: &str) -> PathBuf {
         if rel.starts_with("dev/") && self.dev_repo != self.repo {
             self.dev_repo.join(rel)
@@ -48,27 +55,88 @@ impl RealTool {
     }
 }
 
-fn program_exists(program: &str) -> bool {
+pub fn augmented_path(
+    existing: Option<&OsStr>,
+    cargo_home: Option<&OsStr>,
+    home: Option<&OsStr>,
+) -> OsString {
+    let mut dirs: Vec<PathBuf> = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    let cargo_bin = cargo_home
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            home.filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".cargo"))
+        })
+        .map(|base| base.join("bin"));
+    if let Some(bin) = cargo_bin {
+        if !dirs.iter().any(|d| d == &bin) {
+            dirs.push(bin);
+        }
+    }
+    if let Some(raw) = existing {
+        for dir in std::env::split_paths(raw) {
+            if !dir.as_os_str().is_empty() && !dirs.iter().any(|d| d == &dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or_else(|_| existing.unwrap_or_default().to_os_string())
+}
+
+fn tool_path() -> OsString {
+    augmented_path(
+        std::env::var_os("PATH").as_deref(),
+        std::env::var_os("CARGO_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+pub fn resolve_program_in(program: &str, path: &OsStr) -> Option<PathBuf> {
     let p = Path::new(program);
     if p.components().count() > 1 {
-        return p.is_file();
+        return p.is_file().then(|| p.to_path_buf());
     }
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+    std::env::split_paths(path)
+        .map(|dir| dir.join(program))
+        .find(|candidate| candidate.is_file())
+}
+
+pub fn program_exists_in(program: &str, path: &OsStr) -> bool {
+    resolve_program_in(program, path).is_some()
+}
+
+pub fn parse_sha40(ran: &Ran) -> String {
+    if !ran.ok() {
+        return String::new();
+    }
+    let sha = ran.stdout.trim();
+    if mechanical::is_sha40(sha) {
+        sha.to_string()
+    } else {
+        String::new()
+    }
 }
 
 impl MechanicalTool for RealTool {
     fn run_tool(&mut self, program: &str, args: &[&str], cwd: &Path) -> ToolRun {
-        if !program_exists(program) {
+        let path = tool_path();
+        let Some(bin) = resolve_program_in(program, &path) else {
             return ToolRun {
                 missing: true,
                 status: 127,
                 stdout: String::new(),
                 stderr: format!("{program}: not found"),
             };
-        }
-        let mut cmd = Command::new(program);
-        cmd.args(args).current_dir(cwd).stdin(Stdio::null());
+        };
+        let mut cmd = Command::new(&bin);
+        cmd.args(args)
+            .current_dir(cwd)
+            .env("PATH", &path)
+            .stdin(Stdio::null());
         let ended = limited::bounded(&mut cmd, TOOL_LIMIT);
         ToolRun {
             missing: false,
@@ -125,21 +193,48 @@ fn walk_ext(dir: &Path, root: &Path, ext: &str, out: &mut Vec<String>) {
     }
 }
 
-pub struct Real(Ship);
+fn app_repo_of(tools: &Path, env: &ShipEnv) -> PathBuf {
+    if let Some(repo) = &env.repo {
+        return repo.clone();
+    }
+    let parent = tools.parent().unwrap_or(tools);
+    if Program::is_app_repo(parent) {
+        return parent.to_path_buf();
+    }
+    if let Some(sibling) = parent.parent().map(|up| up.join("pr-watch")) {
+        if Program::is_app_repo(&sibling) {
+            return sibling;
+        }
+    }
+    parent.to_path_buf()
+}
+
+pub struct Real {
+    ship: Ship,
+    app_repo: PathBuf,
+    dev_repo: PathBuf,
+}
 
 impl Real {
     pub fn at(tools: &Path) -> Real {
-        Real(Ship::at(tools, ""))
+        Real::at_with(tools, &ShipEnv::from_process())
+    }
+
+    pub fn at_with(tools: &Path, env: &ShipEnv) -> Real {
+        let ship = Ship::at_with(tools, "", env);
+        let app_repo = app_repo_of(&ship.q.tools, env);
+        let dev_repo = Program::dev_repo_of(&ship.q.tools);
+        Real {
+            ship,
+            app_repo,
+            dev_repo,
+        }
     }
 
     fn state_path(&self) -> PathBuf {
-        DevHome::of(&self.0.q.tools)
+        DevHome::of(&self.ship.q.tools)
             .join("state")
             .join(SECURITY_FILE)
-    }
-
-    fn dev_repo(&self) -> PathBuf {
-        Program::dev_repo_of(&self.0.q.tools)
     }
 }
 
@@ -165,7 +260,7 @@ impl SecurityWorld for Real {
 
     fn paused(&mut self) -> bool {
         Holds::bars(
-            &DevHome::of(&self.0.q.tools).join("state"),
+            &DevHome::of(&self.ship.q.tools).join("state"),
             pause_id("security"),
         )
         .is_some()
@@ -182,25 +277,34 @@ impl SecurityWorld for Real {
     }
 
     fn origin_main_sha(&mut self) -> String {
-        if !self.0.q.branch.git(&["fetch", "-q", "origin", "main"]).ok() {
-            eprintln!("security: git fetch origin main failed");
-        }
-        self.0
+        if !self
+            .ship
             .q
             .branch
-            .git(&["rev-parse", "origin/main"])
-            .stdout
-            .trim()
-            .to_string()
+            .run(&self.app_repo, &["fetch", "-q", "origin", "main"], "")
+            .ok()
+        {
+            eprintln!("security: git fetch origin main failed");
+        }
+        let ran = self
+            .ship
+            .q
+            .branch
+            .run(&self.app_repo, &["rev-parse", "origin/main"], "");
+        parse_sha40(&ran)
     }
 
     fn changed_files_since(&mut self, from_sha: &str) -> Vec<String> {
         let range = format!("{from_sha}..origin/main");
-        self.0
+        let ran = self
+            .ship
             .q
             .branch
-            .git(&["diff", "--name-only", &range])
-            .stdout
+            .run(&self.app_repo, &["diff", "--name-only", &range], "");
+        if !ran.ok() {
+            return vec![];
+        }
+        ran.stdout
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty())
@@ -210,7 +314,15 @@ impl SecurityWorld for Real {
 
     fn diff_since(&mut self, from_sha: &str) -> String {
         let range = format!("{from_sha}..origin/main");
-        self.0.q.branch.git(&["diff", "-U3", &range]).stdout
+        let ran = self
+            .ship
+            .q
+            .branch
+            .run(&self.app_repo, &["diff", "-U3", &range], "");
+        if !ran.ok() {
+            return String::new();
+        }
+        ran.stdout
     }
 
     fn mechanical(
@@ -220,17 +332,18 @@ impl SecurityWorld for Real {
         changed: &[String],
         diff: &str,
     ) -> MechanicalReport {
-        let gh_alerts_json =
-            fs::read_to_string(DevHome::of(&self.0.q.tools).join("state").join(ALERTS_FILE))
-                .unwrap_or_default();
-        let mut tool = RealTool {
-            repo: self.0.q.branch.repo.clone(),
-            dev_repo: self.dev_repo(),
-        };
+        let gh_alerts_json = fs::read_to_string(
+            DevHome::of(&self.ship.q.tools)
+                .join("state")
+                .join(ALERTS_FILE),
+        )
+        .unwrap_or_default();
+        let mut tool = RealTool::new(self.app_repo.clone(), self.dev_repo.clone());
         mechanical::run_mechanical(
             &mut tool,
             &ScanPlan {
-                repo: &self.0.q.branch.repo,
+                repo: &self.app_repo,
+                dev_repo: &self.dev_repo,
                 full,
                 from_sha,
                 changed_files: changed,
@@ -243,12 +356,12 @@ impl SecurityWorld for Real {
     fn existing_ids(&mut self) -> Vec<String> {
         ["bugs", "tools", "app", "refactor"]
             .iter()
-            .flat_map(|lane| existing_ids_in(&self.0.q.pairs, lane))
+            .flat_map(|lane| existing_ids_in(&self.ship.q.pairs, lane))
             .collect()
     }
 
     fn open_topics(&mut self) -> Vec<String> {
-        topics::open(&self.0.q.tools)
+        topics::open(&self.ship.q.tools)
             .into_iter()
             .map(|t| t.stem)
             .collect()
@@ -260,8 +373,8 @@ impl SecurityWorld for Real {
             ..Flags::default()
         };
         read_security_answer(&SessionCmd::start_as(
-            &self.0.q.tools,
-            &self.0.q.branch.repo,
+            &self.ship.q.tools,
+            &self.app_repo,
             prompt,
             "security",
             Opts::default(),
@@ -270,13 +383,13 @@ impl SecurityWorld for Real {
     }
 
     fn queue_high(&mut self, lane: &str, text: &str) -> (bool, String, String) {
-        let added = queueadd::add_job_with_id(&self.0.q, text, lane, false);
+        let added = queueadd::add_job_with_id(&self.ship.q, text, lane, false);
         if added.ok {
-            let priorities = Priorities::of(&self.0.q);
+            let priorities = Priorities::of(&self.ship.q);
             if let Err(err) = priorities.locked(|| {
                 let title = priorities.put(Priority::High, lane, &added.id, "security")?;
                 priorities.say(Priority::High, lane, &title, "security");
-                self.0.q.branch.save(&format!("priority high: {title}"));
+                self.ship.q.branch.save(&format!("priority high: {title}"));
                 Ok::<(), Error>(())
             }) {
                 eprintln!("security: could not set high priority: {err}");
@@ -286,7 +399,7 @@ impl SecurityWorld for Real {
     }
 
     fn open_asking_topic(&mut self, slug: &str, text: &str) -> bool {
-        let dir = DevHome::of(&self.0.q.tools).join("topics");
+        let dir = DevHome::of(&self.ship.q.tools).join("topics");
         if fs::create_dir_all(&dir).is_err() {
             return false;
         }
@@ -299,13 +412,13 @@ impl SecurityWorld for Real {
 
     fn places(&mut self) -> (String, String) {
         (
-            self.0.q.tools.display().to_string(),
-            self.0.q.branch.repo.display().to_string(),
+            self.ship.q.tools.display().to_string(),
+            self.app_repo.display().to_string(),
         )
     }
 
     fn say(&mut self, line: &str) {
-        self.0.say(line);
+        self.ship.say(line);
     }
 }
 

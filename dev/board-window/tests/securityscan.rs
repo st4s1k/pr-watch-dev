@@ -5,12 +5,25 @@ use prw_dev::cmds::securityscan::mechanical::{
     ToolRun,
 };
 use prw_dev::cmds::securityscan::state::{write_state, SecurityState, SECURITY_FILE};
+use prw_dev::cmds::securityscan::{
+    augmented_path, parse_sha40, program_exists_in, resolve_program_in, Real, RealTool,
+};
+use prw_dev::queue::ran::Ran;
 use prw_dev::reader::jobclock::DAY;
+use prw_dev::ship::shipenv::ShipEnv;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct RecordedRun {
+    program: String,
+    args: Vec<String>,
+    cwd: PathBuf,
+}
 
 struct FakeTool {
-    runs: Vec<(String, Vec<String>)>,
+    runs: Vec<RecordedRun>,
     files: BTreeMap<String, String>,
     responses: BTreeMap<String, ToolRun>,
 }
@@ -26,11 +39,12 @@ impl FakeTool {
 }
 
 impl MechanicalTool for FakeTool {
-    fn run_tool(&mut self, program: &str, args: &[&str], _cwd: &Path) -> ToolRun {
-        self.runs.push((
-            program.to_string(),
-            args.iter().map(|s| (*s).to_string()).collect(),
-        ));
+    fn run_tool(&mut self, program: &str, args: &[&str], cwd: &Path) -> ToolRun {
+        self.runs.push(RecordedRun {
+            program: program.to_string(),
+            args: args.iter().map(|s| (*s).to_string()).collect(),
+            cwd: cwd.to_path_buf(),
+        });
         let key = format!("{program} {}", args.first().copied().unwrap_or(""));
         self.responses.get(&key).cloned().unwrap_or(ToolRun {
             missing: false,
@@ -222,7 +236,7 @@ fn gitleaks_parser_and_missing_binary_notices_work_gracefully() {
         },
     );
     tool.responses.insert(
-        "gitleaks detect".into(),
+        "gitleaks git".into(),
         ToolRun {
             missing: true,
             status: 127,
@@ -234,6 +248,7 @@ fn gitleaks_parser_and_missing_binary_notices_work_gracefully() {
         &mut tool,
         &ScanPlan {
             repo: Path::new("/repo"),
+            dev_repo: Path::new("/repo"),
             full: true,
             from_sha: "",
             changed_files: &[],
@@ -393,4 +408,377 @@ READY security
     let skipped = SecurityEngine::pass(&mut w2, false);
     assert!(!skipped.ran_full && !skipped.ran_commit);
     assert_eq!(w2.prompts, Vec::<String>::new());
+}
+
+#[test]
+fn formatted_mechanical_items_produce_distinct_slugs_and_queue_ids() {
+    use prw_dev::cmds::securityscan::mechanical::{CveFinding, SecretFinding, StaticFinding};
+    use prw_dev::queue::checks::Checks;
+    use prw_dev::queue::text::slug_of;
+
+    let hit_a = StaticFinding {
+        kind: "unpinned-action".into(),
+        file: ".github/workflows/linux-check.yml".into(),
+        line: 116,
+        detail: "GitHub Action `actions/checkout@v4` is not pinned".into(),
+        lane: "tools",
+    };
+    let hit_b = StaticFinding {
+        kind: "unpinned-action".into(),
+        file: ".github/workflows/rust.yml".into(),
+        line: 39,
+        detail: "GitHub Action `actions/checkout@v4` is not pinned".into(),
+        lane: "tools",
+    };
+    let (slug_a, text_a) = SecurityEngine::format_static_item(&hit_a, "2026-12-30");
+    let (slug_b, text_b) = SecurityEngine::format_static_item(&hit_b, "2026-12-30");
+    let id_a = slug_of(&Checks::title(&text_a));
+    let id_b = slug_of(&Checks::title(&text_b));
+    assert!(slug_a.len() <= 40 && slug_b.len() <= 40);
+    assert!(id_a.len() <= 40 && id_b.len() <= 40);
+    assert_ne!(slug_a, slug_b);
+    assert_ne!(id_a, id_b);
+    assert_eq!(slug_a, id_a);
+    assert_eq!(slug_b, id_b);
+
+    let cve_a = CveFinding {
+        id: "RUSTSEC-2026-0001".into(),
+        package: "openssl".into(),
+        title: "Overflow".into(),
+        severity: "high".into(),
+        patched: ">=0.10.66".into(),
+        lockfile: "Cargo.lock".into(),
+        lane: "bugs",
+    };
+    let cve_b = CveFinding {
+        id: "RUSTSEC-2026-0002".into(),
+        package: "openssl".into(),
+        title: "Use after free".into(),
+        severity: "high".into(),
+        patched: ">=0.10.67".into(),
+        lockfile: "Cargo.lock".into(),
+        lane: "bugs",
+    };
+    let cve_c = CveFinding {
+        id: "RUSTSEC-2026-0001".into(),
+        package: "openssl".into(),
+        title: "Overflow".into(),
+        severity: "high".into(),
+        patched: ">=0.10.66".into(),
+        lockfile: "dev/board-window/Cargo.lock".into(),
+        lane: "tools",
+    };
+    let (cs_a, ct_a) = SecurityEngine::format_cve_item(&cve_a, "2026-12-30");
+    let (cs_b, ct_b) = SecurityEngine::format_cve_item(&cve_b, "2026-12-30");
+    let (cs_c, ct_c) = SecurityEngine::format_cve_item(&cve_c, "2026-12-30");
+    let cid_a = slug_of(&Checks::title(&ct_a));
+    let cid_b = slug_of(&Checks::title(&ct_b));
+    let cid_c = slug_of(&Checks::title(&ct_c));
+    assert_ne!(cs_a, cs_b);
+    assert_ne!(cs_a, cs_c);
+    assert_ne!(cid_a, cid_b);
+    assert_ne!(cid_a, cid_c);
+    assert_eq!(cs_a, cid_a);
+    assert_eq!(cs_b, cid_b);
+    assert_eq!(cs_c, cid_c);
+
+    let sec_a = SecretFinding {
+        rule: "github-pat".into(),
+        file: "crates/core/src/auth.rs".into(),
+        line: 42,
+        description: "GitHub PAT".into(),
+        commit: "abc".into(),
+    };
+    let sec_b = SecretFinding {
+        rule: "github-pat".into(),
+        file: "crates/core/src/sync.rs".into(),
+        line: 18,
+        description: "GitHub PAT".into(),
+        commit: "def".into(),
+    };
+    let (ss_a, st_a) = SecurityEngine::format_secret_item(&sec_a, "2026-12-30");
+    let (ss_b, st_b) = SecurityEngine::format_secret_item(&sec_b, "2026-12-30");
+    let sid_a = slug_of(&Checks::title(&st_a));
+    let sid_b = slug_of(&Checks::title(&st_b));
+    assert_ne!(ss_a, ss_b);
+    assert_ne!(sid_a, sid_b);
+    assert_eq!(ss_a, sid_a);
+    assert_eq!(ss_b, sid_b);
+
+    let mut w = FakeWorld::new();
+    w.mech.static_hits = vec![hit_a, hit_b];
+    let pass = SecurityEngine::pass(&mut w, true);
+    assert_eq!(pass.queued, 2);
+    assert_eq!(w.queued.len(), 2);
+}
+
+#[test]
+fn gitleaks_full_scan_uses_git_and_lockfiles_route_to_their_repo() {
+    let mut tool = FakeTool::new();
+    tool.files.insert("Cargo.lock".into(), String::new());
+    tool.files.insert("deny.toml".into(), String::new());
+    tool.files
+        .insert("dev/board-window/Cargo.lock".into(), String::new());
+    tool.files
+        .insert("dev/board-window/deny.toml".into(), String::new());
+
+    let _ = run_mechanical(
+        &mut tool,
+        &ScanPlan {
+            repo: Path::new("/app-repo"),
+            dev_repo: Path::new("/dev-repo"),
+            full: true,
+            from_sha: "",
+            changed_files: &[],
+            diff: "",
+            gh_alerts_json: "",
+        },
+    );
+
+    let gl = tool
+        .runs
+        .iter()
+        .find(|r| r.program == "gitleaks")
+        .expect("gitleaks invoked");
+    assert_eq!(gl.args.first().map(String::as_str), Some("git"));
+    assert!(!gl.args.iter().any(|a| a == "--no-git"));
+    assert_eq!(gl.cwd, Path::new("/app-repo"));
+
+    let app_audit = tool
+        .runs
+        .iter()
+        .find(|r| r.program == "cargo" && r.args.iter().any(|a| a == "Cargo.lock"))
+        .expect("app cargo audit");
+    assert_eq!(app_audit.cwd, Path::new("/app-repo"));
+
+    let dev_audit = tool
+        .runs
+        .iter()
+        .find(|r| r.program == "cargo" && r.args.iter().any(|a| a == "dev/board-window/Cargo.lock"))
+        .expect("dev cargo audit");
+    assert_eq!(dev_audit.cwd, Path::new("/dev-repo"));
+
+    let deny_cwds: Vec<&Path> = tool
+        .runs
+        .iter()
+        .filter(|r| r.program == "cargo" && r.args.first().map(String::as_str) == Some("deny"))
+        .map(|r| r.cwd.as_path())
+        .collect();
+    assert_eq!(
+        deny_cwds,
+        vec![
+            Path::new("/app-repo"),
+            Path::new("/dev-repo/dev/board-window")
+        ]
+    );
+}
+
+fn init_git_repo(dir: &Path, seed: &str) -> String {
+    let run = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    std::fs::create_dir_all(dir).unwrap();
+    run(&["init", "-q", "-b", "main"]);
+    run(&["config", "user.email", "test@example.com"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "commit.gpgsign", "false"]);
+    std::fs::write(dir.join("README.md"), format!("{seed}\n")).unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-q", "--no-verify", "-m", seed]);
+    run(&["rev-parse", "HEAD"])
+}
+
+#[test]
+fn failed_rev_parse_returns_empty_and_never_saves_origin_main_literal() {
+    let failed = Ran {
+        status: 128,
+        stdout: "origin/main\n".into(),
+        stderr: "fatal: ambiguous argument 'origin/main'".into(),
+    };
+    assert_eq!(parse_sha40(&failed), "");
+
+    let non_hex = Ran {
+        status: 0,
+        stdout: "origin/main\n".into(),
+        stderr: String::new(),
+    };
+    assert_eq!(parse_sha40(&non_hex), "");
+
+    let good_sha = "0123456789abcdef0123456789abcdef01234567";
+    let valid = Ran {
+        status: 0,
+        stdout: format!("{good_sha}\n"),
+        stderr: String::new(),
+    };
+    assert_eq!(parse_sha40(&valid), good_sha);
+
+    let root = std::env::temp_dir().join(format!("sec-bad-rev-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let app = root.join("pr-watch");
+    let dev_repo = root.join("pr-watch-dev");
+    let tools = dev_repo.join("dev");
+    init_git_repo(&app, "app-bad-rev");
+    init_git_repo(&dev_repo, "dev-bad-rev");
+    std::fs::create_dir_all(app.join("crates")).unwrap();
+    std::fs::write(app.join("Cargo.toml"), "[workspace]\n").unwrap();
+    std::fs::create_dir_all(&tools).unwrap();
+
+    let env = ShipEnv {
+        lane: "tools".into(),
+        ..ShipEnv::default()
+    };
+    let mut real = Real::at_with(&tools, &env);
+    assert_eq!(real.origin_main_sha(), "");
+    let _ = std::fs::remove_dir_all(&root);
+
+    let mut fake = FakeWorld::new();
+    fake.head = String::new();
+    let pass = SecurityEngine::pass(&mut fake, true);
+    assert!(pass.ran_full);
+    assert_eq!(fake.saved.expect("saved").last_commit_sha, "");
+}
+
+#[test]
+fn real_under_tools_lane_uses_app_repo_for_git_places_and_mechanical_scans() {
+    let root = std::env::temp_dir().join(format!("sec-tools-lane-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let app = root.join("pr-watch");
+    let dev_repo = root.join("pr-watch-dev");
+    let tools = dev_repo.join("dev");
+
+    let app_sha = init_git_repo(&app, "app-seed");
+    let dev_sha = init_git_repo(&dev_repo, "dev-seed");
+    assert_ne!(app_sha, dev_sha);
+
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(&app)
+        .args(["update-ref", "refs/remotes/origin/main", &app_sha])
+        .status()
+        .expect("update-ref");
+    assert!(status.success());
+
+    std::fs::create_dir_all(app.join("crates/core/src")).unwrap();
+    std::fs::write(app.join("Cargo.toml"), "[workspace]\n").unwrap();
+    std::fs::write(app.join("Cargo.lock"), "app-lock\n").unwrap();
+    std::fs::write(
+        app.join("crates/core/src/bad.rs"),
+        "fn x() { let _ = Client::builder().danger_accept_invalid_certs(true); }\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(app.join(".github/workflows")).unwrap();
+    std::fs::write(
+        app.join(".github/workflows/ci.yml"),
+        "steps:\n  - uses: actions/checkout@v4\n",
+    )
+    .unwrap();
+
+    std::fs::create_dir_all(tools.join("board-window")).unwrap();
+    std::fs::write(tools.join("board-window/Cargo.lock"), "dev-lock\n").unwrap();
+
+    let env = ShipEnv {
+        lane: "tools".into(),
+        ..ShipEnv::default()
+    };
+    let mut real = Real::at_with(&tools, &env);
+    let (got_tools, got_repo) = real.places();
+    assert_eq!(Path::new(&got_tools), tools.as_path());
+    assert_eq!(Path::new(&got_repo), app.as_path());
+    assert_eq!(real.origin_main_sha(), app_sha);
+
+    let rt = RealTool::new(app.clone(), dev_repo.clone());
+    assert!(rt.file_exists("Cargo.lock"));
+    assert_eq!(rt.read_file("Cargo.lock").as_deref(), Some("app-lock\n"));
+    assert!(rt.file_exists("dev/board-window/Cargo.lock"));
+    assert_eq!(
+        rt.read_file("dev/board-window/Cargo.lock").as_deref(),
+        Some("dev-lock\n")
+    );
+    assert_eq!(
+        rt.list_files(".github/workflows", "yml"),
+        vec![".github/workflows/ci.yml"]
+    );
+    assert_eq!(
+        rt.list_files("crates", "rs"),
+        vec!["crates/core/src/bad.rs"]
+    );
+
+    std::fs::remove_file(app.join("Cargo.lock")).unwrap();
+    std::fs::remove_file(tools.join("board-window/Cargo.lock")).unwrap();
+    let report = real.mechanical(true, "", &[], "");
+    assert!(report
+        .static_hits
+        .iter()
+        .any(|h| h.kind == "unpinned-action" && h.file == ".github/workflows/ci.yml"));
+    assert!(report
+        .static_hits
+        .iter()
+        .any(|h| h.kind == "invalid-certs" && h.file == "crates/core/src/bad.rs"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn augmented_path_prepends_homebrew_local_and_cargo_bin_and_finds_tools() {
+    let root = std::env::temp_dir().join(format!("sec-path-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let cargo_home = root.join("custom-cargo");
+    let cargo_bin = cargo_home.join("bin");
+    let home = root.join("home");
+    let home_cargo_bin = home.join(".cargo/bin");
+    std::fs::create_dir_all(&cargo_bin).unwrap();
+    std::fs::create_dir_all(&home_cargo_bin).unwrap();
+    let audit_bin = cargo_bin.join("fake-cargo-audit");
+    let home_bin = home_cargo_bin.join("fake-home-audit");
+    std::fs::write(&audit_bin, "#!/bin/sh\n").unwrap();
+    std::fs::write(&home_bin, "#!/bin/sh\n").unwrap();
+
+    let with_cargo_home = augmented_path(
+        Some(OsStr::new("/usr/bin:/bin:/opt/homebrew/bin")),
+        Some(cargo_home.as_os_str()),
+        Some(home.as_os_str()),
+    );
+    let dirs: Vec<PathBuf> = std::env::split_paths(&with_cargo_home).collect();
+    assert_eq!(
+        dirs,
+        vec![
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+            cargo_bin.clone(),
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/bin"),
+        ]
+    );
+    assert!(program_exists_in("fake-cargo-audit", &with_cargo_home));
+    assert_eq!(
+        resolve_program_in("fake-cargo-audit", &with_cargo_home),
+        Some(audit_bin)
+    );
+    assert!(!program_exists_in(
+        "fake-cargo-audit",
+        OsStr::new("/usr/bin:/bin")
+    ));
+
+    let with_home = augmented_path(
+        Some(OsStr::new("/usr/bin:/bin")),
+        None,
+        Some(home.as_os_str()),
+    );
+    let home_dirs: Vec<PathBuf> = std::env::split_paths(&with_home).collect();
+    assert_eq!(home_dirs[2], home_cargo_bin);
+    assert!(program_exists_in("fake-home-audit", &with_home));
+
+    let _ = std::fs::remove_dir_all(&root);
 }
