@@ -422,3 +422,171 @@ fn a_kept_full_week_whose_reset_is_ahead_stays_full() {
     let unread = || Err(prw_dev::Error::Refused("no read".into()));
     assert!(c.world(unread).week_full(now()));
 }
+
+#[test]
+fn antigravity_pool_series_attributes_runner_sessions_and_keeps_claude_sub_unchanged() {
+    use prw_dev::cmds::devhome::DevHome;
+    use prw_dev::reader::series::{agy_split, read_agy_rows, AgyWindow};
+    use prw_dev::reader::sources::Pool;
+    use prw_dev::reader::Kept;
+
+    let c = Case::new("agy-and-claude-series");
+    let reset = now() + 7 * DAY / 2;
+    let clone = "-Users-x-pr-watch";
+    let checkout = "-Users-x-tickets--pr-watch-checkouts--a-1";
+    c.runner("b1", now() - 2 * DAY, "build");
+    c.log(clone, "b1", &[(now() - 2 * DAY, 20000.0)]);
+    c.log(clone, "me", &[(now() - DAY, 10000.0)]);
+    c.log(checkout, "p1", &[(now() - DAY, 10000.0)]);
+    c.reading(40.0, reset, Value::Null);
+
+    let zone = tz();
+    let now_s = now() / 1000;
+    let start_s = (reset - 7 * DAY) / 1000;
+    let end_s = reset / 1000;
+    let dev_home = DevHome::of(&c.dir);
+    let sessions_dir = dev_home.join("sessions");
+    let state_dir = dev_home.join("state");
+    fs::create_dir_all(&sessions_dir).unwrap();
+    fs::create_dir_all(&state_dir).unwrap();
+
+    let stamp_claude = Timestamp::from_second(now_s - 3600)
+        .unwrap()
+        .to_zoned(zone.clone())
+        .strftime("%Y%m%d-%H%M%S")
+        .to_string();
+    let base_claude = format!("{stamp_claude}-build.txt");
+    fs::write(
+        sessions_dir.join(format!("{base_claude}.source")),
+        json!({
+            "source": "antigravity",
+            "step": "antigravity-claude-subscription",
+            "model": "claude-opus-5-5",
+            "effort": "high"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        sessions_dir.join(format!("{base_claude}.tokens")),
+        "750000\n",
+    )
+    .unwrap();
+
+    let log_stamp = Timestamp::from_second(now_s - 1800)
+        .unwrap()
+        .to_zoned(zone.clone())
+        .strftime("%Y-%m-%d %H:%M")
+        .to_string();
+    fs::write(
+        state_dir.join("queue.log"),
+        format!(
+            "{log_stamp} [tools]   build session: READY abc1234 item · Antigravity 250.0k tokens · gemini-4-neon · high\n"
+        ),
+    )
+    .unwrap();
+
+    let brain = c.dir.join("brain");
+    fs::create_dir_all(&brain).unwrap();
+    for (sid, model, tokens) in [
+        ("sid-user-claude", "claude-sonnet-5-5-high", 250_000_u64),
+        ("sid-user-gemini", "gemini-4-neon-high", 750_000_u64),
+    ] {
+        let log_dir = brain.join(sid).join(".system_generated/logs");
+        fs::create_dir_all(&log_dir).unwrap();
+        let ts = Timestamp::from_second(now_s - 900).unwrap().to_string();
+        let line = json!({
+            "step_index": 1,
+            "created_at": ts,
+            "type": "PLANNER_RESPONSE",
+            "model": model,
+            "input_tokens": tokens,
+            "output_tokens": 0,
+            "content": "ok"
+        });
+        fs::write(log_dir.join("transcript_full.jsonl"), format!("{line}\n")).unwrap();
+    }
+
+    let db_path = c.dir.join("pr-watch.db");
+    {
+        let db = prw_store::store::open(&db_path).unwrap();
+        db.write(|tx| {
+            tx.exec(
+                "INSERT INTO sessions (id, kind, key, pr, job, host, claude, since, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                ("s1", "review", "k1", "org/repo#1", "j1", "github.com", "sid-prw-claude", now_s - 600, "done"),
+            )
+        })
+        .unwrap();
+    }
+    let prw_dir = brain.join("sid-prw-claude").join(".system_generated/logs");
+    fs::create_dir_all(&prw_dir).unwrap();
+    let prw_line = json!({
+        "step_index": 1,
+        "created_at": Timestamp::from_second(now_s - 600).unwrap().to_string(),
+        "type": "PLANNER_RESPONSE",
+        "model": "claude-opus-5-5-high",
+        "input_tokens": 250_000_u64,
+        "output_tokens": 0,
+        "content": "ok"
+    });
+    fs::write(
+        prw_dir.join("transcript_full.jsonl"),
+        format!("{prw_line}\n"),
+    )
+    .unwrap();
+
+    let mut kept = Kept::default();
+    let claude_rows = read_agy_rows(
+        &mut kept,
+        &c.dir,
+        &brain,
+        &db_path,
+        AgyWindow {
+            pool: Pool::Claude,
+            start: start_s,
+            end: end_s,
+        },
+        &zone,
+    );
+    let claude_split = agy_split(&[(now_s, 100.0)], &claude_rows, start_s, end_s).unwrap();
+    assert!(
+        (claude_split.builds.last().unwrap()[1] - 60.0).abs() < 0.2,
+        "Antigravity Claude builds={:?}",
+        claude_split.builds.last()
+    );
+    assert!(
+        (claude_split.prwatch.last().unwrap()[1] - 20.0).abs() < 0.2,
+        "Antigravity Claude prwatch={:?}",
+        claude_split.prwatch.last()
+    );
+
+    let gemini_rows = read_agy_rows(
+        &mut kept,
+        &c.dir,
+        &brain,
+        &db_path,
+        AgyWindow {
+            pool: Pool::Gemini,
+            start: start_s,
+            end: end_s,
+        },
+        &zone,
+    );
+    let gemini_split = agy_split(&[(now_s, 80.0)], &gemini_rows, start_s, end_s).unwrap();
+    assert!(
+        (gemini_split.builds.last().unwrap()[1] - 20.0).abs() < 0.2,
+        "Antigravity Gemini builds={:?}",
+        gemini_split.builds.last()
+    );
+
+    let got = c.series();
+    assert_eq!(
+        (
+            last(&got["builds"]).1,
+            last(&got["prwatch"]).1,
+            last(&got["points"]).1
+        ),
+        (20.0, 10.0, 40.0),
+        "Claude subscription week series stays unchanged"
+    );
+}

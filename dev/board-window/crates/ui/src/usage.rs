@@ -681,8 +681,9 @@ impl UsageCard {
             .series()
             .filter(|s| !s.builds.is_empty() && !s.prwatch.is_empty())?;
         let last = |path: &[[f64; 2]]| path.last().map_or(0.0, |p| p[1]);
-        let p = last(&s.prwatch);
-        Some((u.used()? - last(&s.builds) - p, p))
+        let p = last(&s.prwatch).max(0.0);
+        let yours = (u.used()? - last(&s.builds).max(0.0) - p).max(0.0);
+        Some((yours, p))
     }
 
     pub fn who_line(u: &Usage) -> Option<String> {

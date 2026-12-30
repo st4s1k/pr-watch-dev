@@ -318,7 +318,7 @@ impl Named {
     }
 }
 
-fn parse_agy_tokens(part: &str) -> Option<f64> {
+pub(crate) fn parse_agy_tokens(part: &str) -> Option<f64> {
     let rest = part
         .strip_prefix("Antigravity ")?
         .strip_suffix(" tokens")?

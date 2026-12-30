@@ -1931,3 +1931,434 @@ fn light_week_legend_uses_mark_colours_guide_and_matching_estimate() {
         assert_eq!(colour("Builds go on"), LIGHT.green_mark);
     }
 }
+
+#[test]
+fn antigravity_pools_attribute_session_files_and_queue_log_to_builds_and_who_line() {
+    use prw_dev_ui::reader::series::{agy_split, read_agy_rows, AgyWindow};
+    use prw_dev_ui::reader::Kept;
+
+    let tz = TimeZone::system();
+    let now_ts = Timestamp::now().as_second();
+    let end = now_ts + 3 * 24 * 3600;
+    let start = end - 7 * 24 * 3600;
+    let t_session = now_ts - 7200;
+    let t_log = now_ts - 5400;
+    let t_user = now_ts - 3600;
+    let t_prw = now_ts - 1800;
+
+    for (pool, step_word, api_word, model_source, model_reply, model_log, family) in [
+        (
+            Pool::Claude,
+            "antigravity-claude-subscription",
+            "antigravity-claude-api",
+            "claude-opus-5-5",
+            "Claude Opus 5.5",
+            "claude-sonnet-5-5",
+            "Claude and GPT models",
+        ),
+        (
+            Pool::Gemini,
+            "antigravity-gemini-subscription",
+            "antigravity-gemini-api",
+            "gemini-4-neon",
+            "Gemini 4 Neon",
+            "gemini-4-carbon",
+            "Gemini Models",
+        ),
+    ] {
+        let dir = std::env::temp_dir().join(format!(
+            "prw-agy-pool-builds-{:?}-{}-{}",
+            pool,
+            std::process::id(),
+            Timestamp::now().as_nanosecond()
+        ));
+        let tools = dir.join("tools");
+        let dev_home = prw_dev_ui::cmds::devhome::DevHome::of(&tools);
+        let sessions_dir = dev_home.join("sessions");
+        let state_dir = dev_home.join("state");
+        let brain = dir.join("brain");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&brain).unwrap();
+
+        let stamp = |at: i64| {
+            Timestamp::from_second(at)
+                .unwrap()
+                .to_zoned(tz.clone())
+                .strftime("%Y%m%d-%H%M%S")
+                .to_string()
+        };
+        let base_brain = format!("{}-build.txt", stamp(t_session - 1800));
+        std::fs::write(
+            sessions_dir.join(format!("{base_brain}.sid")),
+            "sid-brain-build\n",
+        )
+        .unwrap();
+        std::fs::write(
+            sessions_dir.join(format!("{base_brain}.source")),
+            serde_json::json!({
+                "source": "antigravity",
+                "step": step_word,
+                "model": model_source,
+                "effort": "high"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            sessions_dir.join(format!("{base_brain}.tokens")),
+            "250000\n",
+        )
+        .unwrap();
+
+        let base_sub = format!("{}-build.txt", stamp(t_session));
+        std::fs::write(
+            sessions_dir.join(format!("{base_sub}.sid")),
+            "sid-missing-brain\n",
+        )
+        .unwrap();
+        std::fs::write(
+            sessions_dir.join(format!("{base_sub}.source")),
+            serde_json::json!({
+                "source": "antigravity",
+                "step": step_word,
+                "model": model_source,
+                "effort": "high"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(sessions_dir.join(format!("{base_sub}.tokens")), "150000\n").unwrap();
+
+        let base_api = format!("{}-build.txt", stamp(t_session + 120));
+        std::fs::write(sessions_dir.join(format!("{base_api}.sid")), "sid-api\n").unwrap();
+        std::fs::write(
+            sessions_dir.join(format!("{base_api}.source")),
+            serde_json::json!({
+                "source": "antigravity",
+                "step": api_word,
+                "model": model_source,
+                "effort": "high"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(sessions_dir.join(format!("{base_api}.tokens")), "900000\n").unwrap();
+
+        let fmt_log_stamp = |at: i64| {
+            Timestamp::from_second(at)
+                .unwrap()
+                .to_zoned(tz.clone())
+                .strftime("%Y-%m-%d %H:%M")
+                .to_string()
+        };
+        let brain_log_stamp = fmt_log_stamp(t_session - 1800);
+        let log_stamp = fmt_log_stamp(t_log);
+        std::fs::write(
+            state_dir.join("queue.log"),
+            format!(
+                "{brain_log_stamp} [tools]   build session: READY dup1234 dup · Antigravity 250.0k tokens · {model_log} · high\n\
+                 {log_stamp} [tools]   build session: READY abc1234 item · Antigravity 200.0k tokens · {model_log} · high\n"
+            ),
+        )
+        .unwrap();
+
+        let db_path = dir.join("missing.db");
+
+        let write_log = |sid: &str, at: i64, model: &str, input: u64, output: u64| {
+            let log_dir = brain.join(sid).join(".system_generated/logs");
+            std::fs::create_dir_all(&log_dir).unwrap();
+            let ts = Timestamp::from_second(at).unwrap().to_string();
+            let line = serde_json::json!({
+                "step_index": 1,
+                "created_at": ts,
+                "type": "PLANNER_RESPONSE",
+                "model": model,
+                "input_tokens": input,
+                "output_tokens": output,
+                "content": "ok"
+            });
+            std::fs::write(log_dir.join("transcript_full.jsonl"), format!("{line}\n")).unwrap();
+        };
+        write_log(
+            "sid-brain-build",
+            t_session - 1800,
+            model_reply,
+            200_000,
+            50_000,
+        );
+        write_log("sid-user", t_user, model_reply, 200_000, 100_000);
+        write_log("sid-api", t_session + 120, model_reply, 500_000, 400_000);
+
+        let mut kept = Kept::default();
+        let mut rows = read_agy_rows(
+            &mut kept,
+            &tools,
+            &brain,
+            &db_path,
+            AgyWindow { pool, start, end },
+            &tz,
+        );
+        rows.push(prw_dev_ui::reader::series::AgyRow {
+            at: t_prw,
+            units: 100_000.0,
+            pool,
+            caller: prw_dev_ui::reader::series::Caller::PrWatch,
+        });
+        let split = agy_split(&[(now_ts, 80.0)], &rows, start, end).expect("agy split");
+        assert!(
+            (split.builds.last().unwrap()[1] - 48.0).abs() < 0.2,
+            "{pool:?}: builds={:?}",
+            split.builds.last()
+        );
+        assert!(
+            (split.prwatch.last().unwrap()[1] - 8.0).abs() < 0.2,
+            "{pool:?}: prwatch={:?}",
+            split.prwatch.last()
+        );
+
+        let refill = Timestamp::from_second(end).unwrap().to_string();
+        let quota = Quota {
+            at: now_ts,
+            limits: vec![prw_dev_ui::reader::quota::Limit {
+                family: family.into(),
+                span: Span::Week,
+                left: Some(20.0),
+                refill,
+            }],
+            error: None,
+        };
+        let now_z = Timestamp::from_second(now_ts).unwrap().to_zoned(tz.clone());
+        let u = PaceView::pool_with_split(
+            &Usage::default(),
+            pool,
+            Some(&quota),
+            &[],
+            Some(split),
+            &now_z,
+        );
+        let who = UsageCard::who_line(&u).expect("who_line");
+        assert_eq!(
+            who, "Your sessions 24\u{a0}%, PR Watch 8\u{a0}%: the gate never stops these.",
+            "{pool:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn antigravity_pool_with_zero_runner_builds_keeps_builds_at_zero_and_clean_who_line() {
+    use prw_dev_ui::reader::series::{agy_split, read_agy_rows, AgyWindow};
+    use prw_dev_ui::reader::Kept;
+
+    let tz = TimeZone::system();
+    let now_ts = Timestamp::now().as_second();
+    let end = now_ts + 3 * 24 * 3600;
+    let start = end - 7 * 24 * 3600;
+    let t_user = now_ts - 3600;
+    let t_prw = now_ts - 1800;
+
+    for (pool, model, family) in [
+        (
+            Pool::Claude,
+            "claude-opus-5-5-high",
+            "Claude and GPT models",
+        ),
+        (Pool::Gemini, "gemini-4-neon-high", "Gemini Models"),
+    ] {
+        let dir = std::env::temp_dir().join(format!(
+            "prw-agy-zero-builds-{:?}-{}-{}",
+            pool,
+            std::process::id(),
+            Timestamp::now().as_nanosecond()
+        ));
+        let tools = dir.join("tools");
+        let brain = dir.join("brain");
+        std::fs::create_dir_all(&brain).unwrap();
+        let db_path = dir.join("missing.db");
+        let log_dir = brain.join("sid-user").join(".system_generated/logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let ts = Timestamp::from_second(t_user).unwrap().to_string();
+        let line = serde_json::json!({
+            "step_index": 1,
+            "created_at": ts,
+            "type": "PLANNER_RESPONSE",
+            "model": model,
+            "input_tokens": 300_000_u64,
+            "output_tokens": 0,
+            "content": "ok"
+        });
+        std::fs::write(log_dir.join("transcript_full.jsonl"), format!("{line}\n")).unwrap();
+
+        let mut kept = Kept::default();
+        let mut rows = read_agy_rows(
+            &mut kept,
+            &tools,
+            &brain,
+            &db_path,
+            AgyWindow { pool, start, end },
+            &tz,
+        );
+        rows.push(prw_dev_ui::reader::series::AgyRow {
+            at: t_prw,
+            units: 100_000.0,
+            pool,
+            caller: prw_dev_ui::reader::series::Caller::PrWatch,
+        });
+        let split = agy_split(&[(now_ts, 40.0)], &rows, start, end).expect("agy split");
+        assert!(
+            split.builds.iter().all(|p| p[1].abs() < 1e-9),
+            "{pool:?}: builds={:?}",
+            split.builds
+        );
+        assert!(
+            (split.prwatch.last().unwrap()[1] - 10.0).abs() < 0.1,
+            "{pool:?}: prwatch={:?}",
+            split.prwatch.last()
+        );
+
+        let refill = Timestamp::from_second(end).unwrap().to_string();
+        let quota = Quota {
+            at: now_ts,
+            limits: vec![prw_dev_ui::reader::quota::Limit {
+                family: family.into(),
+                span: Span::Week,
+                left: Some(60.0),
+                refill,
+            }],
+            error: None,
+        };
+        let now_z = Timestamp::from_second(now_ts).unwrap().to_zoned(tz.clone());
+        let u = PaceView::pool_with_split(
+            &Usage::default(),
+            pool,
+            Some(&quota),
+            &[],
+            Some(split),
+            &now_z,
+        );
+        assert_eq!(
+            UsageCard::who_line(&u).as_deref(),
+            Some("Your sessions 30\u{a0}%, PR Watch 10\u{a0}%: the gate never stops these.")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn moment_overlay_builds_agy_series_from_session_records_without_brain_dir() {
+    use prw_dev_ui::reader::{Kept, Moment, MomentEnv};
+
+    let tz = TimeZone::system();
+    let now_ts = Timestamp::now().as_second();
+    let end = now_ts + 3 * 24 * 3600;
+    let t_build = now_ts - 3600;
+
+    let dir = std::env::temp_dir().join(format!(
+        "prw-agy-no-brain-{}-{}",
+        std::process::id(),
+        Timestamp::now().as_nanosecond()
+    ));
+    let tools = dir.join("tools");
+    let home = dir.join("home");
+    let dev_home = prw_dev_ui::cmds::devhome::DevHome::of(&tools);
+    let state_dir = dev_home.join("state");
+    let sessions_dir = dev_home.join("sessions");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    std::fs::create_dir_all(&sessions_dir).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+
+    std::fs::write(
+        state_dir.join("sources.json"),
+        serde_json::json!({
+            "order_version": 2,
+            "plan": ["antigravity-claude-subscription"],
+            "build": ["antigravity-claude-subscription"],
+            "mirror": true,
+            "pinned": "antigravity-claude-subscription"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        state_dir.join("source-switches.json"),
+        serde_json::json!({
+            "subscription": false,
+            "api": false,
+            "antigravity-claude-subscription": true,
+            "antigravity-gemini-subscription": false,
+            "antigravity-claude-api": false,
+            "antigravity-gemini-api": false
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let refill = Timestamp::from_second(end).unwrap().to_string();
+    let quota = Quota {
+        at: now_ts,
+        limits: vec![prw_dev_ui::reader::quota::Limit {
+            family: "Claude and GPT models".into(),
+            span: Span::Week,
+            left: Some(8.0),
+            refill,
+        }],
+        error: None,
+    };
+    std::fs::write(
+        state_dir.join(".progress-quota.json"),
+        serde_json::to_string(&quota).unwrap(),
+    )
+    .unwrap();
+    let stamp = Timestamp::from_second(t_build)
+        .unwrap()
+        .to_zoned(tz.clone())
+        .strftime("%Y%m%d-%H%M%S")
+        .to_string();
+    let base = format!("{stamp}-build.txt");
+    std::fs::write(
+        sessions_dir.join(format!("{base}.source")),
+        serde_json::json!({
+            "source": "antigravity",
+            "step": "antigravity-claude-subscription",
+            "model": "claude-opus-5-5",
+            "effort": "high"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(sessions_dir.join(format!("{base}.tokens")), "500000\n").unwrap();
+
+    let ps = dir.join("ps.txt");
+    let panes = dir.join("panes.txt");
+    std::fs::write(&ps, "").unwrap();
+    std::fs::write(&panes, "").unwrap();
+    let env = MomentEnv {
+        home: home.clone(),
+        claude: home.join(".claude"),
+        config: home,
+        ps: Some(ps),
+        panes: Some(panes),
+        now: None,
+    };
+    let mut kept = Kept::default();
+    let mut read = serde_json::json!({});
+    let moment = Moment::now_from(&tools, Some(&mut kept), &env);
+    moment.overlay(&mut kept, &mut read);
+    let mut snap = prw_dev_ui::snapshot::Snapshot::of(&read);
+    Chart::fill_snapshot(&mut snap, &tz);
+    let pace = snap.pace_usage();
+    let series = pace.series().expect("agy week series without brain dir");
+    assert!(
+        (series.builds.last().unwrap()[1] - 92.0).abs() < 0.2,
+        "builds={:?}",
+        series.builds.last()
+    );
+    assert_eq!(
+        UsageCard::who_line(pace).as_deref(),
+        Some("Your sessions 0\u{a0}%, PR Watch 0\u{a0}%: the gate never stops these.")
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -72,6 +72,29 @@ impl Pool {
             .into_iter()
             .find(|pool| model.starts_with(pool.prefix()))
     }
+
+    pub fn of_reply_model(model: &str) -> Option<Pool> {
+        if let Some(pool) = Self::of_model(model) {
+            return Some(pool);
+        }
+        let lower = model.trim().to_ascii_lowercase();
+        if lower.is_empty() {
+            return None;
+        }
+        if lower.contains("claude")
+            || lower.contains("gpt")
+            || lower.contains("opus")
+            || lower.contains("sonnet")
+            || lower.contains("haiku")
+            || lower.contains("fable")
+        {
+            Some(Pool::Claude)
+        } else if lower.contains("gemini") || lower.contains("orchestrator") {
+            Some(Pool::Gemini)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

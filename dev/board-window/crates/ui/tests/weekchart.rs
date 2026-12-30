@@ -490,3 +490,185 @@ fn antigravity_mid_week_refill_shows_post_refill_used_and_day_reset_total() {
         words(&day_h)
     );
 }
+
+#[test]
+fn antigravity_pool_week_chart_hover_and_footer_show_builds_split() {
+    use prw_dev_ui::reader::series::{read_agy_rows, AgyWindow};
+    use prw_dev_ui::reader::Kept;
+
+    let tz = TimeZone::system();
+    let now_ts = Timestamp::now().as_second();
+    let end = now_ts + 3 * DAY;
+    let start = end - 7 * DAY;
+    let t_build = now_ts - 3600;
+    let t_user = now_ts - 1800;
+    let t_prw = now_ts - 900;
+
+    for (pool, step_word, model_source, model_reply) in [
+        (
+            Pool::Claude,
+            "antigravity-claude-subscription",
+            "claude-opus-5-5",
+            "Claude Opus 5.5",
+        ),
+        (
+            Pool::Gemini,
+            "antigravity-gemini-subscription",
+            "gemini-4-neon",
+            "Gemini 4 Neon",
+        ),
+    ] {
+        let dir = std::env::temp_dir().join(format!(
+            "prw-weekchart-agy-{:?}-{}-{}",
+            pool,
+            std::process::id(),
+            Timestamp::now().as_nanosecond()
+        ));
+        let tools = dir.join("tools");
+        let dev_home = prw_dev_ui::cmds::devhome::DevHome::of(&tools);
+        let sessions_dir = dev_home.join("sessions");
+        let brain = dir.join("brain");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+        std::fs::create_dir_all(&brain).unwrap();
+
+        let stamp = Timestamp::from_second(t_build)
+            .unwrap()
+            .to_zoned(tz.clone())
+            .strftime("%Y%m%d-%H%M%S")
+            .to_string();
+        let base = format!("{stamp}-build.txt");
+        std::fs::write(
+            sessions_dir.join(format!("{base}.source")),
+            serde_json::json!({
+                "source": "antigravity",
+                "step": step_word,
+                "model": model_source,
+                "effort": "high"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(sessions_dir.join(format!("{base}.tokens")), "600000\n").unwrap();
+
+        let db_path = dir.join("missing.db");
+        let log_dir = brain.join("sid-user").join(".system_generated/logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let ts = Timestamp::from_second(t_user).unwrap().to_string();
+        let line = serde_json::json!({
+            "step_index": 1,
+            "created_at": ts,
+            "type": "PLANNER_RESPONSE",
+            "model": model_reply,
+            "input_tokens": 300_000_u64,
+            "output_tokens": 0,
+            "content": "ok"
+        });
+        std::fs::write(log_dir.join("transcript_full.jsonl"), format!("{line}\n")).unwrap();
+
+        let mut kept = Kept::default();
+        let mut rows = read_agy_rows(
+            &mut kept,
+            &tools,
+            &brain,
+            &db_path,
+            AgyWindow { pool, start, end },
+            &tz,
+        );
+        rows.push(prw_dev_ui::reader::series::AgyRow {
+            at: t_prw,
+            units: 100_000.0,
+            pool,
+            caller: prw_dev_ui::reader::series::Caller::PrWatch,
+        });
+        let sp = agy_split(&[(now_ts, 80.0)], &rows, start, end).expect("agy split");
+        let last_x = sp.points.last().unwrap()[0];
+        let refill = Timestamp::from_second(end).unwrap().to_string();
+        let q = quota(pool, now_ts, 20.0, &refill);
+        let now_z = Timestamp::from_second(now_ts).unwrap().to_zoned(tz.clone());
+        let u = charted(PaceView::pool_with_split(
+            &Usage {
+                gate: gate(),
+                ..Usage::default()
+            },
+            pool,
+            Some(&q),
+            &[],
+            Some(sp),
+            &now_z,
+        ));
+        assert_eq!(
+            UsageCard::who_line(&u).as_deref(),
+            Some("Your sessions 24\u{a0}%, PR Watch 8\u{a0}%: the gate never stops these."),
+            "{pool:?}"
+        );
+
+        let u_hover = u.clone();
+        let mut h = prw_ui::kit_harness::builder(&SPRING_NIGHT, prw_dev_ui::fonts::Fonts::install)
+            .with_size(vec2(360.0, 260.0))
+            .build_ui(move |ui| WeekChart::hover(ui, &u_hover, last_x, None));
+        h.run_steps(2);
+        let shown: Vec<String> = words(&h).into_iter().map(|(w, _)| w).collect();
+        for expected in [
+            "Week used",
+            "80.0 %",
+            "Builds",
+            "48.0 %",
+            "Your sessions",
+            "24.0 %",
+            "PR Watch",
+            "8.0 %",
+        ] {
+            assert!(
+                shown.iter().any(|w| w == expected),
+                "{pool:?}: missing {expected:?} in {shown:?}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn antigravity_pool_without_runner_builds_shows_zero_builds_on_hover_and_footer() {
+    let tz = TimeZone::system();
+    let now_ts = Timestamp::now().as_second();
+    let end = now_ts + 3 * DAY;
+    let start = end - 7 * DAY;
+
+    for pool in [Pool::Claude, Pool::Gemini] {
+        let sp = agy_split(&[(now_ts, 35.0)], &[], start, end).expect("agy split");
+        let last_x = sp.points.last().unwrap()[0];
+        let refill = Timestamp::from_second(end).unwrap().to_string();
+        let q = quota(pool, now_ts, 65.0, &refill);
+        let now_z = Timestamp::from_second(now_ts).unwrap().to_zoned(tz.clone());
+        let u = charted(PaceView::pool_with_split(
+            &Usage {
+                gate: gate(),
+                ..Usage::default()
+            },
+            pool,
+            Some(&q),
+            &[],
+            Some(sp),
+            &now_z,
+        ));
+        assert_eq!(
+            UsageCard::who_line(&u).as_deref(),
+            Some("Your sessions 35\u{a0}%, PR Watch 0\u{a0}%: the gate never stops these."),
+            "{pool:?}"
+        );
+
+        let u_hover = u.clone();
+        let mut h = prw_ui::kit_harness::builder(&SPRING_NIGHT, prw_dev_ui::fonts::Fonts::install)
+            .with_size(vec2(360.0, 260.0))
+            .build_ui(move |ui| WeekChart::hover(ui, &u_hover, last_x, None));
+        h.run_steps(2);
+        let shown: Vec<String> = words(&h).into_iter().map(|(w, _)| w).collect();
+        for expected in ["Week used", "35.0 %", "Builds", "0.0 %", "Your sessions"] {
+            assert!(
+                shown.iter().any(|w| w == expected),
+                "{pool:?}: missing {expected:?} in {shown:?}"
+            );
+        }
+    }
+}

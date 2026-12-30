@@ -142,15 +142,21 @@ pub fn agy_model_replies(text: &str) -> Vec<(i64, f64, Pool)> {
         if !t.message_key.is_empty() && !seen.insert(t.message_key.clone()) {
             continue;
         }
-        let Some(pool) = Pool::of_model(&t.model) else {
+        let Some(pool) = Pool::of_reply_model(&t.model) else {
             continue;
         };
-        let Ok(ts) = entry.at_raw.parse::<Timestamp>() else {
+        let Some(at) = entry
+            .at_raw
+            .parse::<Timestamp>()
+            .ok()
+            .map(Timestamp::as_second)
+            .or(entry.at)
+        else {
             continue;
         };
         let units = agy_token_units(&t);
         if units > 0.0 {
-            out.push((ts.as_second(), units, pool));
+            out.push((at, units, pool));
         }
     }
     out

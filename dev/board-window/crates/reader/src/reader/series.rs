@@ -1,3 +1,4 @@
+use super::agyrows::AgyFallbacks;
 use super::sources::Pool;
 use super::{kept, transcripts, Kept};
 use crate::cmds::devhome::DevHome;
@@ -241,6 +242,9 @@ pub fn read_agy_rows(
     let cached = agy_cache(kept, &cache_file);
     let mut updated: Option<BTreeMap<String, CachedLog>> = None;
     let callers = agy_callers(kept, tools, prw_db, window.start, tz);
+    let api_sids = AgyFallbacks::api_sids(kept, tools, window.start, tz);
+    let mut covered_sids = HashSet::new();
+    let mut covered_ends: Vec<i64> = Vec::new();
     let mut rows = Vec::new();
     let logs = kept.listed.brain(brain, window.start);
     if brain.is_dir() {
@@ -274,6 +278,9 @@ pub fn read_agy_rows(
                 );
                 &parsed_fresh
             };
+            if api_sids.contains(sid) {
+                continue;
+            }
             let caller = if callers.builds.contains(sid) {
                 Caller::Builds
             } else if callers.prwatch.contains(sid) {
@@ -281,6 +288,7 @@ pub fn read_agy_rows(
             } else {
                 Caller::Sessions
             };
+            let mut build_max = None;
             for &(at, units, pool) in replies {
                 if pool == window.pool && at >= window.start && at <= window.end {
                     rows.push(AgyRow {
@@ -289,7 +297,14 @@ pub fn read_agy_rows(
                         pool,
                         caller,
                     });
+                    if caller == Caller::Builds {
+                        build_max = Some(build_max.map_or(at, |prev: i64| prev.max(at)));
+                    }
                 }
+            }
+            if let Some(end_at) = build_max {
+                covered_sids.insert(sid.clone());
+                covered_ends.push(end_at);
             }
         }
         let has_stale = updated
@@ -314,6 +329,21 @@ pub fn read_agy_rows(
             }
         }
     }
+    rows.extend(AgyFallbacks::session_rows(
+        kept,
+        tools,
+        window,
+        tz,
+        &covered_sids,
+        &mut covered_ends,
+    ));
+    rows.extend(AgyFallbacks::queue_log_rows(
+        kept,
+        tools,
+        window,
+        tz,
+        &covered_ends,
+    ));
     rows
 }
 
