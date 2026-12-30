@@ -28,6 +28,7 @@ pub struct SecretFinding {
     pub line: u64,
     pub description: String,
     pub commit: String,
+    pub lane: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,13 +60,14 @@ pub struct ToolRun {
 
 pub trait MechanicalTool {
     fn run_tool(&mut self, program: &str, args: &[&str], cwd: &Path) -> ToolRun;
-    fn file_exists(&self, rel: &str) -> bool;
-    fn read_file(&self, rel: &str) -> Option<String>;
-    fn list_files(&self, prefix: &str, ext: &str) -> Vec<String>;
+    fn file_exists(&self, root: &Path, rel: &str) -> bool;
+    fn read_file(&self, root: &Path, rel: &str) -> Option<String>;
+    fn list_files(&self, root: &Path, prefix: &str, ext: &str) -> Vec<String>;
 }
 
 pub fn lane_for_path(path: &str) -> &'static str {
-    if path.starts_with("dev/") || path.starts_with(".github/") {
+    if path.starts_with("dev/") || path.starts_with(".github/") || path.starts_with("pr-watch-dev/")
+    {
         "tools"
     } else {
         "bugs"
@@ -200,12 +202,14 @@ pub fn parse_gitleaks(json: &str) -> Vec<SecretFinding> {
                 .trim()
                 .to_string();
             let commit = item["Commit"].as_str().unwrap_or("").trim().to_string();
+            let lane = lane_for_path(&file);
             Some(SecretFinding {
                 rule,
                 file,
                 line,
                 description,
                 commit,
+                lane,
             })
         })
         .collect()
@@ -416,13 +420,20 @@ pub fn read_github_alerts(text: &str) -> Vec<AlertNotice> {
     AlertState::of(text).notices
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RepoDelta<'a> {
+    pub from_sha: &'a str,
+    pub to_sha: &'a str,
+    pub changed_files: &'a [String],
+    pub diff: &'a str,
+}
+
 pub struct ScanPlan<'a> {
     pub repo: &'a Path,
     pub dev_repo: &'a Path,
     pub full: bool,
-    pub from_sha: &'a str,
-    pub changed_files: &'a [String],
-    pub diff: &'a str,
+    pub app: RepoDelta<'a>,
+    pub dev: RepoDelta<'a>,
     pub gh_alerts_json: &'a str,
 }
 
@@ -436,6 +447,107 @@ impl ScanPlan<'_> {
     }
 }
 
+fn dev_reported_path(path: &str) -> String {
+    if path.starts_with("dev/") || path.starts_with("pr-watch-dev/") {
+        path.to_string()
+    } else {
+        format!("pr-watch-dev/{path}")
+    }
+}
+
+fn run_gitleaks(
+    tool: &mut dyn MechanicalTool,
+    root: &Path,
+    full: bool,
+    delta: &RepoDelta<'_>,
+    is_dev: bool,
+) -> Result<Vec<SecretFinding>, ()> {
+    let res = if full {
+        tool.run_tool(
+            "gitleaks",
+            &[
+                "git",
+                "--log-level",
+                "error",
+                "--report-format",
+                "json",
+                "--report-path",
+                "-",
+                "--no-banner",
+            ],
+            root,
+        )
+    } else {
+        if is_sha40(delta.to_sha) && delta.from_sha == delta.to_sha {
+            return Ok(vec![]);
+        }
+        let to = if is_sha40(delta.to_sha) {
+            delta.to_sha
+        } else {
+            "HEAD"
+        };
+        let range = format!("{}..{to}", delta.from_sha);
+        tool.run_tool(
+            "gitleaks",
+            &[
+                "git",
+                "--log-level",
+                "error",
+                "--log-opts",
+                &range,
+                "--report-format",
+                "json",
+                "--report-path",
+                "-",
+                "--no-banner",
+            ],
+            root,
+        )
+    };
+    if res.missing {
+        return Err(());
+    }
+    let mut secrets = parse_gitleaks(&res.stdout);
+    if is_dev {
+        for secret in &mut secrets {
+            secret.lane = "tools";
+            secret.file = dev_reported_path(&secret.file);
+        }
+    }
+    Ok(secrets)
+}
+
+fn scan_repo_workflows(
+    tool: &dyn MechanicalTool,
+    root: &Path,
+    full: bool,
+    changed_files: &[String],
+    is_dev: bool,
+) -> Vec<StaticFinding> {
+    let workflows: Vec<String> = if full {
+        tool.list_files(root, ".github/workflows", "yml")
+    } else {
+        changed_files
+            .iter()
+            .filter(|f| {
+                f.starts_with(".github/workflows/")
+                    && Path::new(f)
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("yml"))
+            })
+            .cloned()
+            .collect()
+    };
+    let mut hits = Vec::new();
+    for wf in workflows {
+        if let Some(content) = tool.read_file(root, &wf) {
+            let label = if is_dev { dev_reported_path(&wf) } else { wf };
+            hits.extend(scan_workflow(&label, &content));
+        }
+    }
+    hits
+}
+
 pub fn run_mechanical(tool: &mut dyn MechanicalTool, plan: &ScanPlan<'_>) -> MechanicalReport {
     let mut report = MechanicalReport {
         gh_alerts: read_github_alerts(plan.gh_alerts_json),
@@ -443,19 +555,26 @@ pub fn run_mechanical(tool: &mut dyn MechanicalTool, plan: &ScanPlan<'_>) -> Mec
     };
     let mut missing = BTreeSet::new();
 
-    let lockfiles: Vec<&str> = if plan.full || plan.from_sha.is_empty() {
-        WORKSPACE_LOCKS
-            .iter()
-            .copied()
-            .filter(|lock| tool.file_exists(lock))
-            .collect()
-    } else {
-        WORKSPACE_LOCKS
-            .iter()
-            .copied()
-            .filter(|lock| tool.file_exists(lock) && plan.changed_files.iter().any(|c| c == lock))
-            .collect()
-    };
+    let dev_separate = plan.dev_repo != plan.repo;
+    let app_full = plan.full || !is_sha40(plan.app.from_sha);
+    let dev_full =
+        plan.full || (dev_separate && !is_sha40(plan.dev.from_sha)) || (!dev_separate && app_full);
+
+    let lockfiles: Vec<&str> = WORKSPACE_LOCKS
+        .iter()
+        .copied()
+        .filter(|lock| {
+            let root = plan.root_for(lock);
+            if !tool.file_exists(root, lock) {
+                return false;
+            }
+            if dev_separate && lock.starts_with("dev/") {
+                dev_full || plan.dev.changed_files.iter().any(|c| c == lock)
+            } else {
+                app_full || plan.app.changed_files.iter().any(|c| c == lock)
+            }
+        })
+        .collect();
 
     let mut audit_missing = false;
     for lock in &lockfiles {
@@ -476,7 +595,7 @@ pub fn run_mechanical(tool: &mut dyn MechanicalTool, plan: &ScanPlan<'_>) -> Mec
             || "deny.toml".to_string(),
             |p| format!("{}/deny.toml", p.display()),
         );
-        if tool.file_exists(&deny_toml) {
+        if tool.file_exists(lock_root, &deny_toml) {
             let workdir = dir.map_or_else(|| lock_root.to_path_buf(), |p| lock_root.join(p));
             let res = tool.run_tool(
                 "cargo",
@@ -497,74 +616,46 @@ pub fn run_mechanical(tool: &mut dyn MechanicalTool, plan: &ScanPlan<'_>) -> Mec
         }
     }
 
-    let gitleaks_res = if plan.full || plan.from_sha.is_empty() {
-        tool.run_tool(
-            "gitleaks",
-            &[
-                "git",
-                "--log-level",
-                "error",
-                "--report-format",
-                "json",
-                "--report-path",
-                "-",
-                "--no-banner",
-            ],
-            plan.repo,
-        )
+    let mut gitleaks_missing = false;
+    if let Ok(secrets) = run_gitleaks(tool, plan.repo, app_full, &plan.app, false) {
+        report.secrets.extend(secrets);
     } else {
-        let range = format!("{}..HEAD", plan.from_sha);
-        tool.run_tool(
-            "gitleaks",
-            &[
-                "git",
-                "--log-level",
-                "error",
-                "--log-opts",
-                &range,
-                "--report-format",
-                "json",
-                "--report-path",
-                "-",
-                "--no-banner",
-            ],
-            plan.repo,
-        )
-    };
-    if gitleaks_res.missing {
+        gitleaks_missing = true;
         missing.insert("gitleaks".to_string());
-    } else {
-        report.secrets.extend(parse_gitleaks(&gitleaks_res.stdout));
     }
-
-    let workflows: Vec<String> = if plan.full || plan.from_sha.is_empty() {
-        tool.list_files(".github/workflows", "yml")
-    } else {
-        plan.changed_files
-            .iter()
-            .filter(|f| {
-                f.starts_with(".github/workflows/")
-                    && Path::new(f)
-                        .extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("yml"))
-            })
-            .cloned()
-            .collect()
-    };
-    for wf in workflows {
-        if let Some(content) = tool.read_file(&wf) {
-            report.static_hits.extend(scan_workflow(&wf, &content));
+    if dev_separate && !gitleaks_missing {
+        if let Ok(secrets) = run_gitleaks(tool, plan.dev_repo, dev_full, &plan.dev, true) {
+            report.secrets.extend(secrets);
+        } else {
+            missing.insert("gitleaks".to_string());
         }
     }
 
-    if plan.full || plan.from_sha.is_empty() {
-        for rs in tool.list_files("crates", "rs") {
-            if let Some(content) = tool.read_file(&rs) {
+    report.static_hits.extend(scan_repo_workflows(
+        tool,
+        plan.repo,
+        app_full,
+        plan.app.changed_files,
+        false,
+    ));
+    if dev_separate {
+        report.static_hits.extend(scan_repo_workflows(
+            tool,
+            plan.dev_repo,
+            dev_full,
+            plan.dev.changed_files,
+            true,
+        ));
+    }
+
+    if app_full {
+        for rs in tool.list_files(plan.repo, "crates", "rs") {
+            if let Some(content) = tool.read_file(plan.repo, &rs) {
                 report.static_hits.extend(scan_rust_file(&rs, &content));
             }
         }
     } else {
-        report.static_hits.extend(scan_rust_diff(plan.diff));
+        report.static_hits.extend(scan_rust_diff(plan.app.diff));
     }
 
     for name in missing {

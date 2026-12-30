@@ -24,7 +24,7 @@ use crate::topics;
 use crate::watchdog::alerts::FILE as ALERTS_FILE;
 use crate::watchdog::daily::{SECURITY, SECURITY_TRIED};
 use crate::Error;
-use audit::{SecurityEngine, SecurityWorld};
+use audit::{MechanicalInput, ScanRepo, SecurityEngine, SecurityWorld};
 use jiff::{Timestamp, Zoned};
 use mechanical::{MechanicalReport, MechanicalTool, ScanPlan, ToolRun};
 use state::{write_state, SecurityState, SECURITY_FILE};
@@ -36,24 +36,7 @@ use std::time::Duration;
 
 const TOOL_LIMIT: Duration = Duration::from_secs(120);
 
-pub struct RealTool {
-    repo: PathBuf,
-    dev_repo: PathBuf,
-}
-
-impl RealTool {
-    pub fn new(repo: PathBuf, dev_repo: PathBuf) -> Self {
-        Self { repo, dev_repo }
-    }
-
-    fn resolve(&self, rel: &str) -> PathBuf {
-        if rel.starts_with("dev/") && self.dev_repo != self.repo {
-            self.dev_repo.join(rel)
-        } else {
-            self.repo.join(rel)
-        }
-    }
-}
+pub struct RealTool;
 
 pub fn augmented_path(
     existing: Option<&OsStr>,
@@ -150,22 +133,17 @@ impl MechanicalTool for RealTool {
         }
     }
 
-    fn file_exists(&self, rel: &str) -> bool {
-        self.resolve(rel).is_file()
+    fn file_exists(&self, root: &Path, rel: &str) -> bool {
+        root.join(rel).is_file()
     }
 
-    fn read_file(&self, rel: &str) -> Option<String> {
-        fs::read_to_string(self.resolve(rel)).ok()
+    fn read_file(&self, root: &Path, rel: &str) -> Option<String> {
+        fs::read_to_string(root.join(rel)).ok()
     }
 
-    fn list_files(&self, prefix: &str, ext: &str) -> Vec<String> {
-        let base = if prefix.starts_with("dev/") && self.dev_repo != self.repo {
-            &self.dev_repo
-        } else {
-            &self.repo
-        };
+    fn list_files(&self, root: &Path, prefix: &str, ext: &str) -> Vec<String> {
         let mut out = Vec::new();
-        walk_ext(&base.join(prefix), base, ext, &mut out);
+        walk_ext(&root.join(prefix), root, ext, &mut out);
         out.sort();
         out
     }
@@ -187,7 +165,7 @@ fn walk_ext(dir: &Path, root: &Path, ext: &str, out: &mut Vec<String>) {
             .is_some_and(|e| e.eq_ignore_ascii_case(ext))
         {
             if let Ok(rel) = path.strip_prefix(root) {
-                out.push(rel.to_string_lossy().into_owned());
+                out.push(rel.to_string_lossy().replace('\\', "/"));
             }
         }
     }
@@ -236,6 +214,13 @@ impl Real {
             .join("state")
             .join(SECURITY_FILE)
     }
+
+    fn repo_path(&self, repo: ScanRepo) -> Option<PathBuf> {
+        match repo {
+            ScanRepo::App => Some(self.app_repo.clone()),
+            ScanRepo::Dev => (self.dev_repo != self.app_repo).then(|| self.dev_repo.clone()),
+        }
+    }
 }
 
 fn read_security_answer(end: &End) -> Option<String> {
@@ -276,78 +261,102 @@ impl SecurityWorld for Real {
         }
     }
 
-    fn origin_main_sha(&mut self) -> String {
+    fn origin_main_sha(&mut self, repo: ScanRepo) -> String {
+        let Some(path) = self.repo_path(repo) else {
+            return String::new();
+        };
         if !self
             .ship
             .q
             .branch
-            .run(&self.app_repo, &["fetch", "-q", "origin", "main"], "")
+            .run(&path, &["fetch", "-q", "origin", "main"], "")
             .ok()
         {
-            eprintln!("security: git fetch origin main failed");
+            eprintln!(
+                "security: git fetch origin main failed in {}",
+                path.display()
+            );
         }
         let ran = self
             .ship
             .q
             .branch
-            .run(&self.app_repo, &["rev-parse", "origin/main"], "");
+            .run(&path, &["rev-parse", "origin/main"], "");
         parse_sha40(&ran)
     }
 
-    fn changed_files_since(&mut self, from_sha: &str) -> Vec<String> {
+    fn commit_reachable(&mut self, repo: ScanRepo, sha: &str) -> bool {
+        if !mechanical::is_sha40(sha) {
+            return false;
+        }
+        let Some(path) = self.repo_path(repo) else {
+            return false;
+        };
+        let commit = format!("{sha}^{{commit}}");
+        self.ship
+            .q
+            .branch
+            .run(
+                &path,
+                &["merge-base", "--is-ancestor", &commit, "origin/main"],
+                "",
+            )
+            .ok()
+    }
+
+    fn changed_files_since(&mut self, repo: ScanRepo, from_sha: &str) -> Option<Vec<String>> {
+        if !mechanical::is_sha40(from_sha) {
+            return None;
+        }
+        let path = self.repo_path(repo)?;
         let range = format!("{from_sha}..origin/main");
         let ran = self
             .ship
             .q
             .branch
-            .run(&self.app_repo, &["diff", "--name-only", &range], "");
+            .run(&path, &["diff", "--name-only", &range], "");
         if !ran.ok() {
-            return vec![];
+            return None;
         }
-        ran.stdout
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(String::from)
-            .collect()
+        Some(
+            ran.stdout
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(String::from)
+                .collect(),
+        )
     }
 
-    fn diff_since(&mut self, from_sha: &str) -> String {
+    fn diff_since(&mut self, repo: ScanRepo, from_sha: &str) -> Option<String> {
+        if !mechanical::is_sha40(from_sha) {
+            return None;
+        }
+        let path = self.repo_path(repo)?;
         let range = format!("{from_sha}..origin/main");
-        let ran = self
-            .ship
-            .q
-            .branch
-            .run(&self.app_repo, &["diff", "-U3", &range], "");
+        let ran = self.ship.q.branch.run(&path, &["diff", "-U3", &range], "");
         if !ran.ok() {
-            return String::new();
+            return None;
         }
-        ran.stdout
+        Some(ran.stdout)
     }
 
-    fn mechanical(
-        &mut self,
-        full: bool,
-        from_sha: &str,
-        changed: &[String],
-        diff: &str,
-    ) -> MechanicalReport {
+    fn mechanical(&mut self, input: &MechanicalInput<'_>) -> MechanicalReport {
         let gh_alerts_json = fs::read_to_string(
             DevHome::of(&self.ship.q.tools)
                 .join("state")
                 .join(ALERTS_FILE),
         )
         .unwrap_or_default();
-        let mut tool = RealTool::new(self.app_repo.clone(), self.dev_repo.clone());
+        let mut tool = RealTool;
         mechanical::run_mechanical(
             &mut tool,
             &ScanPlan {
                 repo: &self.app_repo,
                 dev_repo: &self.dev_repo,
-                full,
-                from_sha,
-                changed_files: changed,
-                diff,
+                full: input.full,
+                app: input.app,
+                dev: input.dev,
                 gh_alerts_json: &gh_alerts_json,
             },
         )

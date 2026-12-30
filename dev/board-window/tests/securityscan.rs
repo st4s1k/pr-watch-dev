@@ -1,8 +1,10 @@
-use prw_dev::cmds::securityscan::audit::{AuditFinding, SecurityEngine, SecurityWorld};
+use prw_dev::cmds::securityscan::audit::{
+    AuditFinding, MechanicalInput, ScanRepo, SecurityEngine, SecurityWorld,
+};
 use prw_dev::cmds::securityscan::mechanical::{
     parse_cargo_audit, parse_cargo_deny, parse_gitleaks, read_github_alerts, run_mechanical,
-    scan_rust_diff, scan_rust_file, scan_workflow, MechanicalReport, MechanicalTool, ScanPlan,
-    ToolRun,
+    scan_rust_diff, scan_rust_file, scan_workflow, MechanicalReport, MechanicalTool, RepoDelta,
+    ScanPlan, ToolRun,
 };
 use prw_dev::cmds::securityscan::state::{write_state, SecurityState, SECURITY_FILE};
 use prw_dev::cmds::securityscan::{
@@ -11,10 +13,16 @@ use prw_dev::cmds::securityscan::{
 use prw_dev::queue::ran::Ran;
 use prw_dev::reader::jobclock::DAY;
 use prw_dev::ship::shipenv::ShipEnv;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+const APP_SHA_1: &str = "1111111111111111111111111111111111111111";
+const APP_SHA_2: &str = "2222222222222222222222222222222222222222";
+const DEV_SHA_1: &str = "3333333333333333333333333333333333333333";
+const DEV_SHA_2: &str = "4444444444444444444444444444444444444444";
+const UNREACHABLE_SHA: &str = "9999999999999999999999999999999999999999";
 
 struct RecordedRun {
     program: String,
@@ -24,8 +32,9 @@ struct RecordedRun {
 
 struct FakeTool {
     runs: Vec<RecordedRun>,
-    files: BTreeMap<String, String>,
+    files: BTreeMap<(PathBuf, String), String>,
     responses: BTreeMap<String, ToolRun>,
+    cwd_responses: BTreeMap<(PathBuf, String), ToolRun>,
 }
 
 impl FakeTool {
@@ -34,7 +43,13 @@ impl FakeTool {
             runs: vec![],
             files: BTreeMap::new(),
             responses: BTreeMap::new(),
+            cwd_responses: BTreeMap::new(),
         }
+    }
+
+    fn add_file(&mut self, root: &str, rel: &str, content: &str) {
+        self.files
+            .insert((PathBuf::from(root), rel.to_string()), content.to_string());
     }
 }
 
@@ -46,30 +61,48 @@ impl MechanicalTool for FakeTool {
             cwd: cwd.to_path_buf(),
         });
         let key = format!("{program} {}", args.first().copied().unwrap_or(""));
-        self.responses.get(&key).cloned().unwrap_or(ToolRun {
-            missing: false,
-            status: 0,
-            stdout: String::new(),
-            stderr: String::new(),
-        })
+        self.cwd_responses
+            .get(&(cwd.to_path_buf(), key.clone()))
+            .or_else(|| self.responses.get(&key))
+            .cloned()
+            .unwrap_or(ToolRun {
+                missing: false,
+                status: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+            })
     }
 
-    fn file_exists(&self, rel: &str) -> bool {
-        self.files.contains_key(rel)
+    fn file_exists(&self, root: &Path, rel: &str) -> bool {
+        self.files
+            .contains_key(&(root.to_path_buf(), rel.to_string()))
     }
 
-    fn read_file(&self, rel: &str) -> Option<String> {
-        self.files.get(rel).cloned()
+    fn read_file(&self, root: &Path, rel: &str) -> Option<String> {
+        self.files
+            .get(&(root.to_path_buf(), rel.to_string()))
+            .cloned()
     }
 
-    fn list_files(&self, prefix: &str, ext: &str) -> Vec<String> {
+    fn list_files(&self, root: &Path, prefix: &str, ext: &str) -> Vec<String> {
         let dot_ext = format!(".{ext}");
         self.files
             .keys()
-            .filter(|k| k.starts_with(prefix) && k.ends_with(&dot_ext))
-            .cloned()
+            .filter(|(r, k)| r == root && k.starts_with(prefix) && k.ends_with(&dot_ext))
+            .map(|(_, k)| k.clone())
             .collect()
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecordedMechanical {
+    full: bool,
+    app_from: String,
+    app_to: String,
+    app_changed: Vec<String>,
+    dev_from: String,
+    dev_to: String,
+    dev_changed: Vec<String>,
 }
 
 struct FakeWorld {
@@ -78,8 +111,16 @@ struct FakeWorld {
     state: SecurityState,
     saved: Option<SecurityState>,
     head: String,
-    changed: Vec<String>,
-    diff: String,
+    dev_head: String,
+    reachable_app: BTreeSet<String>,
+    reachable_dev: BTreeSet<String>,
+    changed: Option<Vec<String>>,
+    diff: Option<String>,
+    dev_changed: Option<Vec<String>>,
+    dev_diff: Option<String>,
+    changed_calls: Vec<(ScanRepo, String)>,
+    diff_calls: Vec<(ScanRepo, String)>,
+    mechanical_calls: Vec<RecordedMechanical>,
     mech: MechanicalReport,
     existing: Vec<String>,
     open_topics: Vec<String>,
@@ -97,9 +138,17 @@ impl FakeWorld {
             paused: false,
             state: SecurityState::default(),
             saved: None,
-            head: "abc123456789".into(),
-            changed: vec![],
-            diff: String::new(),
+            head: APP_SHA_1.into(),
+            dev_head: String::new(),
+            reachable_app: BTreeSet::new(),
+            reachable_dev: BTreeSet::new(),
+            changed: Some(vec![]),
+            diff: Some(String::new()),
+            dev_changed: Some(vec![]),
+            dev_diff: Some(String::new()),
+            changed_calls: vec![],
+            diff_calls: vec![],
+            mechanical_calls: vec![],
             mech: MechanicalReport::default(),
             existing: vec![],
             open_topics: vec![],
@@ -129,22 +178,42 @@ impl SecurityWorld for FakeWorld {
         self.saved = Some(state.clone());
         self.state = state.clone();
     }
-    fn origin_main_sha(&mut self) -> String {
-        self.head.clone()
+    fn origin_main_sha(&mut self, repo: ScanRepo) -> String {
+        match repo {
+            ScanRepo::App => self.head.clone(),
+            ScanRepo::Dev => self.dev_head.clone(),
+        }
     }
-    fn changed_files_since(&mut self, _from_sha: &str) -> Vec<String> {
-        self.changed.clone()
+    fn commit_reachable(&mut self, repo: ScanRepo, sha: &str) -> bool {
+        match repo {
+            ScanRepo::App => self.reachable_app.contains(sha),
+            ScanRepo::Dev => self.reachable_dev.contains(sha),
+        }
     }
-    fn diff_since(&mut self, _from_sha: &str) -> String {
-        self.diff.clone()
+    fn changed_files_since(&mut self, repo: ScanRepo, from_sha: &str) -> Option<Vec<String>> {
+        self.changed_calls.push((repo, from_sha.to_string()));
+        match repo {
+            ScanRepo::App => self.changed.clone(),
+            ScanRepo::Dev => self.dev_changed.clone(),
+        }
     }
-    fn mechanical(
-        &mut self,
-        _full: bool,
-        _from_sha: &str,
-        _changed: &[String],
-        _diff: &str,
-    ) -> MechanicalReport {
+    fn diff_since(&mut self, repo: ScanRepo, from_sha: &str) -> Option<String> {
+        self.diff_calls.push((repo, from_sha.to_string()));
+        match repo {
+            ScanRepo::App => self.diff.clone(),
+            ScanRepo::Dev => self.dev_diff.clone(),
+        }
+    }
+    fn mechanical(&mut self, input: &MechanicalInput<'_>) -> MechanicalReport {
+        self.mechanical_calls.push(RecordedMechanical {
+            full: input.full,
+            app_from: input.app.from_sha.to_string(),
+            app_to: input.app.to_sha.to_string(),
+            app_changed: input.app.changed_files.to_vec(),
+            dev_from: input.dev.from_sha.to_string(),
+            dev_to: input.dev.to_sha.to_string(),
+            dev_changed: input.dev.changed_files.to_vec(),
+        });
         self.mech.clone()
     }
     fn existing_ids(&mut self) -> Vec<String> {
@@ -225,7 +294,7 @@ fn gitleaks_parser_and_missing_binary_notices_work_gracefully() {
     assert_eq!(secrets[0].line, 42);
 
     let mut tool = FakeTool::new();
-    tool.files.insert("Cargo.lock".into(), String::new());
+    tool.add_file("/repo", "Cargo.lock", "");
     tool.responses.insert(
         "cargo audit".into(),
         ToolRun {
@@ -250,9 +319,8 @@ fn gitleaks_parser_and_missing_binary_notices_work_gracefully() {
             repo: Path::new("/repo"),
             dev_repo: Path::new("/repo"),
             full: true,
-            from_sha: "",
-            changed_files: &[],
-            diff: "",
+            app: RepoDelta::default(),
+            dev: RepoDelta::default(),
             gh_alerts_json: "",
         },
     );
@@ -381,7 +449,7 @@ READY security
     assert_eq!(w.opened_topics[0].0, "key-prompt-tradeoff");
     assert!(w.opened_topics[0].1.contains("State: asking, high"));
     let saved = w.saved.expect("saved state");
-    assert_eq!(saved.last_commit_sha, "abc123456789");
+    assert_eq!(saved.last_commit_sha, APP_SHA_1);
     assert_eq!(saved.last_full_at, w.now);
     assert_eq!(saved.summary.gh_alerts, 1);
     assert_eq!(saved.summary.ai_queued, 2);
@@ -403,8 +471,8 @@ READY security
 
     let mut w2 = FakeWorld::new();
     w2.state.last_full_at = w2.now - DAY + 60;
-    w2.state.last_commit_sha = "same".into();
-    w2.head = "same".into();
+    w2.state.last_commit_sha = APP_SHA_1.into();
+    w2.head = APP_SHA_1.into();
     let skipped = SecurityEngine::pass(&mut w2, false);
     assert!(!skipped.ran_full && !skipped.ran_commit);
     assert_eq!(w2.prompts, Vec::<String>::new());
@@ -488,6 +556,7 @@ fn formatted_mechanical_items_produce_distinct_slugs_and_queue_ids() {
         line: 42,
         description: "GitHub PAT".into(),
         commit: "abc".into(),
+        lane: "bugs",
     };
     let sec_b = SecretFinding {
         rule: "github-pat".into(),
@@ -495,6 +564,7 @@ fn formatted_mechanical_items_produce_distinct_slugs_and_queue_ids() {
         line: 18,
         description: "GitHub PAT".into(),
         commit: "def".into(),
+        lane: "bugs",
     };
     let (ss_a, st_a) = SecurityEngine::format_secret_item(&sec_a, "2026-12-30");
     let (ss_b, st_b) = SecurityEngine::format_secret_item(&sec_b, "2026-12-30");
@@ -515,12 +585,10 @@ fn formatted_mechanical_items_produce_distinct_slugs_and_queue_ids() {
 #[test]
 fn gitleaks_full_scan_uses_git_and_lockfiles_route_to_their_repo() {
     let mut tool = FakeTool::new();
-    tool.files.insert("Cargo.lock".into(), String::new());
-    tool.files.insert("deny.toml".into(), String::new());
-    tool.files
-        .insert("dev/board-window/Cargo.lock".into(), String::new());
-    tool.files
-        .insert("dev/board-window/deny.toml".into(), String::new());
+    tool.add_file("/app-repo", "Cargo.lock", "");
+    tool.add_file("/app-repo", "deny.toml", "");
+    tool.add_file("/dev-repo", "dev/board-window/Cargo.lock", "");
+    tool.add_file("/dev-repo", "dev/board-window/deny.toml", "");
 
     let _ = run_mechanical(
         &mut tool,
@@ -528,21 +596,30 @@ fn gitleaks_full_scan_uses_git_and_lockfiles_route_to_their_repo() {
             repo: Path::new("/app-repo"),
             dev_repo: Path::new("/dev-repo"),
             full: true,
-            from_sha: "",
-            changed_files: &[],
-            diff: "",
+            app: RepoDelta::default(),
+            dev: RepoDelta::default(),
             gh_alerts_json: "",
         },
     );
 
-    let gl = tool
+    let gitleaks_runs: Vec<&RecordedRun> = tool
         .runs
         .iter()
-        .find(|r| r.program == "gitleaks")
-        .expect("gitleaks invoked");
-    assert_eq!(gl.args.first().map(String::as_str), Some("git"));
-    assert!(!gl.args.iter().any(|a| a == "--no-git"));
-    assert_eq!(gl.cwd, Path::new("/app-repo"));
+        .filter(|r| r.program == "gitleaks")
+        .collect();
+    assert_eq!(gitleaks_runs.len(), 2);
+    assert_eq!(
+        gitleaks_runs[0].args.first().map(String::as_str),
+        Some("git")
+    );
+    assert!(!gitleaks_runs[0].args.iter().any(|a| a == "--no-git"));
+    assert_eq!(gitleaks_runs[0].cwd, Path::new("/app-repo"));
+    assert_eq!(
+        gitleaks_runs[1].args.first().map(String::as_str),
+        Some("git")
+    );
+    assert!(!gitleaks_runs[1].args.iter().any(|a| a == "--no-git"));
+    assert_eq!(gitleaks_runs[1].cwd, Path::new("/dev-repo"));
 
     let app_audit = tool
         .runs
@@ -640,7 +717,8 @@ fn failed_rev_parse_returns_empty_and_never_saves_origin_main_literal() {
         ..ShipEnv::default()
     };
     let mut real = Real::at_with(&tools, &env);
-    assert_eq!(real.origin_main_sha(), "");
+    assert_eq!(real.origin_main_sha(ScanRepo::App), "");
+    assert_eq!(real.origin_main_sha(ScanRepo::Dev), "");
     let _ = std::fs::remove_dir_all(&root);
 
     let mut fake = FakeWorld::new();
@@ -696,28 +774,36 @@ fn real_under_tools_lane_uses_app_repo_for_git_places_and_mechanical_scans() {
     let (got_tools, got_repo) = real.places();
     assert_eq!(Path::new(&got_tools), tools.as_path());
     assert_eq!(Path::new(&got_repo), app.as_path());
-    assert_eq!(real.origin_main_sha(), app_sha);
+    assert_eq!(real.origin_main_sha(ScanRepo::App), app_sha);
 
-    let rt = RealTool::new(app.clone(), dev_repo.clone());
-    assert!(rt.file_exists("Cargo.lock"));
-    assert_eq!(rt.read_file("Cargo.lock").as_deref(), Some("app-lock\n"));
-    assert!(rt.file_exists("dev/board-window/Cargo.lock"));
+    let rt = RealTool;
+    assert!(rt.file_exists(&app, "Cargo.lock"));
     assert_eq!(
-        rt.read_file("dev/board-window/Cargo.lock").as_deref(),
+        rt.read_file(&app, "Cargo.lock").as_deref(),
+        Some("app-lock\n")
+    );
+    assert!(rt.file_exists(&dev_repo, "dev/board-window/Cargo.lock"));
+    assert_eq!(
+        rt.read_file(&dev_repo, "dev/board-window/Cargo.lock")
+            .as_deref(),
         Some("dev-lock\n")
     );
     assert_eq!(
-        rt.list_files(".github/workflows", "yml"),
+        rt.list_files(&app, ".github/workflows", "yml"),
         vec![".github/workflows/ci.yml"]
     );
     assert_eq!(
-        rt.list_files("crates", "rs"),
+        rt.list_files(&app, "crates", "rs"),
         vec!["crates/core/src/bad.rs"]
     );
 
     std::fs::remove_file(app.join("Cargo.lock")).unwrap();
     std::fs::remove_file(tools.join("board-window/Cargo.lock")).unwrap();
-    let report = real.mechanical(true, "", &[], "");
+    let report = real.mechanical(&MechanicalInput {
+        full: true,
+        app: RepoDelta::default(),
+        dev: RepoDelta::default(),
+    });
     assert!(report
         .static_hits
         .iter()
@@ -779,6 +865,370 @@ fn augmented_path_prepends_homebrew_local_and_cargo_bin_and_finds_tools() {
     let home_dirs: Vec<PathBuf> = std::env::split_paths(&with_home).collect();
     assert_eq!(home_dirs[2], home_cargo_bin);
     assert!(program_exists_in("fake-home-audit", &with_home));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn commit_file(dir: &Path, rel: &str, content: &str, msg: &str) -> String {
+    let target = dir.join(rel);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(&target, content).unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    run(&["add", rel]);
+    run(&["commit", "-q", "--no-verify", "-m", msg]);
+    let sha = run(&["rev-parse", "HEAD"]);
+    run(&["update-ref", "refs/remotes/origin/main", &sha]);
+    sha
+}
+
+#[test]
+fn invalid_or_unreachable_watermark_triggers_full_scan_instead_of_skipping() {
+    let mut w = FakeWorld::new();
+    w.state.last_full_at = w.now - 3600;
+    w.state.last_commit_sha = "origin/main".into();
+    w.head = APP_SHA_2.into();
+    let pass = SecurityEngine::pass(&mut w, false);
+    assert!(pass.ran_full);
+    assert!(pass.ran_commit);
+    assert_eq!(w.changed_calls, []);
+    assert_eq!(w.diff_calls, []);
+    assert_eq!(w.mechanical_calls.len(), 1);
+    assert!(w.mechanical_calls[0].full);
+    assert_eq!(w.mechanical_calls[0].app_from, "");
+    assert_eq!(w.saved.expect("saved").last_commit_sha, APP_SHA_2);
+
+    let mut unreach = FakeWorld::new();
+    unreach.state.last_full_at = unreach.now - 3600;
+    unreach.state.last_commit_sha = UNREACHABLE_SHA.into();
+    unreach.head = APP_SHA_2.into();
+    let pass_unreach = SecurityEngine::pass(&mut unreach, false);
+    assert!(pass_unreach.ran_full);
+    assert_eq!(unreach.changed_calls, []);
+    assert_eq!(unreach.diff_calls, []);
+    assert!(unreach.mechanical_calls[0].full);
+    assert_eq!(unreach.saved.expect("saved").last_commit_sha, APP_SHA_2);
+
+    let mut diff_fail = FakeWorld::new();
+    diff_fail.state.last_full_at = diff_fail.now - 3600;
+    diff_fail.state.last_commit_sha = APP_SHA_1.into();
+    diff_fail.head = APP_SHA_2.into();
+    diff_fail.reachable_app.insert(APP_SHA_1.into());
+    diff_fail.changed = None;
+    let pass_fail = SecurityEngine::pass(&mut diff_fail, false);
+    assert!(pass_fail.ran_full);
+    assert!(diff_fail.mechanical_calls[0].full);
+    assert_eq!(diff_fail.mechanical_calls[0].app_from, "");
+
+    let mut tool = FakeTool::new();
+    tool.add_file("/app-repo", "Cargo.lock", "");
+    tool.add_file(
+        "/app-repo",
+        ".github/workflows/ci.yml",
+        "steps:\n  - uses: actions/checkout@v4\n",
+    );
+    tool.add_file(
+        "/app-repo",
+        "crates/core/src/net.rs",
+        "fn x() { let _ = Client::builder().danger_accept_invalid_certs(true); }\n",
+    );
+    let report = run_mechanical(
+        &mut tool,
+        &ScanPlan {
+            repo: Path::new("/app-repo"),
+            dev_repo: Path::new("/app-repo"),
+            full: false,
+            app: RepoDelta {
+                from_sha: "origin/main",
+                to_sha: APP_SHA_2,
+                changed_files: &[],
+                diff: "",
+            },
+            dev: RepoDelta::default(),
+            gh_alerts_json: "",
+        },
+    );
+    assert!(report
+        .static_hits
+        .iter()
+        .any(|h| h.kind == "unpinned-action" && h.file == ".github/workflows/ci.yml"));
+    assert!(report
+        .static_hits
+        .iter()
+        .any(|h| h.kind == "invalid-certs" && h.file == "crates/core/src/net.rs"));
+    let gl = tool
+        .runs
+        .iter()
+        .find(|r| r.program == "gitleaks")
+        .expect("gitleaks ran");
+    assert!(!gl.args.iter().any(|a| a == "--log-opts"));
+
+    let root = std::env::temp_dir().join(format!("sec-watermark-git-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let app = root.join("pr-watch");
+    let dev_repo = root.join("pr-watch-dev");
+    let tools = dev_repo.join("dev");
+    let app_sha1 = init_git_repo(&app, "app-1");
+    let _dev_sha1 = init_git_repo(&dev_repo, "dev-1");
+    std::fs::create_dir_all(app.join("crates")).unwrap();
+    std::fs::write(app.join("Cargo.toml"), "[workspace]\n").unwrap();
+    std::fs::create_dir_all(&tools).unwrap();
+    let app_sha2 = commit_file(&app, "crates/lib.rs", "pub fn a() {}\n", "add lib");
+    assert_ne!(app_sha1, app_sha2);
+
+    let env = ShipEnv {
+        lane: "tools".into(),
+        ..ShipEnv::default()
+    };
+    let mut real = Real::at_with(&tools, &env);
+    assert!(!real.commit_reachable(ScanRepo::App, "origin/main"));
+    assert!(!real.commit_reachable(ScanRepo::App, UNREACHABLE_SHA));
+    assert!(real.commit_reachable(ScanRepo::App, &app_sha1));
+    assert!(real
+        .changed_files_since(ScanRepo::App, "origin/main")
+        .is_none());
+    assert!(real.diff_since(ScanRepo::App, "origin/main").is_none());
+    assert!(real
+        .changed_files_since(ScanRepo::App, UNREACHABLE_SHA)
+        .is_none());
+    assert!(real.diff_since(ScanRepo::App, UNREACHABLE_SHA).is_none());
+    assert_eq!(
+        real.changed_files_since(ScanRepo::App, &app_sha1),
+        Some(vec!["crates/lib.rs".to_string()])
+    );
+    assert!(real
+        .diff_since(ScanRepo::App, &app_sha1)
+        .expect("diff")
+        .contains("pub fn a()"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dev_repo_commits_secrets_workflows_and_lockfiles_are_scanned() {
+    let mut tool = FakeTool::new();
+    tool.add_file("/dev-repo", "dev/board-window/Cargo.lock", "");
+    tool.add_file(
+        "/dev-repo",
+        ".github/workflows/dev-ci.yml",
+        "steps:\n  - uses: actions/checkout@v4\n",
+    );
+    let dev_audit_json = r#"{"vulnerabilities":{"list":[{"advisory":{"id":"RUSTSEC-2026-0099","package":"hyper","title":"Dev lock vuln","severity":"high"},"versions":{"patched":[">=1.0.1"]}}]}}"#;
+    tool.cwd_responses.insert(
+        (PathBuf::from("/dev-repo"), "cargo audit".into()),
+        ToolRun {
+            missing: false,
+            status: 1,
+            stdout: dev_audit_json.into(),
+            stderr: String::new(),
+        },
+    );
+    let dev_gl_json = r#"[{"RuleID":"github-pat","File":"scripts/leak.sh","StartLine":7,"Description":"Leaked PAT","Commit":"abcdef12"}]"#;
+    tool.cwd_responses.insert(
+        (PathBuf::from("/dev-repo"), "gitleaks git".into()),
+        ToolRun {
+            missing: false,
+            status: 1,
+            stdout: dev_gl_json.into(),
+            stderr: String::new(),
+        },
+    );
+
+    let dev_changed = vec![
+        "dev/board-window/Cargo.lock".to_string(),
+        ".github/workflows/dev-ci.yml".to_string(),
+    ];
+    let inc = run_mechanical(
+        &mut tool,
+        &ScanPlan {
+            repo: Path::new("/app-repo"),
+            dev_repo: Path::new("/dev-repo"),
+            full: false,
+            app: RepoDelta {
+                from_sha: APP_SHA_1,
+                to_sha: APP_SHA_1,
+                changed_files: &[],
+                diff: "",
+            },
+            dev: RepoDelta {
+                from_sha: DEV_SHA_1,
+                to_sha: DEV_SHA_2,
+                changed_files: &dev_changed,
+                diff: "",
+            },
+            gh_alerts_json: "",
+        },
+    );
+    assert_eq!(inc.cves.len(), 1);
+    assert_eq!(inc.cves[0].id, "RUSTSEC-2026-0099");
+    assert_eq!(inc.cves[0].lane, "tools");
+    assert_eq!(inc.secrets.len(), 1);
+    assert_eq!(inc.secrets[0].file, "pr-watch-dev/scripts/leak.sh");
+    assert_eq!(inc.secrets[0].lane, "tools");
+    assert_eq!(inc.static_hits.len(), 1);
+    assert_eq!(inc.static_hits[0].kind, "unpinned-action");
+    assert_eq!(
+        inc.static_hits[0].file,
+        "pr-watch-dev/.github/workflows/dev-ci.yml"
+    );
+    assert_eq!(inc.static_hits[0].lane, "tools");
+    let dev_gl_run = tool
+        .runs
+        .iter()
+        .find(|r| r.program == "gitleaks" && r.cwd == Path::new("/dev-repo"))
+        .expect("dev gitleaks ran");
+    assert!(dev_gl_run
+        .args
+        .iter()
+        .any(|a| a == &format!("{DEV_SHA_1}..{DEV_SHA_2}")));
+    assert!(!tool
+        .runs
+        .iter()
+        .any(|r| r.program == "gitleaks" && r.cwd == Path::new("/app-repo")));
+
+    let mut full_tool = FakeTool::new();
+    full_tool.add_file(
+        "/app-repo",
+        ".github/workflows/linux-check.yml",
+        "steps:\n  - uses: actions/checkout@v4\n",
+    );
+    full_tool.add_file(
+        "/dev-repo",
+        ".github/workflows/linux-check.yml",
+        "steps:\n  - uses: actions/checkout@v4\n",
+    );
+    let both = run_mechanical(
+        &mut full_tool,
+        &ScanPlan {
+            repo: Path::new("/app-repo"),
+            dev_repo: Path::new("/dev-repo"),
+            full: true,
+            app: RepoDelta::default(),
+            dev: RepoDelta::default(),
+            gh_alerts_json: "",
+        },
+    );
+    assert_eq!(both.static_hits.len(), 2);
+    let (slug_app, _) = SecurityEngine::format_static_item(&both.static_hits[0], "2026-12-30");
+    let (slug_dev, _) = SecurityEngine::format_static_item(&both.static_hits[1], "2026-12-30");
+    assert_ne!(slug_app, slug_dev);
+
+    let mut w = FakeWorld::new();
+    w.state.last_full_at = w.now - 3600;
+    w.state.last_commit_sha = APP_SHA_1.into();
+    w.state.last_dev_commit_sha = DEV_SHA_1.into();
+    w.head = APP_SHA_1.into();
+    w.dev_head = DEV_SHA_2.into();
+    w.reachable_dev.insert(DEV_SHA_1.into());
+    w.dev_changed = Some(vec![".github/workflows/dev-ci.yml".into()]);
+    w.dev_diff = Some("+  - uses: actions/checkout@v4\n".into());
+    w.mech = inc;
+    let pass = SecurityEngine::pass(&mut w, false);
+    assert!(pass.ran_commit);
+    assert!(!pass.ran_full);
+    assert_eq!(w.changed_calls, vec![(ScanRepo::Dev, DEV_SHA_1.into())]);
+    assert_eq!(w.diff_calls, vec![(ScanRepo::Dev, DEV_SHA_1.into())]);
+    assert_eq!(w.mechanical_calls[0].dev_from, DEV_SHA_1);
+    assert_eq!(w.mechanical_calls[0].dev_to, DEV_SHA_2);
+    assert!(w.prompts[0].contains(&format!("pr-watch-dev {DEV_SHA_1}..{DEV_SHA_2}")));
+    assert!(w.prompts[0].contains("actions/checkout@v4"));
+    assert_eq!(w.queued.len(), 3);
+    assert!(w.queued.iter().all(|(lane, _)| lane == "tools"));
+    let saved = w.saved.expect("saved");
+    assert_eq!(saved.last_commit_sha, APP_SHA_1);
+    assert_eq!(saved.last_dev_commit_sha, DEV_SHA_2);
+    let tip = saved.summary_tip(&jiff::Zoned::now());
+    assert!(tip.contains(&DEV_SHA_2[..12]), "{tip}");
+
+    let mut bad_dev = FakeWorld::new();
+    bad_dev.state.last_full_at = bad_dev.now - 3600;
+    bad_dev.state.last_commit_sha = APP_SHA_1.into();
+    bad_dev.state.last_dev_commit_sha = String::new();
+    bad_dev.head = APP_SHA_1.into();
+    bad_dev.dev_head = DEV_SHA_2.into();
+    let recovered = SecurityEngine::pass(&mut bad_dev, false);
+    assert!(recovered.ran_full);
+    assert!(bad_dev.mechanical_calls[0].full);
+    assert_eq!(bad_dev.saved.expect("saved").last_dev_commit_sha, DEV_SHA_2);
+
+    let root = std::env::temp_dir().join(format!("sec-dev-repo-git-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let app = root.join("pr-watch");
+    let dev_repo = root.join("pr-watch-dev");
+    let tools = dev_repo.join("dev");
+    let app_sha = init_git_repo(&app, "app-seed");
+    let dev_sha1 = init_git_repo(&dev_repo, "dev-seed");
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(&app)
+        .args(["update-ref", "refs/remotes/origin/main", &app_sha])
+        .status()
+        .expect("update-ref");
+    assert!(status.success());
+    std::fs::create_dir_all(app.join("crates")).unwrap();
+    std::fs::write(app.join("Cargo.toml"), "[workspace]\n").unwrap();
+    std::fs::create_dir_all(&tools).unwrap();
+
+    let dev_sha2 = commit_file(
+        &dev_repo,
+        ".github/workflows/dev-ci.yml",
+        "steps:\n  - uses: actions/checkout@v4\n",
+        "add unpinned dev workflow",
+    );
+
+    let env = ShipEnv {
+        lane: "tools".into(),
+        ..ShipEnv::default()
+    };
+    let mut real = Real::at_with(&tools, &env);
+    assert_eq!(real.origin_main_sha(ScanRepo::Dev), dev_sha2);
+    assert!(real.commit_reachable(ScanRepo::Dev, &dev_sha1));
+    assert!(!real.commit_reachable(ScanRepo::Dev, UNREACHABLE_SHA));
+    let changed = real
+        .changed_files_since(ScanRepo::Dev, &dev_sha1)
+        .expect("dev changed");
+    assert_eq!(changed, vec![".github/workflows/dev-ci.yml"]);
+    assert!(real
+        .diff_since(ScanRepo::Dev, &dev_sha1)
+        .expect("dev diff")
+        .contains("actions/checkout@v4"));
+
+    let report = real.mechanical(&MechanicalInput {
+        full: false,
+        app: RepoDelta {
+            from_sha: &app_sha,
+            to_sha: &app_sha,
+            changed_files: &[],
+            diff: "",
+        },
+        dev: RepoDelta {
+            from_sha: &dev_sha1,
+            to_sha: &dev_sha2,
+            changed_files: &changed,
+            diff: "",
+        },
+    });
+    assert!(report
+        .static_hits
+        .iter()
+        .any(|h| h.kind == "unpinned-action"
+            && h.file == "pr-watch-dev/.github/workflows/dev-ci.yml"
+            && h.lane == "tools"));
 
     let _ = std::fs::remove_dir_all(&root);
 }

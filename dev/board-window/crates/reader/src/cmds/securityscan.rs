@@ -31,6 +31,7 @@ impl SecuritySummary {
 #[serde(default)]
 pub struct SecurityState {
     pub last_commit_sha: String,
+    pub last_dev_commit_sha: String,
     pub last_commit_at: i64,
     pub last_full_at: i64,
     pub summary: SecuritySummary,
@@ -85,14 +86,16 @@ impl SecurityState {
             "none yet".to_string()
         };
         let s = &self.summary;
-        let mut lines = vec![
-            format!("Last commit scanned: {sha}."),
-            format!("Last full scan: {full}."),
-            format!(
-                "Last counts: {} CVEs · {} secrets · {} static · {} GitHub alerts · {} AI queued · {} AI topics.",
-                s.cves, s.secrets, s.static_hits, s.gh_alerts, s.ai_queued, s.ai_topics
-            ),
-        ];
+        let mut lines = vec![format!("Last commit scanned: {sha}.")];
+        if !self.last_dev_commit_sha.is_empty() {
+            let dev_sha: String = self.last_dev_commit_sha.chars().take(12).collect();
+            lines.push(format!("Last dev commit scanned: {dev_sha}."));
+        }
+        lines.push(format!("Last full scan: {full}."));
+        lines.push(format!(
+            "Last counts: {} CVEs · {} secrets · {} static · {} GitHub alerts · {} AI queued · {} AI topics.",
+            s.cves, s.secrets, s.static_hits, s.gh_alerts, s.ai_queued, s.ai_topics
+        ));
         if !self.missing_tools.is_empty() {
             lines.push(format!("Missing tools: {}.", self.missing_tools.join(", ")));
         }

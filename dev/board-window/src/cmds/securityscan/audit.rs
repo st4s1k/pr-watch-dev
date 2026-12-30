@@ -1,9 +1,24 @@
-use super::mechanical::{CveFinding, MechanicalReport, SecretFinding, StaticFinding};
+use super::mechanical::{
+    is_sha40, CveFinding, MechanicalReport, RepoDelta, SecretFinding, StaticFinding,
+};
 use super::state::{SecurityState, SecuritySummary};
 use crate::queue::checks::Checks;
 use crate::queue::text::slug_of;
 use crate::reader::jobclock::DAY;
 use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanRepo {
+    App,
+    Dev,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MechanicalInput<'a> {
+    pub full: bool,
+    pub app: RepoDelta<'a>,
+    pub dev: RepoDelta<'a>,
+}
 
 pub struct SecurityPass {
     pub ran_commit: bool,
@@ -18,16 +33,11 @@ pub trait SecurityWorld {
     fn paused(&mut self) -> bool;
     fn read_state(&mut self) -> SecurityState;
     fn save_state(&mut self, state: &SecurityState);
-    fn origin_main_sha(&mut self) -> String;
-    fn changed_files_since(&mut self, from_sha: &str) -> Vec<String>;
-    fn diff_since(&mut self, from_sha: &str) -> String;
-    fn mechanical(
-        &mut self,
-        full: bool,
-        from_sha: &str,
-        changed: &[String],
-        diff: &str,
-    ) -> MechanicalReport;
+    fn origin_main_sha(&mut self, repo: ScanRepo) -> String;
+    fn commit_reachable(&mut self, repo: ScanRepo, sha: &str) -> bool;
+    fn changed_files_since(&mut self, repo: ScanRepo, from_sha: &str) -> Option<Vec<String>>;
+    fn diff_since(&mut self, repo: ScanRepo, from_sha: &str) -> Option<String>;
+    fn mechanical(&mut self, input: &MechanicalInput<'_>) -> MechanicalReport;
     fn existing_ids(&mut self) -> Vec<String>;
     fn open_topics(&mut self) -> Vec<String>;
     fn run_audit(&mut self, prompt: &str) -> Option<String>;
@@ -71,15 +81,14 @@ impl SecurityEngine {
     pub fn commit_prompt(
         tools: &str,
         repo: &str,
-        from_sha: &str,
-        to_sha: &str,
+        range: &str,
         diff: &str,
         mech: &MechanicalReport,
     ) -> String {
         let context = format_mechanical(mech);
         format!(
             "You are the Security scanner's per-commit audit (read-only) in {repo} (tools: {tools}).\n\
-             Audit commits `{from_sha}..{to_sha}` for newly introduced injection, guard bypass, secret leak, path traversal, or permission flaws.\n\
+             Audit commits `{range}` for newly introduced injection, guard bypass, secret leak, path traversal, or permission flaws.\n\
              Mechanical scan context:\n{context}\n\
              Diff:\n{diff}\n\
              {OUTPUT_RULES}"
@@ -191,9 +200,9 @@ impl SecurityEngine {
     }
 
     pub fn format_secret_item(secret: &SecretFinding, today: &str) -> (String, String) {
-        let base = file_basename(&secret.file);
+        let label = file_label(&secret.file);
         let title = format!(
-            "{base}:{}: remove {} secret in {}",
+            "{label}:{}: remove {} secret in {}",
             secret.line, secret.rule, secret.file
         );
         let slug = slug_of(&title);
@@ -209,8 +218,8 @@ impl SecurityEngine {
     }
 
     pub fn format_static_item(hit: &StaticFinding, today: &str) -> (String, String) {
-        let base = file_basename(&hit.file);
-        let title = format!("{base}:{}: fix {} in {}", hit.line, hit.kind, hit.file);
+        let label = file_label(&hit.file);
+        let title = format!("{label}:{}: fix {} in {}", hit.line, hit.kind, hit.file);
         let slug = slug_of(&title);
         let text = format!(
             "**{title}** *(S · bug)*\n\
@@ -235,11 +244,15 @@ impl SecurityEngine {
         let now = w.now_seconds();
         let today = w.today();
         let mut state = w.read_state();
-        let head = w.origin_main_sha();
-        let full_due = force_full || state.last_full_at == 0 || state.last_full_at + DAY <= now;
-        let commit_due = !head.is_empty() && head != state.last_commit_sha;
+        let app_head = valid_sha40(w.origin_main_sha(ScanRepo::App));
+        let dev_head = valid_sha40(w.origin_main_sha(ScanRepo::Dev));
+        let scheduled_full_due =
+            force_full || state.last_full_at == 0 || state.last_full_at + DAY <= now;
+        let app_commit_due = !app_head.is_empty() && app_head != state.last_commit_sha;
+        let dev_commit_due = !dev_head.is_empty() && dev_head != state.last_dev_commit_sha;
+        let commit_due = app_commit_due || dev_commit_due;
 
-        if !full_due && !commit_due {
+        if !scheduled_full_due && !commit_due {
             return SecurityPass {
                 ran_commit: false,
                 ran_full: false,
@@ -248,19 +261,73 @@ impl SecurityEngine {
             };
         }
 
-        let from_sha = state.last_commit_sha.clone();
-        let changed = if commit_due && !from_sha.is_empty() {
-            w.changed_files_since(&from_sha)
+        let app_watermark_ok = watermark_ok(w, ScanRepo::App, &app_head, &state.last_commit_sha);
+        let dev_watermark_ok =
+            watermark_ok(w, ScanRepo::Dev, &dev_head, &state.last_dev_commit_sha);
+        let mut full_due = scheduled_full_due || !app_watermark_ok || !dev_watermark_ok;
+        if !scheduled_full_due && (!app_watermark_ok || !dev_watermark_ok) {
+            w.say(
+                "security: missing, invalid, or unreachable watermark; falling back to full scan",
+            );
+        }
+
+        let mut app_changed = vec![];
+        let mut app_diff = String::new();
+        let mut dev_changed = vec![];
+        let mut dev_diff = String::new();
+
+        if !full_due && app_commit_due {
+            if let (Some(changed), Some(diff)) = (
+                w.changed_files_since(ScanRepo::App, &state.last_commit_sha),
+                w.diff_since(ScanRepo::App, &state.last_commit_sha),
+            ) {
+                app_changed = changed;
+                app_diff = diff;
+            } else {
+                full_due = true;
+                w.say("security: app git diff failed; falling back to full scan");
+            }
+        }
+
+        if !full_due && dev_commit_due {
+            if let (Some(changed), Some(diff)) = (
+                w.changed_files_since(ScanRepo::Dev, &state.last_dev_commit_sha),
+                w.diff_since(ScanRepo::Dev, &state.last_dev_commit_sha),
+            ) {
+                dev_changed = changed;
+                dev_diff = diff;
+            } else {
+                full_due = true;
+                w.say("security: dev git diff failed; falling back to full scan");
+            }
+        }
+
+        let app_from = if full_due {
+            ""
         } else {
-            vec![]
+            state.last_commit_sha.as_str()
         };
-        let diff = if commit_due && !from_sha.is_empty() {
-            w.diff_since(&from_sha)
+        let dev_from = if full_due {
+            ""
         } else {
-            String::new()
+            state.last_dev_commit_sha.as_str()
         };
 
-        let mech = w.mechanical(full_due, &from_sha, &changed, &diff);
+        let mech = w.mechanical(&MechanicalInput {
+            full: full_due,
+            app: RepoDelta {
+                from_sha: app_from,
+                to_sha: &app_head,
+                changed_files: if full_due { &[] } else { &app_changed },
+                diff: if full_due { "" } else { &app_diff },
+            },
+            dev: RepoDelta {
+                from_sha: dev_from,
+                to_sha: &dev_head,
+                changed_files: if full_due { &[] } else { &dev_changed },
+                diff: if full_due { "" } else { &dev_diff },
+            },
+        });
         let mut seen_ids: BTreeSet<String> = w.existing_ids().into_iter().collect();
         let mut seen_topics: BTreeSet<String> = w.open_topics().into_iter().collect();
 
@@ -288,8 +355,7 @@ impl SecurityEngine {
             if seen_ids.contains(&slug) {
                 continue;
             }
-            let lane = super::mechanical::lane_for_path(&secret.file);
-            let (ok, id, said) = w.queue_high(lane, &text);
+            let (ok, id, said) = w.queue_high(secret.lane, &text);
             w.say(&format!("security: secret {} {said}", secret.rule));
             if ok {
                 seen_ids.insert(slug);
@@ -318,9 +384,26 @@ impl SecurityEngine {
 
         let (tools, repo) = w.places();
         let prompt = if full_due {
-            Self::full_prompt(&tools, &repo, &head, &mech)
+            let head_label = full_head_label(&app_head, &dev_head);
+            Self::full_prompt(&tools, &repo, &head_label, &mech)
         } else {
-            Self::commit_prompt(&tools, &repo, &from_sha, &head, &diff, &mech)
+            let scope = commit_scope(
+                app_commit_due,
+                &RepoDelta {
+                    from_sha: app_from,
+                    to_sha: &app_head,
+                    changed_files: &app_changed,
+                    diff: &app_diff,
+                },
+                dev_commit_due,
+                &RepoDelta {
+                    from_sha: dev_from,
+                    to_sha: &dev_head,
+                    changed_files: &dev_changed,
+                    diff: &dev_diff,
+                },
+            );
+            Self::commit_prompt(&tools, &repo, &scope.range, &scope.diff, &mech)
         };
 
         let mut ai_queued = 0usize;
@@ -370,8 +453,18 @@ impl SecurityEngine {
             w.say("security: AI audit session skipped or cut off; mechanical scan recorded");
         }
 
-        if !head.is_empty() {
-            state.last_commit_sha = head;
+        let updated_head = !app_head.is_empty() || !dev_head.is_empty();
+        if !app_head.is_empty() {
+            state.last_commit_sha = app_head;
+        } else if !is_sha40(&state.last_commit_sha) {
+            state.last_commit_sha.clear();
+        }
+        if !dev_head.is_empty() {
+            state.last_dev_commit_sha = dev_head;
+        } else if !is_sha40(&state.last_dev_commit_sha) {
+            state.last_dev_commit_sha.clear();
+        }
+        if updated_head {
             state.last_commit_at = now;
         }
         if full_due {
@@ -395,6 +488,74 @@ impl SecurityEngine {
             queued,
             topics,
         }
+    }
+}
+
+struct CommitScope {
+    range: String,
+    diff: String,
+}
+
+fn valid_sha40(sha: String) -> String {
+    if is_sha40(&sha) {
+        sha
+    } else {
+        String::new()
+    }
+}
+
+fn watermark_ok(w: &mut dyn SecurityWorld, repo: ScanRepo, head: &str, saved: &str) -> bool {
+    if head.is_empty() || saved == head {
+        return true;
+    }
+    is_sha40(saved) && w.commit_reachable(repo, saved)
+}
+
+fn full_head_label(app_head: &str, dev_head: &str) -> String {
+    match (app_head.is_empty(), dev_head.is_empty()) {
+        (false, false) => format!("{app_head} (dev: {dev_head})"),
+        (false, true) => app_head.to_string(),
+        (true, false) => format!("dev: {dev_head}"),
+        (true, true) => String::new(),
+    }
+}
+
+fn commit_scope(
+    app_due: bool,
+    app: &RepoDelta<'_>,
+    dev_due: bool,
+    dev: &RepoDelta<'_>,
+) -> CommitScope {
+    let mut ranges = Vec::new();
+    let mut diffs = Vec::new();
+    if app_due {
+        ranges.push(format!("{}..{}", app.from_sha, app.to_sha));
+        if !app.diff.is_empty() {
+            diffs.push(app.diff.to_string());
+        }
+    }
+    if dev_due {
+        ranges.push(format!("pr-watch-dev {}..{}", dev.from_sha, dev.to_sha));
+        if !dev.diff.is_empty() {
+            if app_due {
+                diffs.push(format!("# pr-watch-dev\n{}", dev.diff));
+            } else {
+                diffs.push(dev.diff.to_string());
+            }
+        }
+    }
+    CommitScope {
+        range: ranges.join(", "),
+        diff: diffs.join("\n"),
+    }
+}
+
+fn file_label(path: &str) -> String {
+    let base = file_basename(path);
+    if path.starts_with("pr-watch-dev/") {
+        format!("dev-{base}")
+    } else {
+        base.to_string()
     }
 }
 
