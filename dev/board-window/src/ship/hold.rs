@@ -46,8 +46,12 @@ impl Line {
     }
 
     fn write(&self) {
-        let _ = fs::create_dir_all(&self.dir);
-        let _ = fs::write(&self.mine, "");
+        if let Err(err) = fs::create_dir_all(&self.dir) {
+            eprintln!("hold: could not create {}: {err}", self.dir.display());
+        }
+        if let Err(err) = fs::write(&self.mine, "") {
+            eprintln!("hold: could not write {}: {err}", self.mine.display());
+        }
     }
 
     fn my_turn(&self, alive: &dyn Fn(&str) -> bool) -> bool {
@@ -65,13 +69,21 @@ impl Line {
             if place == self.mine || !gone {
                 return place == self.mine;
             }
-            let _ = fs::remove_file(&place);
+            if let Err(err) = fs::remove_file(&place) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("hold: could not remove {}: {err}", place.display());
+                }
+            }
         }
         true
     }
 
     fn leave(&self) {
-        let _ = fs::remove_file(&self.mine);
+        if let Err(err) = fs::remove_file(&self.mine) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("hold: could not remove {}: {err}", self.mine.display());
+            }
+        }
     }
 }
 
@@ -104,7 +116,9 @@ impl LockWorld<'_> {
     }
 
     fn put(lock: &Path, name: &str, text: &str) {
-        let _ = fs::write(lock.join(name), format!("{text}\n"));
+        if let Err(err) = fs::write(lock.join(name), format!("{text}\n")) {
+            eprintln!("hold: could not write {name}: {err}");
+        }
     }
 
     fn read(lock: &Path, name: &str) -> String {
@@ -131,7 +145,11 @@ impl LockWorld<'_> {
             })
             .collect();
         for lock in &gone {
-            let _ = fs::remove_dir_all(lock);
+            if let Err(err) = fs::remove_dir_all(lock) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("hold: could not remove {}: {err}", lock.display());
+                }
+            }
         }
         !gone.is_empty()
     }
@@ -146,7 +164,11 @@ impl LockWorld<'_> {
                 .rsplit_once('-')
                 .is_some_and(|(_, pid)| !(self.alive)(pid));
             if gone {
-                let _ = fs::remove_file(&place);
+                if let Err(err) = fs::remove_file(&place) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("hold: could not remove {}: {err}", place.display());
+                    }
+                }
             } else {
                 return true;
             }
@@ -172,7 +194,11 @@ impl LockWorld<'_> {
             || locks[1..].iter().any(|lock| lock.exists())
             || self.has_live_waiter(first)
         {
-            let _ = fs::remove_dir_all(first);
+            if let Err(err) = fs::remove_dir_all(first) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("hold: could not remove {}: {err}", first.display());
+                }
+            }
             return None;
         }
         Some(first.clone())
@@ -225,7 +251,11 @@ impl LockWorld<'_> {
                             line.leave();
                             return Some(lock.clone());
                         }
-                        let _ = fs::remove_dir_all(lock);
+                        if let Err(err) = fs::remove_dir_all(lock) {
+                            if err.kind() != std::io::ErrorKind::NotFound {
+                                eprintln!("hold: could not remove {}: {err}", lock.display());
+                            }
+                        }
                         if cancel() {
                             line.leave();
                             if !told.is_empty() {
@@ -272,7 +302,11 @@ pub struct Slot(pub(crate) PathBuf);
 
 impl Slot {
     pub fn here(first: &Path, step: &Step) -> Slot {
-        let _ = first.parent().map(fs::create_dir_all);
+        if let Some(parent) = first.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("hold: could not create {}: {err}", parent.display());
+            }
+        }
         let w = LockWorld {
             stopped: &String::new,
             alive: &|pid| {
@@ -293,6 +327,10 @@ impl Slot {
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if let Err(err) = fs::remove_dir_all(&self.0) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("hold: could not remove {}: {err}", self.0.display());
+            }
+        }
     }
 }

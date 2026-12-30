@@ -26,7 +26,11 @@ impl TryLock {
         if held.contains_key(lock) {
             return false;
         }
-        let _ = lock.parent().map(fs::create_dir_all);
+        if let Some(parent) = lock.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("trylock: could not create {}: {err}", parent.display());
+            }
+        }
         let Ok(file) = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -53,7 +57,11 @@ impl TryLock {
         if fs::read_to_string(lock.join("pid"))
             .is_ok_and(|pid| pid.trim() == std::process::id().to_string())
         {
-            let _ = fs::remove_dir_all(lock);
+            if let Err(err) = fs::remove_dir_all(lock) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("trylock: could not remove {}: {err}", lock.display());
+                }
+            }
         }
         held.remove(lock);
     }

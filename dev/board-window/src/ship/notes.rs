@@ -103,7 +103,9 @@ impl Notes<'_> {
                 continue;
             };
             if let Some(mut stdin) = hash.stdin.take() {
-                let _ = stdin.write_all(stripped.as_bytes());
+                if let Err(err) = stdin.write_all(stripped.as_bytes()) {
+                    eprintln!("notes: could not write git hash-object stdin: {err}");
+                }
             }
             let Ok(hashed) = hash.wait_with_output() else {
                 continue;
@@ -112,7 +114,7 @@ impl Notes<'_> {
                 continue;
             }
             let sha = String::from_utf8_lossy(&hashed.stdout).trim().to_string();
-            let _ = Command::new("git")
+            if let Err(err) = Command::new("git")
                 .arg("-C")
                 .arg(root)
                 .args([
@@ -120,10 +122,15 @@ impl Notes<'_> {
                     "--cacheinfo",
                     &format!("100644,{sha},{path}"),
                 ])
-                .status();
+                .status()
+            {
+                eprintln!("notes: could not update git index for {path}: {err}");
+            }
             let disk = root.join(path);
             if fs::read_to_string(&disk).is_ok_and(|t| t == old_text) {
-                let _ = fs::write(&disk, &stripped);
+                if let Err(err) = fs::write(&disk, &stripped) {
+                    eprintln!("notes: could not write {}: {err}", disk.display());
+                }
             }
         }
     }
@@ -159,7 +166,9 @@ impl Notes<'_> {
                 .run(&q.branch.repo, &["show", &format!("HEAD:{}", e.path)], "")
                 .stdout
         };
-        let _ = fs::write(&base, was);
+        if let Err(err) = fs::write(&base, was) {
+            eprintln!("notes: could not write {}: {err}", base.display());
+        }
         let union: &[&str] = if e.path.ends_with("memory/checks.md") {
             &["--union"]
         } else {
@@ -179,7 +188,11 @@ impl Notes<'_> {
                 "",
             )
             .ok();
-        let _ = fs::remove_file(&base);
+        if let Err(err) = fs::remove_file(&base) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("notes: could not remove {}: {err}", base.display());
+            }
+        }
         merged
     }
 
@@ -209,16 +222,26 @@ impl Notes<'_> {
                     return Err(CloneWaits::NoteClash(e.path.clone()));
                 }
             } else if mine.exists() {
-                let _ = theirs.parent().map(fs::create_dir_all);
-                let _ = fs::copy(&mine, &theirs);
-            } else {
-                let _ = fs::remove_file(&theirs);
+                if let Some(parent) = theirs.parent() {
+                    if let Err(err) = fs::create_dir_all(parent) {
+                        eprintln!("notes: could not create {}: {err}", parent.display());
+                    }
+                }
+                if let Err(err) = fs::copy(&mine, &theirs) {
+                    eprintln!("notes: could not copy {}: {err}", theirs.display());
+                }
+            } else if let Err(err) = fs::remove_file(&theirs) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("notes: could not remove {}: {err}", theirs.display());
+                }
             }
             if Quotes::is_markdown(&e.path) && theirs.is_file() {
                 if let Ok(text) = fs::read_to_string(&theirs) {
                     let stripped = Self::strip_meta(&text);
                     if stripped != text {
-                        let _ = fs::write(&theirs, stripped);
+                        if let Err(err) = fs::write(&theirs, stripped) {
+                            eprintln!("notes: could not write {}: {err}", theirs.display());
+                        }
                     }
                 }
             }
@@ -258,7 +281,11 @@ impl Notes<'_> {
                 "",
             );
         }
-        let _ = tree.parent().map(fs::create_dir_all);
+        if let Some(parent) = tree.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("notes: could not create {}: {err}", parent.display());
+            }
+        }
         if !q
             .branch
             .run(
@@ -279,7 +306,11 @@ impl Notes<'_> {
         committed?;
         for e in &files {
             if e.fresh {
-                let _ = fs::remove_file(q.branch.repo.join(&e.path));
+                if let Err(err) = fs::remove_file(q.branch.repo.join(&e.path)) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("notes: could not remove {}: {err}", e.path);
+                    }
+                }
             } else {
                 q.branch.run(
                     &q.branch.repo,

@@ -188,7 +188,12 @@ impl<'a> OwnReal<'a> {
             .into_iter()
             .find(|branch| TryLock::take(&self.slot(branch)))
         else {
-            let _ = fs::remove_file(self.file(car));
+            let file = self.file(car);
+            if let Err(err) = fs::remove_file(&file) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("ownchecks: could not remove {}: {err}", file.display());
+                }
+            }
             self.turn.replace(Turn::Ready(Box::new(prepared)));
             return;
         };
@@ -259,8 +264,14 @@ impl<'a> OwnReal<'a> {
             self.forget(car);
         } else {
             let mark = self.mark(&car.id);
-            let _ = mark.parent().map(fs::create_dir_all);
-            let _ = files::put_unique(&mark, "");
+            if let Some(parent) = mark.parent() {
+                if let Err(err) = fs::create_dir_all(parent) {
+                    eprintln!("ownchecks: could not create {}: {err}", parent.display());
+                }
+            }
+            if let Err(err) = files::put_unique(&mark, "") {
+                eprintln!("ownchecks: could not write {}: {err}", mark.display());
+            }
         }
     }
 
@@ -275,13 +286,23 @@ impl<'a> OwnReal<'a> {
     }
 
     pub(super) fn forget(&self, car: &TrainCar) {
-        let _ = fs::remove_file(self.file(car));
+        let file = self.file(car);
+        if let Err(err) = fs::remove_file(&file) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("ownchecks: could not remove {}: {err}", file.display());
+            }
+        }
         self.unmark(&car.id);
         self.remove_tree(&car.id);
     }
 
     pub(super) fn unmark(&self, id: &str) {
-        let _ = fs::remove_file(self.mark(id));
+        let mark = self.mark(id);
+        if let Err(err) = fs::remove_file(&mark) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("ownchecks: could not remove {}: {err}", mark.display());
+            }
+        }
     }
 
     pub(super) fn alive(car: &TrainCar) -> bool {
@@ -321,7 +342,11 @@ impl<'a> OwnReal<'a> {
     fn prepare_own_tree(&self, id: &str, base: &str) -> Option<PathBuf> {
         let dir = self.tree(id);
         if !dir.is_dir() {
-            let _ = dir.parent().map(fs::create_dir_all);
+            if let Some(parent) = dir.parent() {
+                if let Err(err) = fs::create_dir_all(parent) {
+                    eprintln!("ownchecks: could not create {}: {err}", parent.display());
+                }
+            }
             if !self.real.add_detached_tree(&dir, base) {
                 self.remove_tree(id);
                 return None;
@@ -391,7 +416,11 @@ impl<'a> OwnReal<'a> {
         let folder = dir.display().to_string();
         self.real.git(&["worktree", "remove", "--force", &folder]);
         if dir.exists() {
-            let _ = fs::remove_dir_all(&dir);
+            if let Err(err) = fs::remove_dir_all(&dir) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("ownchecks: could not remove {}: {err}", dir.display());
+                }
+            }
         }
         self.real.git(&["worktree", "prune"]);
     }
@@ -467,9 +496,15 @@ impl<'a> OwnReal<'a> {
 
     fn save_raw(&self, car: &TrainCar, saved: &SavedOwn) {
         let path = self.file(car);
-        let _ = path.parent().map(fs::create_dir_all);
+        if let Some(parent) = path.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("ownchecks: could not create {}: {err}", parent.display());
+            }
+        }
         if let Ok(json) = serde_json::to_string(saved) {
-            let _ = files::put_unique(&path, &format!("{json}\n"));
+            if let Err(err) = files::put_unique(&path, &format!("{json}\n")) {
+                eprintln!("ownchecks: could not write {}: {err}", path.display());
+            }
         }
     }
 

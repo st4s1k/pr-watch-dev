@@ -63,18 +63,34 @@ impl Symbols {
         fs::create_dir_all(&symbols_dir).map_err(|err| Error::Failed(err.to_string()))?;
         let partial = symbols_dir.join(format!("{dir_name}.partial"));
         let final_dir = symbols_dir.join(dir_name);
-        let _ = fs::remove_dir_all(&partial);
+        if let Err(err) = fs::remove_dir_all(&partial) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("symbols: could not remove {}: {err}", partial.display());
+            }
+        }
         fs::create_dir_all(&partial).map_err(|err| Error::Failed(err.to_string()))?;
         let dest = partial.join(BUNDLE);
         if let Err(why) = Self::copy_bundle(source, &dest) {
-            let _ = fs::remove_dir_all(&partial);
+            if let Err(err) = fs::remove_dir_all(&partial) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("symbols: could not remove {}: {err}", partial.display());
+                }
+            }
             return Err(why);
         }
         if final_dir.exists() {
-            let _ = fs::remove_dir_all(&final_dir);
+            if let Err(err) = fs::remove_dir_all(&final_dir) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("symbols: could not remove {}: {err}", final_dir.display());
+                }
+            }
         }
         if let Err(err) = fs::rename(&partial, &final_dir) {
-            let _ = fs::remove_dir_all(&partial);
+            if let Err(rm_err) = fs::remove_dir_all(&partial) {
+                if rm_err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("symbols: could not remove {}: {rm_err}", partial.display());
+                }
+            }
             return Err(Error::Failed(err.to_string()));
         }
         Self::prune_dir(&symbols_dir, KEEP);
@@ -155,7 +171,12 @@ impl Symbols {
             .filter_map(|entry| entry.file_name().into_string().ok())
             .collect();
         for old in Self::prune(&names, keep) {
-            let _ = fs::remove_dir_all(symbols_dir.join(old));
+            let path = symbols_dir.join(old);
+            if let Err(err) = fs::remove_dir_all(&path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("symbols: could not remove {}: {err}", path.display());
+                }
+            }
         }
     }
 }

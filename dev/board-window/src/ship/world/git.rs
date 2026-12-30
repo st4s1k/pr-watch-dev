@@ -307,8 +307,14 @@ impl CloudChecks for Real {
 
     fn note_quick_checked(&self, sha: &str) {
         let path = self.quick_checked_path(sha);
-        let _ = path.parent().map(fs::create_dir_all);
-        let _ = files::put_unique(&path, "");
+        if let Some(parent) = path.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("ship: could not create {}: {err}", parent.display());
+            }
+        }
+        if let Err(err) = files::put_unique(&path, "") {
+            eprintln!("ship: could not write {}: {err}", path.display());
+        }
     }
 }
 

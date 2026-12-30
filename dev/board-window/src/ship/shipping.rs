@@ -892,19 +892,23 @@ impl Shipping<'_> {
         let main = crate::program::Program::main_checkout(tools)?;
         let program = crate::program::Program::of(&main.join("dev"));
         if !program.is_file() {
-            let _ = writeln!(
+            if let Err(write_err) = writeln!(
                 err,
                 "ship: main checkout program missing at {}; build it with: prw-dev run setup board",
                 program.display()
-            );
+            ) {
+                eprintln!("ship: could not write handoff error: {write_err}");
+            }
             return Some(1);
         }
-        let _ = writeln!(
+        if let Err(write_err) = writeln!(
             err,
             "ship: worktree tools {}; handing off to {}",
             tools.display(),
             program.display()
-        );
+        ) {
+            eprintln!("ship: could not write handoff note: {write_err}");
+        }
         let code = match std::process::Command::new(&program)
             .args(["run", "ship"])
             .args(args)
@@ -912,7 +916,11 @@ impl Shipping<'_> {
         {
             Ok(status) => status.code().unwrap_or(1),
             Err(why) => {
-                let _ = writeln!(err, "ship: could not start {}: {why}", program.display());
+                if let Err(write_err) =
+                    writeln!(err, "ship: could not start {}: {why}", program.display())
+                {
+                    eprintln!("ship: could not write start error: {write_err}");
+                }
                 1
             }
         };
@@ -953,7 +961,9 @@ impl Shipping<'_> {
                 crate::standing::now_seconds(),
             );
             s.item = word(2).to_string();
-            let _ = s.write(&path);
+            if let Err(err) = s.write(&path) {
+                eprintln!("ship: could not write standing {}: {err}", path.display());
+            }
             let guard = crate::standing::scope(path.clone(), true);
             crate::standing::set_process_env(&path);
             guard
@@ -970,7 +980,9 @@ impl Shipping<'_> {
             answer = format!("{answer}: {}", said.last().map_or("", |line| line.trim()));
         }
         if !word(1).is_empty() {
-            let _ = std::fs::write(word(1), format!("{answer}\n"));
+            if let Err(err) = std::fs::write(word(1), format!("{answer}\n")) {
+                eprintln!("ship: could not write {}: {err}", word(1));
+            }
         }
         if lane.is_hand() {
             Worktrees::drop_hand(tools, &real.q.branch.repo, &real.fix());

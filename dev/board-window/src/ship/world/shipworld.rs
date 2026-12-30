@@ -64,8 +64,14 @@ impl ShipWorld for Real {
     }
 
     fn write(&self, path: &str, text: &str) {
-        let _ = Path::new(path).parent().map(fs::create_dir_all);
-        let _ = fs::write(path, text);
+        if let Some(parent) = Path::new(path).parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("ship: could not create {}: {err}", parent.display());
+            }
+        }
+        if let Err(err) = fs::write(path, text) {
+            eprintln!("ship: could not write {path}: {err}");
+        }
     }
 
     fn log_of(&self, kind: &str, sha: &str) -> String {
@@ -192,7 +198,9 @@ impl ShipWorld for Real {
         part.env("PRW_SESSION_LOOP", std::process::id().to_string());
         let look = || {
             if !over.exists() && Flight::item_ended(self, sha, title, seen).is_some() {
-                let _ = fs::write(&over, "");
+                if let Err(err) = fs::write(&over, "") {
+                    eprintln!("ship: could not write {}: {err}", over.display());
+                }
             }
         };
         look();
@@ -205,7 +213,11 @@ impl ShipWorld for Real {
         let json = fs::read_to_string(&end)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-        let _ = fs::remove_dir_all(&dir);
+        if let Err(err) = fs::remove_dir_all(&dir) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("ship: could not remove {}: {err}", dir.display());
+            }
+        }
         match json.filter(|_| status.is_some_and(|status| status.success())) {
             Some(json) => SessionEnd::of(&json),
             None => Process::give_up(&format!(

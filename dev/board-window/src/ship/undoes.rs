@@ -1,6 +1,5 @@
 use super::short;
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write as _;
 
 const RECENT_COMMITS: &str = "200";
 const NAMED_FILES: usize = 5;
@@ -64,7 +63,8 @@ impl UndoesMain {
         let mut out = self.line();
         out.push_str("\n\n");
         for hit in &self.hits {
-            let _ = writeln!(out, "{} (main {})", hit.path, short(&hit.main_sha));
+            let line = format!("{} (main {})\n", hit.path, short(&hit.main_sha));
+            out.push_str(&line);
         }
         out
     }

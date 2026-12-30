@@ -13,7 +13,6 @@ use crate::control::start::STOPPED;
 use crate::control::stop::StopAll;
 use crate::error::Error;
 use crate::githubrun::{error_beside_tests, COPY, DEV_COPY};
-use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -88,7 +87,8 @@ impl<'a> RealCi<'a> {
         let (mut bad, mut joined, mut runner) = (vec![], String::new(), vec![]);
         for job in failed {
             let text = self.job_log(job);
-            let _ = writeln!(joined, "== {} ==\n{text}", job.name);
+            let block = format!("== {} ==\n{text}\n", job.name);
+            joined.push_str(&block);
             runner.push(RunnerFailure::why(&job.steps, &text));
             let mut found = Cargo::failed_tests(&text);
             found.extend(error_beside_tests(&job.steps, &text, !found.is_empty()));
@@ -101,8 +101,14 @@ impl<'a> RealCi<'a> {
                 }
             }
         }
-        let _ = self.log.parent().map(fs::create_dir_all);
-        let _ = fs::write(&self.log, &joined);
+        if let Some(parent) = self.log.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("ciworld: could not create {}: {err}", parent.display());
+            }
+        }
+        if let Err(err) = fs::write(&self.log, &joined) {
+            eprintln!("ciworld: could not write {}: {err}", self.log.display());
+        }
         if let Some(why) = runner.into_iter().collect::<Option<Vec<String>>>() {
             return CiRunStatus::Runner {
                 why: why.join("; "),
@@ -173,7 +179,9 @@ impl CiWorld for RealCi<'_> {
     }
 
     fn cancel(&self, run_id: &str) {
-        let _ = self.api.cancel(run_id);
+        if let Err(err) = self.api.cancel(run_id) {
+            eprintln!("ciworld: could not cancel run {run_id}: {err}");
+        }
     }
 
     fn record_checked(&self, sha: &str, tree: &str) -> bool {
@@ -222,18 +230,28 @@ impl CiWorld for RealCi<'_> {
 
     fn record_unavailable(&self, streak: u32, why: &str) {
         let path = self.real.state(UNAVAILABLE_FILE);
-        let _ = path.parent().map(fs::create_dir_all);
+        if let Some(parent) = path.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("ciworld: could not create {}: {err}", parent.display());
+            }
+        }
         let row = CiUnavailable {
             streak,
             why: why.to_string(),
             time: jiff::Zoned::now().strftime("%Y-%m-%d %H:%M").to_string(),
         };
         if let Ok(raw) = serde_json::to_string(&row) {
-            let _ = files::put_unique(&path, &raw);
+            if let Err(err) = files::put_unique(&path, &raw) {
+                eprintln!("ciworld: could not write {}: {err}", path.display());
+            }
         }
     }
 
     fn clear_unavailable(&self) {
-        let _ = fs::remove_file(self.real.state(UNAVAILABLE_FILE));
+        if let Err(err) = fs::remove_file(self.real.state(UNAVAILABLE_FILE)) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("ciworld: could not remove {UNAVAILABLE_FILE}: {err}");
+            }
+        }
     }
 }

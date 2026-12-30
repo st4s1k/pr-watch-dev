@@ -85,7 +85,10 @@ impl Real {
     ) -> CutEnd {
         let rel = self.work.join("release");
         let log = self.release_log(version);
-        let _ = fs::create_dir_all(DevHome::of(&self.q.tools).join("sessions"));
+        let sessions = DevHome::of(&self.q.tools).join("sessions");
+        if let Err(err) = fs::create_dir_all(&sessions) {
+            eprintln!("ship: could not create {}: {err}", sessions.display());
+        }
         let Ok(file) = fs::File::create(&log) else {
             return CutEnd::Failed;
         };
@@ -221,7 +224,11 @@ impl ShipRelease for Real {
 
     fn let_go(&self) {
         if self.locked.borrow_mut().take().is_some() {
-            let _ = fs::remove_dir_all(self.state(LOCK));
+            if let Err(err) = fs::remove_dir_all(self.state(LOCK)) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("ship: could not remove {LOCK}: {err}");
+                }
+            }
         }
     }
 
@@ -254,11 +261,16 @@ impl ShipRelease for Real {
     }
 
     fn keep_kind(&self, kind: &str) {
-        let _ = if kind.is_empty() {
-            fs::remove_file(self.state(KIND)).is_ok()
-        } else {
-            files::put_unique(&self.state(KIND), &format!("{kind}\n")).is_ok()
-        };
+        let path = self.state(KIND);
+        if kind.is_empty() {
+            if let Err(err) = fs::remove_file(&path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("ship: could not remove {}: {err}", path.display());
+                }
+            }
+        } else if let Err(err) = files::put_unique(&path, &format!("{kind}\n")) {
+            eprintln!("ship: could not write {}: {err}", path.display());
+        }
     }
 
     fn keep_failed(&self, version: &str) -> String {
@@ -326,10 +338,20 @@ impl ShipRelease for Real {
             return;
         }
         let file = self.flight_file(folder);
-        let _ = match record.and_then(|r| serde_json::to_string(r).ok()) {
-            Some(line) => files::put_unique(&file, &format!("{line}\n")).is_ok(),
-            None => fs::remove_file(file).is_ok(),
-        };
+        match record.and_then(|r| serde_json::to_string(r).ok()) {
+            Some(line) => {
+                if let Err(err) = files::put_unique(&file, &format!("{line}\n")) {
+                    eprintln!("ship: could not write {}: {err}", file.display());
+                }
+            }
+            None => {
+                if let Err(err) = fs::remove_file(&file) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("ship: could not remove {}: {err}", file.display());
+                    }
+                }
+            }
+        }
     }
 
     fn suite(&self, sha: &str) -> Suite {

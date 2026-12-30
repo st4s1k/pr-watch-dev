@@ -32,15 +32,23 @@ impl Parsed {
         let ended = child.ok().map(|mut child| {
             let ended = Process::ended_within(&mut child, limit);
             if matches!(ended, super::process::WaitEnd::Running) {
-                let _ = child.kill();
-                let _ = child.wait();
+                if let Err(err) = child.kill() {
+                    eprintln!("parsed: could not kill timed-out parser: {err}");
+                }
+                if let Err(err) = child.wait() {
+                    eprintln!("parsed: could not reap timed-out parser: {err}");
+                }
             }
             ended
         });
         let words = fs::read_to_string(&said)
             .unwrap_or_default()
             .replace(&file.display().to_string(), path);
-        let _ = fs::remove_dir_all(&dir);
+        if let Err(err) = fs::remove_dir_all(&dir) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("parsed: could not remove {}: {err}", dir.display());
+            }
+        }
         Parsed {
             ok: matches!(
                 ended,

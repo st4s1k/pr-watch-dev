@@ -402,7 +402,13 @@ impl ReleaseCut {
             kept = PathBuf::from(format!("{base}-{n}.log"));
             n += 1;
         }
-        let _ = fs::rename(log, &kept);
+        if let Err(err) = fs::rename(log, &kept) {
+            eprintln!(
+                "release: could not rename {} to {}: {err}",
+                log.display(),
+                kept.display()
+            );
+        }
         kept
     }
 

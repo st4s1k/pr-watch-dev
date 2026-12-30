@@ -92,12 +92,14 @@ impl CheckParts {
         }
         let again = PathBuf::from(format!("{}.rerun", log.display()));
         if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(log) {
-            let _ = writeln!(
+            if let Err(err) = writeln!(
                 file,
                 "rerunning {} alone (see {})",
                 bad.join(" "),
                 again.display()
-            );
+            ) {
+                eprintln!("devchecks: could not append to {}: {err}", log.display());
+            }
         }
         if run(&bad, &again, false) != 0 {
             return false;
@@ -140,7 +142,11 @@ impl DevChecks<'_> {
     }
 
     fn start(&self, parts: &[String], log: &Path, append: bool) -> i32 {
-        let _ = log.parent().map(fs::create_dir_all);
+        if let Some(parent) = log.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("devchecks: could not create {}: {err}", parent.display());
+            }
+        }
         let out = if append {
             fs::OpenOptions::new().create(true).append(true).open(log)
         } else {

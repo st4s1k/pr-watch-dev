@@ -84,7 +84,9 @@ impl CiCheck {
 
     pub fn cleanup_dynamic(w: &dyn CiWorld, branch: &str) {
         if !Self::is_slot_branch(branch) && !branch.is_empty() && branch != "main" {
-            let _ = w.push_ref("", branch);
+            if let Err(err) = w.push_ref("", branch) {
+                eprintln!("cicheck: could not delete remote branch {branch}: {err}");
+            }
         }
     }
 
@@ -139,7 +141,9 @@ impl CiCheck {
 
     pub(super) fn record(w: &dyn CiWorld, sha: &str, outcome: &CiOutcome) {
         if let CiOutcome::Green { tree } = outcome {
-            let _ = w.record_checked(sha, tree);
+            if !w.record_checked(sha, tree) {
+                eprintln!("cicheck: could not record checked ref for {}", short(sha));
+            }
         }
     }
 }

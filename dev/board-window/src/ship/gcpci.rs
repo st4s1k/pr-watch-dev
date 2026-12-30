@@ -311,16 +311,20 @@ impl GcpCi {
         state.rollover_if_needed(now);
         if let Err(err) = SpendGuard::check_budget(&state, &cfg, now) {
             state.budget_reached = true;
-            let _ = state.save(env.state_dir());
+            if let Err(save_err) = state.save(env.state_dir()) {
+                eprintln!("gcpci: could not save state: {save_err}");
+            }
             return Err(err);
         }
         let paths = SshPaths::in_state(env.state_dir());
-        let _ = ssh.ensure_keypair(&paths)?;
+        ssh.ensure_keypair(&paths)?;
 
         let Some(mut info) = client.get(&cfg)? else {
             state.status = VmStatus::NotCreated;
             state.external_ip = None;
-            let _ = state.save(env.state_dir());
+            if let Err(save_err) = state.save(env.state_dir()) {
+                eprintln!("gcpci: could not save state: {save_err}");
+            }
             return Err(GcpError::NotConfigured("GCP VM is not created".to_string()));
         };
         if matches!(info.status, VmStatus::Stopped | VmStatus::Preempted) {
@@ -329,7 +333,9 @@ impl GcpCi {
             state.started_at_ts = Some(now);
             state.last_billed_ts = Some(now);
             state.last_active_ts = Some(now);
-            let _ = state.save(env.state_dir());
+            if let Err(save_err) = state.save(env.state_dir()) {
+                eprintln!("gcpci: could not save state: {save_err}");
+            }
             info.status = VmStatus::Starting;
             info.external_ip = None;
         }
@@ -350,7 +356,9 @@ impl GcpCi {
                     }
                     state.last_active_ts = Some(env.now());
                     state.last_error = None;
-                    let _ = state.save(env.state_dir());
+                    if let Err(save_err) = state.save(env.state_dir()) {
+                        eprintln!("gcpci: could not save state: {save_err}");
+                    }
                     return Ok((cfg, ip));
                 }
             }
@@ -366,7 +374,9 @@ impl GcpCi {
             if info.status == VmStatus::Preempted {
                 state.status = VmStatus::Preempted;
                 state.external_ip = None;
-                let _ = state.save(env.state_dir());
+                if let Err(save_err) = state.save(env.state_dir()) {
+                    eprintln!("gcpci: could not save state: {save_err}");
+                }
                 return Err(GcpError::Preempted("GCP Spot VM was preempted".to_string()));
             }
         }
@@ -461,12 +471,18 @@ impl GcpCi {
         }
         let log_path = env.log_path(sha);
         if let Some(parent) = log_path.parent() {
-            let _ = fs::create_dir_all(parent);
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("gcpci: could not create {}: {err}", parent.display());
+            }
         }
-        let _ = fs::write(&log_path, &combined);
+        if let Err(err) = fs::write(&log_path, &combined) {
+            eprintln!("gcpci: could not write {}: {err}", log_path.display());
+        }
 
         if output.status == 0 {
-            let _ = env.record_checked(sha, &tree);
+            if !env.record_checked(sha, &tree) {
+                eprintln!("gcpci: could not record checked ref for {}", short(sha));
+            }
             return CiOutcome::Green { tree };
         }
         if Self::is_toolchain_error(&combined) {
@@ -564,7 +580,9 @@ fn record_elapsed_and_status(
                 }
             }
         }
-        let _ = state.save(env.state_dir());
+        if let Err(err) = state.save(env.state_dir()) {
+            eprintln!("gcpci: could not save state: {err}");
+        }
     }
 }
 

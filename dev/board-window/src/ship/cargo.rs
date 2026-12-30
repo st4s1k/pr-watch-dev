@@ -602,7 +602,9 @@ impl Cargo<'_> {
 
     fn add(log: &Path, text: &str) {
         if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log) {
-            let _ = file.write_all(text.as_bytes());
+            if let Err(err) = file.write_all(text.as_bytes()) {
+                eprintln!("cargo: could not append to {}: {err}", log.display());
+            }
         }
     }
 
@@ -682,7 +684,11 @@ impl Cargo<'_> {
         on_flakes: &mut dyn FnMut(&[String]),
         cancel: &dyn Fn() -> bool,
     ) -> CargoEnd {
-        let _ = self.log.parent().map(fs::create_dir_all);
+        if let Some(parent) = self.log.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("cargo: could not create {}: {err}", parent.display());
+            }
+        }
         if let Err(why) = fs::write(self.log, "") {
             Process::give_up(&format!("{}: {why}", self.log.display()));
         }
@@ -739,7 +745,11 @@ impl Cargo<'_> {
         let into = PathBuf::from(format!("{}.lints", self.log.display()));
         let (status, why) = self.spawn(args, &into, true);
         let output = fs::read_to_string(&into).unwrap_or_default();
-        let _ = fs::remove_file(&into);
+        if let Err(err) = fs::remove_file(&into) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("cargo: could not remove {}: {err}", into.display());
+            }
+        }
         let bad = Lints::verdict(&output, status == 0);
         for line in &bad {
             Self::add(self.log, &format!("{line}\n"));

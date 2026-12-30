@@ -266,22 +266,26 @@ impl ShipQueue for Real {
     }
 
     fn keep_freeze(&self, folder: &str, ids: &[String]) {
-        let _ = files::update_record(&self.freeze_file(folder), |record| {
+        if let Err(err) = files::update_record(&self.freeze_file(folder), |record| {
             record.insert("freeze".into(), ids.into());
-        });
+        }) {
+            eprintln!("ship: could not save freeze for {folder}: {err}");
+        }
     }
 
     fn mark_high(&self, folder: &str, ids: &[String]) {
         let q = &self.q;
         let priorities = Priorities::of(q);
-        let _ = priorities.locked(|| {
+        if let Err(err) = priorities.locked(|| {
             for id in ids {
                 if let Ok(title) = priorities.put(Priority::High, folder, id, "release") {
                     priorities.say(Priority::High, folder, &title, "the release");
                 }
             }
             q.branch.save("priority high: the release's fixes")
-        });
+        }) {
+            eprintln!("ship: could not mark high in {folder}: {err}");
+        }
     }
 
     fn queue_failures(
@@ -344,7 +348,10 @@ impl Topics for Real {
         let file = DevHome::of(&self.q.tools)
             .join("topics")
             .join(format!("{name}.md"));
-        let _ = fs::create_dir_all(DevHome::of(&self.q.tools).join("topics"));
+        let topics = DevHome::of(&self.q.tools).join("topics");
+        if let Err(err) = fs::create_dir_all(&topics) {
+            eprintln!("ship: could not create {}: {err}", topics.display());
+        }
         let made = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -370,7 +377,9 @@ impl ShipJoins for Real {
     }
 
     fn add_joined(&self, title: &str, text: &str) {
-        let _ = Joined::add(&DevHome::of(&self.q.tools).join("state"), title, text);
+        if let Err(err) = Joined::add(&DevHome::of(&self.q.tools).join("state"), title, text) {
+            eprintln!("ship: could not add joined note for {title}: {err}");
+        }
     }
 
     fn drop_joined(&self, title: &str) {

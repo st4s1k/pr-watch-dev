@@ -77,7 +77,11 @@ impl Real {
             return None;
         }
         let locks = Cargo::slots_beside(first);
-        let _ = locks[0].parent().map(fs::create_dir_all);
+        if let Some(parent) = locks[0].parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("ship: could not create {}: {err}", parent.display());
+            }
+        }
         let stopped = self.state(crate::control::start::STOPPED);
         let pid = std::process::id().to_string();
         let w = LockWorld {
@@ -171,7 +175,9 @@ impl Real {
             if !ended.is_empty() {
                 self.say(&ended);
             }
-            let _ = TestSweep::run(&tools, &[fix.display().to_string()]);
+            if let Err(err) = TestSweep::run(&tools, &[fix.display().to_string()]) {
+                eprintln!("ship: test-sweep failed: {err}");
+            }
             end
         };
         let (root, program) = (Cargo::rust_root(&fix), Program::cargo());
@@ -242,7 +248,11 @@ impl Real {
         cancel: &dyn Fn() -> bool,
     ) -> Option<PathBuf> {
         let _wait = tracing::info_span!("wait", "for" = kind, what = step.what).entered();
-        let _ = locks[0].parent().map(fs::create_dir_all);
+        if let Some(parent) = locks[0].parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("ship: could not create {}: {err}", parent.display());
+            }
+        }
         let stopped = self.state(crate::control::start::STOPPED);
         let (tools, tag, loud) = (&self.q.tools, &self.lane.tag, self.loud);
         let pid = std::process::id().to_string();
@@ -265,7 +275,11 @@ impl Real {
                         .open(log)
                         .ok()
                 });
-                let _ = file.map(|mut file| writeln!(file, "{}", line.trim()));
+                if let Some(mut file) = file {
+                    if let Err(err) = writeln!(file, "{}", line.trim()) {
+                        eprintln!("ship: could not write lock log: {err}");
+                    }
+                }
             },
             ahead: on_stop == OnStop::EndWait && (holds(LOCK) || holds(LANDING)),
         };
@@ -281,7 +295,11 @@ impl LandingTurn for Real {
 
     fn leave(&self) {
         if self.landing.borrow_mut().take().is_some() {
-            let _ = fs::remove_dir_all(self.state(LANDING));
+            if let Err(err) = fs::remove_dir_all(self.state(LANDING)) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("ship: could not remove {LANDING}: {err}");
+                }
+            }
         }
     }
 }

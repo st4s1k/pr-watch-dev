@@ -285,7 +285,11 @@ impl<'a> TrainReal<'a> {
             .filter_map(|file| {
                 let car = serde_json::from_str(&fs::read_to_string(&file).ok()?);
                 if car.is_err() {
-                    let _ = fs::remove_file(&file);
+                    if let Err(err) = fs::remove_file(&file) {
+                        if err.kind() != std::io::ErrorKind::NotFound {
+                            eprintln!("trainworld: could not remove {}: {err}", file.display());
+                        }
+                    }
                 }
                 car.ok()
             })
@@ -403,7 +407,11 @@ impl<'a> TrainReal<'a> {
     fn prepare_train_tree(&self, base: &str) -> bool {
         let dir = self.train_tree();
         if !dir.is_dir() {
-            let _ = dir.parent().map(fs::create_dir_all);
+            if let Some(parent) = dir.parent() {
+                if let Err(err) = fs::create_dir_all(parent) {
+                    eprintln!("trainworld: could not create {}: {err}", parent.display());
+                }
+            }
             if !self
                 .real
                 .git(&[
@@ -513,10 +521,14 @@ impl<'a> TrainReal<'a> {
 impl TrainWorld for TrainReal<'_> {
     fn enqueue(&self, car: &TrainCar) {
         let dir = self.queue_dir();
-        let _ = fs::create_dir_all(&dir);
+        if let Err(err) = fs::create_dir_all(&dir) {
+            eprintln!("trainworld: could not create {}: {err}", dir.display());
+        }
         let path = dir.join(Self::car_file_name(car));
         if let Ok(json) = serde_json::to_string(car) {
-            let _ = files::put_unique(&path, &format!("{json}\n"));
+            if let Err(err) = files::put_unique(&path, &format!("{json}\n")) {
+                eprintln!("trainworld: could not write {}: {err}", path.display());
+            }
         }
     }
 
@@ -545,10 +557,14 @@ impl TrainWorld for TrainReal<'_> {
     fn write_result(&self, id: &str, result: &TrainResult) {
         self.own.unmark(id);
         let dir = self.done_dir();
-        let _ = fs::create_dir_all(&dir);
+        if let Err(err) = fs::create_dir_all(&dir) {
+            eprintln!("trainworld: could not create {}: {err}", dir.display());
+        }
         let path = dir.join(format!("{}.json", Self::safe_id(id)));
         if let Ok(json) = serde_json::to_string(&SavedResult::from_result(result)) {
-            let _ = files::put_unique(&path, &format!("{json}\n"));
+            if let Err(err) = files::put_unique(&path, &format!("{json}\n")) {
+                eprintln!("trainworld: could not write {}: {err}", path.display());
+            }
         }
     }
 
@@ -556,7 +572,11 @@ impl TrainWorld for TrainReal<'_> {
         let path = self.done_dir().join(format!("{}.json", Self::safe_id(id)));
         let text = fs::read_to_string(&path).ok()?;
         let saved: SavedResult = serde_json::from_str(&text).ok()?;
-        let _ = fs::remove_file(&path);
+        if let Err(err) = fs::remove_file(&path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("trainworld: could not remove {}: {err}", path.display());
+            }
+        }
         Some(saved.into_result())
     }
 

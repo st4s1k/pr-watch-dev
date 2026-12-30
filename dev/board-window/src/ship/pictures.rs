@@ -8,7 +8,6 @@ use crate::Error;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -266,7 +265,8 @@ impl DocsPictures {
         let digest = Sha256::digest(&bytes);
         let mut hex = String::with_capacity(64);
         for byte in digest {
-            let _ = write!(hex, "{byte:02x}");
+            let pair = format!("{byte:02x}");
+            hex.push_str(&pair);
         }
         Ok(hex)
     }

@@ -87,7 +87,9 @@ impl Process {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let _ = fs::create_dir_all(&dir);
+        if let Err(err) = fs::create_dir_all(&dir) {
+            eprintln!("process: could not create {}: {err}", dir.display());
+        }
         dir
     }
 

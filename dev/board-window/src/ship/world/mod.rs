@@ -137,10 +137,13 @@ impl Real {
     }
 
     pub fn draw_again(&self, id: &str, brief: &str) -> bool {
-        let _ = fs::remove_file(crate::queue::pictures::Waits::end_file(
-            &DevHome::of(&self.q.tools).join("state"),
-            id,
-        ));
+        let end_file =
+            crate::queue::pictures::Waits::end_file(&DevHome::of(&self.q.tools).join("state"), id);
+        if let Err(err) = fs::remove_file(&end_file) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("ship: could not remove {}: {err}", end_file.display());
+            }
+        }
         let mut part = self.mockup_part(id, brief);
         part.stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -297,7 +300,9 @@ impl Real {
         if let Err(why) = self.queuedir(&["park", part.folder, part.name, &note]) {
             self.say(&format!("  {why}"));
             if matches!(why, Error::Refused(_)) {
-                let _ = fs::rename(&kept, part.file);
+                if let Err(err) = fs::rename(&kept, part.file) {
+                    eprintln!("ship: could not restore {}: {err}", part.file.display());
+                }
                 return false;
             }
         }
