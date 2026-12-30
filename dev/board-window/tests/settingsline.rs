@@ -662,8 +662,8 @@ fn a_table_word_picks_the_table_of_its_source() {
     );
     assert_eq!(
         line(&["--table", GEMINI_API.word()]),
-        "gemini-4-neon low off",
-        "the Gemini API table keeps its defaults, the Claude table through the equal levels"
+        "gemini-4-neon high off",
+        "the Gemini API table keeps the shared Gemini defaults"
     );
     assert_eq!(
         line(&["--table", CLAUDE_API.word()]),
@@ -725,18 +725,18 @@ fn a_job_retry_and_queue_proposal_read_per_source_cells_with_defaults() {
     );
     assert_eq!(
         said(&["--job", "docsweep", "--table", GEMINI_API.word()], &empty),
-        "gemini-4-neon low off"
+        "gemini-4-neon medium off"
     );
     assert_eq!(
         said(&["--job", "retry", "--table", GEMINI_SUB.word()], &empty),
-        "gemini-4-neon medium off"
+        "gemini-4-neon high off"
     );
     assert_eq!(
         said(
             &["--job", "queue-add", "--table", GEMINI_SUB.word()],
             &empty
         ),
-        "gemini-4-neon medium off"
+        "gemini-4-neon low off"
     );
     let saved = json!({
         "groom": {

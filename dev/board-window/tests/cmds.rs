@@ -355,13 +355,10 @@ fn set_setting_by_size_changes_only_the_table_of_its_source() {
             "subscription"
         ]
     );
-    assert_eq!(
-        file["bySize"][gemini]["build"]["L"],
-        cell("gemini-pro-orchestrator-neon", "xhigh")
-    );
+    assert_eq!(file["bySize"][gemini]["build"]["L"], cell(NEON, "xhigh"));
     assert_eq!(
         file["bySize"][gemini]["plan"]["M"],
-        cell("gemini-3.8-flash", "medium")
+        cell("gemini-3.8-flash", "high")
     );
     let claude = json!({"S": cell("sonnet", "medium"), "M": cell("opus", "medium"), "L": cell("opus", "high"), "XL": cell("fable", "high")});
     for word in ["subscription", "api"] {
@@ -378,12 +375,12 @@ fn set_setting_by_size_changes_only_the_table_of_its_source() {
     }
     assert_eq!(
         file["bySize"]["antigravity-gemini-api"]["plan"],
-        json!({"S": cell(NEON, "low"), "M": cell(NEON, "medium"), "L": cell(NEON, "medium"), "XL": cell(NEON, "xhigh")}),
-        "the Gemini API source seeds the Claude table through the equal levels"
+        json!({"S": cell(NEON, "medium"), "M": cell(NEON, "high"), "L": cell("gemini-4-carbon", "high"), "XL": cell("gemini-4-carbon", "high")}),
+        "the Gemini API source uses the shared Gemini defaults"
     );
     assert_eq!(
         file["bySize"][gemini]["build"]["S"],
-        cell("gemini-4-neon", "low")
+        cell("gemini-4-neon", "medium")
     );
     assert!(log(&t).contains(
         "setting: by size antigravity-gemini-subscription build L effort: high → xhigh, by you, on the board"

@@ -1,6 +1,7 @@
 use super::defaults::{
-    agy_claude_effort, agy_claude_model, field, is_gemini, known, model_ok, shown, Known, Stage,
-    BY_SIZE, EFFORTS, FILE, JOBS, JOB_EFFORTS, JOB_SETTINGS, LANES, LANE_DEFAULTS,
+    agy_claude_effort, agy_claude_model, field, gemini_job_default, is_gemini, known, model_ok,
+    shown, Known, Stage, BY_SIZE, EFFORTS, FILE, JOBS, JOB_EFFORTS, JOB_SETTINGS, LANES,
+    LANE_DEFAULTS,
 };
 use super::json::{by_size, BySizes};
 use crate::cmds::files::object;
@@ -387,8 +388,12 @@ pub fn job(all: &Map<String, Value>, key: &str) -> JobSet {
         .map(|step| {
             let word = step.word();
             let (def_m, def_e) = if is_gemini(word) {
-                let size = if key == "security" { "XL" } else { "M" };
-                sizes.cell(word, stage_name, size)
+                if let Some((m, e)) = gemini_job_default(key) {
+                    (m.to_string(), e.to_string())
+                } else {
+                    let size = if key == "security" { "XL" } else { "M" };
+                    sizes.cell(word, stage_name, size)
+                }
             } else if matches!(step, Step::Agy(Pool::Claude, _)) {
                 (
                     agy_claude_model(claude_model).to_string(),

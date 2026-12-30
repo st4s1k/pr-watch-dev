@@ -302,34 +302,34 @@ fn sorted(mut cells: Vec<(String, String, String)>) -> Vec<(String, String, Stri
 }
 
 #[test]
-fn the_gemini_subscription_table_starts_from_neon_and_the_orchestrator_for_l_builds_only() {
+fn the_gemini_subscription_table_starts_from_neon_and_carbon_with_no_orchestrator() {
     let t = Tools::new("set-gemini-seed");
     let s = read_in(&t);
     let word = GEMINI_SUB.word();
     assert_eq!(
         sorted(cells(&s, word, "plan")),
         rows(&[
-            ("S", "gemini-4-neon", "low"),
-            ("M", "gemini-4-neon", "medium"),
-            ("L", "gemini-4-neon", "high"),
-            ("XL", "gemini-4-neon", "xhigh"),
+            ("S", "gemini-4-neon", "medium"),
+            ("M", "gemini-4-neon", "high"),
+            ("L", "gemini-4-carbon", "high"),
+            ("XL", "gemini-4-carbon", "high"),
         ])
     );
     assert_eq!(
         sorted(cells(&s, word, "build")),
         rows(&[
-            ("S", "gemini-4-neon", "low"),
-            ("M", "gemini-4-neon", "medium"),
-            ("L", "gemini-pro-orchestrator-neon", "high"),
-            ("XL", "gemini-4-neon", "high"),
+            ("S", "gemini-4-neon", "medium"),
+            ("M", "gemini-4-neon", "high"),
+            ("L", "gemini-4-neon", "high"),
+            ("XL", "gemini-4-neon", "xhigh"),
         ])
     );
     assert_eq!(
         sorted(cells(&s, word, "review")),
         rows(&[
-            ("M", "gemini-4-neon", "medium"),
+            ("M", "gemini-4-neon", "high"),
             ("L", "gemini-4-neon", "high"),
-            ("XL", "gemini-4-neon", "xhigh"),
+            ("XL", "gemini-4-carbon", "high"),
         ])
     );
     let orchestrators: Vec<String> = ["plan", "build", "review"]
@@ -338,30 +338,38 @@ fn the_gemini_subscription_table_starts_from_neon_and_the_orchestrator_for_l_bui
         .filter(|(.., model, _)| model.contains("orchestrator"))
         .map(|(size, ..)| size)
         .collect();
-    assert_eq!(orchestrators, ["L"]);
+    assert!(orchestrators.is_empty(), "{orchestrators:?}");
 }
 
 #[test]
-fn the_gemini_api_table_is_the_claude_table_through_the_equal_levels() {
+fn the_gemini_api_table_shares_the_gemini_defaults_while_claude_stays_unchanged() {
     let t = Tools::new("set-gemini-api-seed");
     let s = read_in(&t);
     let word = GEMINI_API.word();
     assert_eq!(
         sorted(cells(&s, word, "plan")),
         rows(&[
-            ("S", "gemini-4-neon", "low"),
-            ("M", "gemini-4-neon", "medium"),
-            ("L", "gemini-4-neon", "medium"),
-            ("XL", "gemini-4-neon", "xhigh"),
+            ("S", "gemini-4-neon", "medium"),
+            ("M", "gemini-4-neon", "high"),
+            ("L", "gemini-4-carbon", "high"),
+            ("XL", "gemini-4-carbon", "high"),
         ])
     );
     assert_eq!(
         sorted(cells(&s, word, "build")),
         rows(&[
-            ("S", "gemini-4-neon", "low"),
-            ("M", "gemini-4-neon", "low"),
-            ("L", "gemini-4-neon", "low"),
-            ("XL", "gemini-4-neon", "medium"),
+            ("S", "gemini-4-neon", "medium"),
+            ("M", "gemini-4-neon", "high"),
+            ("L", "gemini-4-neon", "high"),
+            ("XL", "gemini-4-neon", "xhigh"),
+        ])
+    );
+    assert_eq!(
+        sorted(cells(&s, word, "review")),
+        rows(&[
+            ("M", "gemini-4-neon", "high"),
+            ("L", "gemini-4-neon", "high"),
+            ("XL", "gemini-4-carbon", "high"),
         ])
     );
     for step in [Step::Subscription, Step::Api] {
@@ -393,6 +401,62 @@ fn the_gemini_api_table_is_the_claude_table_through_the_equal_levels() {
 }
 
 #[test]
+fn gemini_jobs_use_tuned_defaults_and_honor_saved_overrides() {
+    let t = Tools::new("set-gemini-jobs");
+    let s = read_in(&t);
+    let expected = [
+        ("groom", "gemini-4-neon", "medium"),
+        ("dig", "gemini-4-neon", "high"),
+        ("docsweep", "gemini-4-neon", "medium"),
+        ("docsfull", "gemini-4-neon", "high"),
+        ("doctor", "gemini-4-neon", "high"),
+        ("triage", "gemini-4-neon", "high"),
+        ("finder", "gemini-4-carbon", "high"),
+        ("optimizer", "gemini-4-carbon", "high"),
+        ("retry", "gemini-4-neon", "high"),
+        ("queue-add", "gemini-4-neon", "low"),
+    ];
+    for step in [GEMINI_SUB, GEMINI_API] {
+        for (key, model, effort) in expected {
+            assert_eq!(
+                s.jobs[key].cell(step.word()),
+                (model.to_string(), effort.to_string()),
+                "{} {key}",
+                step.word()
+            );
+        }
+    }
+    assert_eq!(
+        s.jobs["finder"].cell(Step::Subscription.word()),
+        ("fable".to_string(), "high".to_string())
+    );
+    assert_eq!(
+        s.jobs["queue-add"].cell(Step::Subscription.word()),
+        ("sonnet".to_string(), "low".to_string())
+    );
+
+    put(
+        &t,
+        &json!({
+            "finder": {
+                "sources": {
+                    "antigravity-gemini-subscription": {"model": "gemini-4-neon", "effort": "low"}
+                }
+            }
+        }),
+    );
+    let overridden = read_in(&t);
+    assert_eq!(
+        overridden.jobs["finder"].cell(GEMINI_SUB.word()),
+        ("gemini-4-neon".to_string(), "low".to_string())
+    );
+    assert_eq!(
+        overridden.jobs["finder"].cell(GEMINI_API.word()),
+        ("gemini-4-carbon".to_string(), "high".to_string())
+    );
+}
+
+#[test]
 fn a_saved_cell_changes_only_the_table_of_its_source() {
     let t = Tools::new("set-per-source");
     put(
@@ -406,7 +470,7 @@ fn a_saved_cell_changes_only_the_table_of_its_source() {
     let s = read_in(&t);
     let build = cells(&s, GEMINI_SUB.word(), "build");
     assert!(build.contains(&("L".into(), "gemini-4-neon".into(), "xhigh".into())));
-    assert!(build.contains(&("S".into(), "gemini-4-neon".into(), "low".into())));
+    assert!(build.contains(&("S".into(), "gemini-4-neon".into(), "medium".into())));
     assert!(cells(&s, CLAUDE_SUB.word(), "plan").contains(&(
         "S".into(),
         "opus".into(),
@@ -420,7 +484,7 @@ fn a_saved_cell_changes_only_the_table_of_its_source() {
     assert!(cells(&s, GEMINI_API.word(), "plan").contains(&(
         "S".into(),
         "gemini-4-neon".into(),
-        "low".into()
+        "medium".into()
     )));
     let bad = s.by_size.table("api").review["M"].model.clone();
     assert!(bad

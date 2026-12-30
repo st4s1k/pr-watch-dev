@@ -312,7 +312,7 @@ fn the_jobs_card_draws_a_paused_job_and_the_antigravity_pickers() {
         ("docsweep model", "Gemini 4 Argon"),
         ("triage effort", "none"),
         ("groom effort", "high"),
-        ("doctor effort", "medium"),
+        ("doctor effort", "high"),
     ] {
         assert_eq!(
             h.get_by_label(face).value().as_deref(),

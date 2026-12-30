@@ -1,4 +1,4 @@
-use crate::reader::sources::{default_equal, through_equal, Pool, Step, Way, NEON};
+use crate::reader::sources::{Pool, Step, NEON};
 use crate::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -128,16 +128,40 @@ pub fn review_model(m: &str) -> bool {
     !m.contains("sonnet") && !m.contains("haiku")
 }
 
-const GEMINI_SUBSCRIPTION_PLAN: [SizeRow; 4] = [
+const CARBON: &str = "gemini-4-carbon";
+
+const GEMINI_PLAN: [SizeRow; 4] = [
     SizeRow {
         size: "S",
         model: NEON,
-        effort: "low",
+        effort: "medium",
     },
     SizeRow {
         size: "M",
         model: NEON,
+        effort: "high",
+    },
+    SizeRow {
+        size: "L",
+        model: CARBON,
+        effort: "high",
+    },
+    SizeRow {
+        size: "XL",
+        model: CARBON,
+        effort: "high",
+    },
+];
+const GEMINI_BUILD: [SizeRow; 4] = [
+    SizeRow {
+        size: "S",
+        model: NEON,
         effort: "medium",
+    },
+    SizeRow {
+        size: "M",
+        model: NEON,
+        effort: "high",
     },
     SizeRow {
         size: "L",
@@ -150,33 +174,11 @@ const GEMINI_SUBSCRIPTION_PLAN: [SizeRow; 4] = [
         effort: "xhigh",
     },
 ];
-const GEMINI_SUBSCRIPTION_BUILD: [SizeRow; 4] = [
-    SizeRow {
-        size: "S",
-        model: NEON,
-        effort: "low",
-    },
+const GEMINI_REVIEW: [SizeRow; 3] = [
     SizeRow {
         size: "M",
         model: NEON,
-        effort: "medium",
-    },
-    SizeRow {
-        size: "L",
-        model: "gemini-pro-orchestrator-neon",
         effort: "high",
-    },
-    SizeRow {
-        size: "XL",
-        model: NEON,
-        effort: "high",
-    },
-];
-const GEMINI_SUBSCRIPTION_REVIEW: [SizeRow; 3] = [
-    SizeRow {
-        size: "M",
-        model: NEON,
-        effort: "medium",
     },
     SizeRow {
         size: "L",
@@ -185,10 +187,20 @@ const GEMINI_SUBSCRIPTION_REVIEW: [SizeRow; 3] = [
     },
     SizeRow {
         size: "XL",
-        model: NEON,
-        effort: "xhigh",
+        model: CARBON,
+        effort: "high",
     },
 ];
+
+pub(super) fn gemini_job_default(key: &str) -> Option<(&'static str, &'static str)> {
+    match key {
+        "groom" | "docsweep" => Some((NEON, "medium")),
+        "dig" | "docsfull" | "doctor" | "triage" | "retry" => Some((NEON, "high")),
+        "finder" | "optimizer" => Some((CARBON, "high")),
+        "queue-add" => Some((NEON, "low")),
+        _ => None,
+    }
+}
 
 pub fn by_size_defaults(stage: &str) -> &'static SizeDefaults {
     match stage {
@@ -247,22 +259,11 @@ pub fn source_defaults(word: &str, stage: &str) -> SourceCells {
                 effort: agy_claude_effort(row.effort).to_string(),
             })
             .collect(),
-        Some(Step::Agy(Pool::Gemini, Way::Subscription)) => own(match stage {
-            "plan" => &GEMINI_SUBSCRIPTION_PLAN,
-            "build" => &GEMINI_SUBSCRIPTION_BUILD,
-            _ => &GEMINI_SUBSCRIPTION_REVIEW,
+        Some(Step::Agy(Pool::Gemini, _)) => own(match stage {
+            "plan" => &GEMINI_PLAN,
+            "build" => &GEMINI_BUILD,
+            _ => &GEMINI_REVIEW,
         }),
-        Some(Step::Agy(Pool::Gemini, Way::Api)) => by_size_defaults(stage)
-            .iter()
-            .map(|row| {
-                let (model, effort) = through_equal(&default_equal(), row.model, row.effort);
-                SourceCell {
-                    size: row.size,
-                    model,
-                    effort,
-                }
-            })
-            .collect(),
         _ => own(by_size_defaults(stage)),
     }
 }
