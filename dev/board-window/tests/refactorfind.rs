@@ -1868,3 +1868,451 @@ fn audit_prompts_include_useless_test_taxonomy_two_edit_rule_and_mutation_gate()
     }
     assert!(diff.contains("Missed mutant: crates/core/src/a.rs:20"));
 }
+
+#[test]
+fn useless_test_crate_names_resolve_real_cargo_packages_and_dev_manifests() {
+    use prw_dev::cmds::refactorfind::lane_of;
+    use prw_dev::cmds::uselesstests::{crate_name_for_path, scan_repos};
+
+    for (path, want) in [
+        ("crates/window/tests/look.rs", "prw-window"),
+        ("crates/ui/tests/controls.rs", "prw-ui"),
+        ("crates/core/src/tests/cli.rs", "prw-core"),
+        (
+            "crates/features/reviews/src/tests/session.rs",
+            "prw-reviews",
+        ),
+        (
+            "crates/ticket-workflow/tests/testsuite/health.rs",
+            "ticket-workflow",
+        ),
+        ("crates/pr-watch/tests/all.rs", "pr-watch"),
+        ("dev/board-window/tests/refactorfind.rs", "prw-dev"),
+        (
+            "dev/board-window/crates/reader/tests/readkept.rs",
+            "prw-dev-reader",
+        ),
+        ("dev/board-window/crates/ui/tests/live.rs", "prw-dev-ui"),
+        (
+            "dev/ticketboard/crates/ticketboard/src/lib.rs",
+            "ticketboard",
+        ),
+        ("dev/cargo-slot/src/main.rs", "prw-cargo-slot"),
+    ] {
+        assert_eq!(crate_name_for_path(path).as_deref(), Some(want), "{path}");
+    }
+
+    assert_eq!(
+        lane_of(&measure(Kind::UselessTests, "prw-window", 2)),
+        "refactor"
+    );
+    assert_eq!(lane_of(&measure(Kind::UselessTests, "prw-dev", 2)), "tools");
+    assert_eq!(
+        lane_of(&measure(Kind::UselessTests, "prw-cargo-slot", 2)),
+        "tools"
+    );
+
+    let (_, _, app_text) = find_item(
+        &measure(Kind::UselessTests, "prw-window", 3),
+        "2026-12-30 19:00",
+    )
+    .unwrap();
+    assert!(
+        app_text.contains("cargo mutants -p prw-window --test-tool nextest --profile mutants"),
+        "{app_text}"
+    );
+    let (_, _, dev_text) = find_item(
+        &measure(Kind::UselessTests, "prw-dev", 2),
+        "2026-12-30 19:00",
+    )
+    .unwrap();
+    assert!(
+        dev_text.contains("cargo mutants --manifest-path dev/board-window/Cargo.toml -p prw-dev --test-tool nextest --profile mutants"),
+        "{dev_text}"
+    );
+
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("uselesstests-pkg-names-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let app = root.join("pr-watch");
+    let dev = root.join("pr-watch-dev");
+    write_file(
+        &app,
+        "crates/window/Cargo.toml",
+        "[package]\nname = \"prw-window\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"other-bin\"\n",
+    );
+    write_file(
+        &app,
+        "crates/window/tests/hollow.rs",
+        "#[test]\nfn empty_test() {\n    let x = 1 + 1;\n    let _ = x;\n}\n",
+    );
+    write_file(
+        &dev,
+        "dev/cargo-slot/Cargo.toml",
+        "[package]\nname = \"prw-cargo-slot\"\nversion = \"0.1.0\"\n",
+    );
+    write_file(
+        &dev,
+        "dev/cargo-slot/tests/hollow.rs",
+        "#[test]\nfn empty_slot_test() {\n    let _ = 1;\n}\n",
+    );
+    let scan = scan_repos(&app, &dev);
+    let names: Vec<&str> = scan.measures.iter().map(|m| m.what.as_str()).collect();
+    assert!(names.contains(&"prw-window"), "{names:?}");
+    assert!(names.contains(&"prw-cargo-slot"), "{names:?}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+struct RecordingMutantRunner {
+    calls: Vec<(std::path::PathBuf, Option<std::path::PathBuf>, String)>,
+    result: prw_dev::cmds::uselesstests::MutantExecResult,
+}
+
+impl prw_dev::cmds::uselesstests::MutantRunner for RecordingMutantRunner {
+    fn run_in_diff(
+        &mut self,
+        _repo: &Path,
+        _diff_file: &Path,
+    ) -> prw_dev::cmds::uselesstests::MutantExecResult {
+        self.result.clone()
+    }
+
+    fn run_crate(
+        &mut self,
+        repo: &Path,
+        manifest: Option<&Path>,
+        crate_name: &str,
+        _shard: Option<&str>,
+    ) -> prw_dev::cmds::uselesstests::MutantExecResult {
+        self.calls.push((
+            repo.to_path_buf(),
+            manifest.map(Path::to_path_buf),
+            crate_name.to_string(),
+        ));
+        self.result.clone()
+    }
+}
+
+#[test]
+fn useless_test_rotating_mutants_uses_dev_manifests_and_logs_failures() {
+    use prw_dev::cmds::uselesstests::{
+        run_rotating_crate_mutants, MutantExecResult, RefactorTestsState,
+    };
+
+    let app = Path::new("/app-repo");
+    let dev = Path::new("/dev-repo");
+    let crates = vec![
+        "prw-window".to_string(),
+        "prw-dev".to_string(),
+        "ticketboard".to_string(),
+        "prw-cargo-slot".to_string(),
+    ];
+    let mut state = RefactorTestsState::default();
+    let mut runner = RecordingMutantRunner {
+        calls: vec![],
+        result: MutantExecResult {
+            missing: false,
+            outcomes_json: None,
+            detail: "error: package ID specification `bad` did not match any packages".into(),
+        },
+    };
+    let mut notices = Vec::new();
+    for _ in 0..4 {
+        let got = run_rotating_crate_mutants(
+            &mut runner,
+            app,
+            dev,
+            &mut state,
+            &crates,
+            1_800_000_000,
+            &mut |line| notices.push(line.to_string()),
+        );
+        assert!(got.is_none());
+    }
+    assert_eq!(
+        runner.calls,
+        vec![
+            (app.to_path_buf(), None, "prw-window".to_string()),
+            (
+                dev.to_path_buf(),
+                Some(dev.join("dev/board-window/Cargo.toml")),
+                "prw-dev".to_string(),
+            ),
+            (
+                dev.to_path_buf(),
+                Some(dev.join("dev/ticketboard/crates/ticketboard/Cargo.toml")),
+                "ticketboard".to_string(),
+            ),
+            (
+                dev.to_path_buf(),
+                Some(dev.join("dev/cargo-slot/Cargo.toml")),
+                "prw-cargo-slot".to_string(),
+            ),
+        ]
+    );
+    assert_eq!(notices.len(), 4, "{notices:?}");
+    assert!(
+        notices[0].contains("prw-window") && notices[0].contains("did not match"),
+        "{notices:?}"
+    );
+}
+
+#[test]
+fn useless_test_scanner_ignores_all_five_false_positive_patterns() {
+    use prw_dev::cmds::uselesstests::{scan_repos, scan_source, SmellKind};
+
+    let src = r#"
+fn folder() -> Option<std::path::PathBuf> {
+    std::env::var_os("PRW_PICTURES").map(std::path::PathBuf::from)
+}
+
+fn pane_shot(name: &str) {
+    let Some(dir) = folder() else { return; };
+    let _ = (dir, name);
+}
+
+fn cancel_left_of(a: i32, b: i32) {
+    assert!(a < b);
+}
+
+fn outer_helper(a: i32, b: i32) {
+    cancel_left_of(a, b);
+}
+
+struct World;
+impl World {
+    fn confirm_visible(&self, label: &str) {
+        assert!(!label.is_empty());
+    }
+}
+
+#[test]
+fn direct_picture_generator() {
+    let Some(dir) = std::env::var_os("PRW_PICTURES") else {
+        return;
+    };
+    let _ = dir;
+}
+
+#[test]
+fn helper_picture_generator() {
+    pane_shot("frame.png");
+}
+
+#[test]
+#[ignore = "helper subprocess"]
+fn ignored_subprocess_helper() {
+    std::thread::sleep(std::time::Duration::from_secs(1));
+}
+
+#[test]
+fn env_gated_subprocess_helper() {
+    let Ok(dir) = std::env::var("PRW_TEST_HOLD_LOCK") else {
+        return;
+    };
+    let _ = dir;
+}
+
+#[test]
+fn kittest_get_by_asserts_presence() {
+    harness.get_by_label("Settings").click();
+    harness.get_by_role_and_label(Role::Button, "Shortcuts").click();
+}
+
+#[test]
+fn proptest_assertions_count() {
+    proptest!(|(x in 0i32..100)| {
+        prop_assert!(x >= 0);
+        prop_assert_eq!(x + 0, x);
+    });
+}
+
+#[test]
+fn local_free_and_method_helpers_count() {
+    outer_helper(1, 2);
+    World.confirm_visible("Ready");
+}
+
+#[test]
+fn query_by_is_some_is_real_assertion() {
+    assert!(harness.query_by_label("Copied").is_some());
+}
+
+#[test]
+fn predicate_is_ok_check_is_real_assertion() {
+    assert!(KeyMap::parse(&val).is_ok());
+    assert!(head.check().is_ok());
+}
+
+#[test]
+fn data_fixture_include_str_and_bytes_not_source_grep() {
+    let world = include_str!("worlds/my-prs.json");
+    let xml = include_str!("fixtures/issue.xml");
+    let png = include_bytes!("data/sample.png");
+    assert_eq!(world.len() + xml.len() + png.len(), 3);
+}
+
+#[test]
+fn distinct_scenario_a() {
+    let out = run_case("alpha");
+    assert_eq!(out.code, 0);
+    assert!(out.err.is_empty());
+}
+
+#[test]
+fn distinct_scenario_b() {
+    let out = run_case("beta");
+    assert_eq!(out.code, 0);
+    assert!(out.err.is_empty());
+}
+
+#[test]
+fn mutated_struct_field_not_tautology() {
+    let mut runner = Runner { calls: vec![] };
+    run_with(&mut runner);
+    assert_eq!(runner.calls, vec!["one"]);
+}
+
+#[test]
+fn genuinely_hollow_is_ok() {
+    let res: Result<i32, ()> = Ok(1);
+    assert!(res.is_ok());
+}
+
+#[test]
+fn genuinely_source_grep() {
+    let code = include_str!("../src/lib.rs");
+    assert!(code.contains("pub fn"));
+}
+
+#[test]
+fn genuinely_duplicate_one() {
+    let out = run_case("same");
+    assert_eq!(out.code, 0);
+    assert!(out.err.is_empty());
+}
+
+#[test]
+fn genuinely_duplicate_two() {
+    let out = run_case("same");
+    assert_eq!(out.code, 0);
+    assert!(out.err.is_empty());
+}
+"#;
+    let smells = scan_source("prw-window", "crates/window/tests/sample.rs", src);
+    let pairs: Vec<(&str, SmellKind)> = smells
+        .iter()
+        .map(|s| (s.test_name.as_str(), s.kind))
+        .collect();
+    for clean in [
+        "direct_picture_generator",
+        "helper_picture_generator",
+        "ignored_subprocess_helper",
+        "env_gated_subprocess_helper",
+        "kittest_get_by_asserts_presence",
+        "proptest_assertions_count",
+        "local_free_and_method_helpers_count",
+        "query_by_is_some_is_real_assertion",
+        "predicate_is_ok_check_is_real_assertion",
+        "data_fixture_include_str_and_bytes_not_source_grep",
+        "distinct_scenario_a",
+        "distinct_scenario_b",
+        "mutated_struct_field_not_tautology",
+    ] {
+        assert!(
+            !pairs.iter().any(|(name, _)| *name == clean),
+            "false positive on {clean}: {pairs:?}"
+        );
+    }
+    assert!(
+        pairs.contains(&("genuinely_hollow_is_ok", SmellKind::HollowIsOkOnly)),
+        "{pairs:?}"
+    );
+    assert!(
+        pairs.contains(&("genuinely_source_grep", SmellKind::SourceTextGrep)),
+        "{pairs:?}"
+    );
+    assert!(
+        pairs.contains(&("genuinely_duplicate_two", SmellKind::RedundantBlock)),
+        "{pairs:?}"
+    );
+
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("uselesstests-crossfile-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let app = root.join("pr-watch");
+    let dev = root.join("pr-watch-dev");
+    write_file(
+        &app,
+        "crates/window/Cargo.toml",
+        "[package]\nname = \"prw-window\"\nversion = \"0.1.0\"\n",
+    );
+    write_file(
+        &app,
+        "crates/window/tests/screen.rs",
+        "pub struct Screen;\nimpl Screen {\n    pub fn draws_fewer_rows_than_it_holds(&self) {\n        assert!(1 < 2);\n    }\n}\n",
+    );
+    write_file(
+        &app,
+        "crates/window/tests/activity.rs",
+        "#[test]\nfn activity_draws_fewer_rows() {\n    Screen.draws_fewer_rows_than_it_holds();\n}\n",
+    );
+    let scan = scan_repos(&app, &dev);
+    assert!(
+        scan.smells.is_empty(),
+        "cross-file test helper must count as assertion: {:?}",
+        scan.smells
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn add_job_and_finder_skip_titles_already_in_parked_or_waiting() {
+    let w = ready("refactorfind-parked-waiting-dedup");
+    fs::write(
+        w.clone.join("DECISIONS.md"),
+        "- **[The Refactor lane makes the code better and changes no behaviour (2026-11-08).](decisions/the-refactor-lane-makes-the-code-better-and.md)** — 2026-11-08\n",
+    )
+    .unwrap();
+
+    let m1 = measure(Kind::UselessTests, "prw-window", 5);
+    let (_, _, text1) = find_item(&m1, "2026-12-30 19:00").unwrap();
+    let (ok, said) = add_job(&w.q, &text1, "refactor", false);
+    assert!(ok, "{said}");
+    w.q.park(
+        "refactor",
+        "remove-or-harden-useless-tests-in-prw-wi",
+        "false positives",
+    )
+    .unwrap();
+    assert_eq!(files(&w.q, "refactor"), Vec::<String>::new());
+
+    let (ok, said) = add_job(&w.q, &text1, "refactor", false);
+    assert!(!ok && said.contains("already parked"), "{said}");
+    assert_eq!(files(&w.q, "refactor"), Vec::<String>::new());
+
+    let m2 = measure(Kind::UselessTests, "prw-core", 3);
+    let (_, _, text2) = find_item(&m2, "2026-12-30 19:00").unwrap();
+    let (ok, said) = add_job(&w.q, &text2, "refactor", false);
+    assert!(ok, "{said}");
+    w.q.later(
+        "refactor",
+        "remove-or-harden-useless-tests-in-prw-co",
+        "waiting",
+    )
+    .unwrap();
+    assert_eq!(files(&w.q, "refactor"), Vec::<String>::new());
+
+    let (ok, said) = add_job(&w.q, &text2, "refactor", false);
+    assert!(!ok && said.contains("already waiting"), "{said}");
+    assert_eq!(files(&w.q, "refactor"), Vec::<String>::new());
+
+    let m3 = measure(Kind::UselessTests, "prw-ui", 2);
+    let (_, _, text3) = find_item(&m3, "2026-12-30 19:00").unwrap();
+    let waiting_dir = w.q.pairs.root.join("waiting/refactor");
+    fs::create_dir_all(&waiting_dir).unwrap();
+    fs::write(waiting_dir.join("remove-ui.item"), &text3).unwrap();
+    let (ok, said) = add_job(&w.q, &text3, "refactor", false);
+    assert!(!ok && said.contains("already waiting"), "{said}");
+    assert_eq!(files(&w.q, "refactor"), Vec::<String>::new());
+}

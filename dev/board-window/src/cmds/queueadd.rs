@@ -8,7 +8,7 @@ use crate::queue::checks::Checks;
 use crate::queue::devbug::DevBug;
 use crate::queue::priority::Priorities;
 use crate::queue::scrub::Scrub;
-use crate::queue::text::{no_dots, unread_needs};
+use crate::queue::text::unread_needs;
 use crate::queue::Queue;
 use crate::reader::items::{lanes, Priority};
 use std::io::Write;
@@ -205,8 +205,8 @@ fn add_checked(q: &Queue, args: &[String], strings: &Strings, need_files: bool) 
             "not queued: the queue folder ~/.pr-watch-dev/queue is not there (see queue.log)",
         );
     }
-    if let Some(id) = q.titles_of(&lane).get(&no_dots(&Checks::title(&text))) {
-        return told.fail(1, &format!("not queued: already queued as {id}"));
+    if let Some((state, id)) = q.existing_title(&lane, &Checks::title(&text)) {
+        return told.fail(1, &format!("not queued: already {state} as {id}"));
     }
     let (spot, titles) = q.place(&lane, &text);
     let noun = if lane == "app" {

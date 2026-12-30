@@ -1,18 +1,20 @@
+mod helpers;
+mod scan;
+
+pub use scan::{crate_name_for_path, scan_repos, scan_source, should_skip_file};
+
 use super::files::put_unique;
 use super::limited;
-use super::refactorfind::{Kind, Measure};
+use super::refactorfind::Measure;
 use crate::Error;
 use num_traits::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
-use syn::visit::{self, Visit};
-use syn::{Expr, ExprMacro, ExprMethodCall, ItemFn, ItemMod, Macro, Pat, Stmt};
 
 pub const REFACTOR_TESTS_FILE: &str = "refactor-tests.json";
 const MUTANTS_LIMIT: Duration = Duration::from_secs(300);
@@ -419,6 +421,34 @@ impl MutantRunner for RealMutantRunner {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CrateTarget {
+    pub repo: PathBuf,
+    pub manifest: Option<PathBuf>,
+}
+
+pub fn manifest_rel_for_crate(crate_name: &str) -> Option<&'static str> {
+    match crate_name {
+        "prw-dev" | "prw-dev-reader" | "prw-dev-ui" => Some("dev/board-window/Cargo.toml"),
+        "ticketboard" => Some("dev/ticketboard/crates/ticketboard/Cargo.toml"),
+        "prw-cargo-slot" | "cargo-slot" => Some("dev/cargo-slot/Cargo.toml"),
+        _ => None,
+    }
+}
+
+pub fn target_for_crate(app_repo: &Path, dev_repo: &Path, crate_name: &str) -> CrateTarget {
+    match manifest_rel_for_crate(crate_name) {
+        Some(rel) => CrateTarget {
+            repo: dev_repo.to_path_buf(),
+            manifest: Some(dev_repo.join(rel)),
+        },
+        None => CrateTarget {
+            repo: app_repo.to_path_buf(),
+            manifest: None,
+        },
+    }
+}
+
 pub fn run_diff_mutants(
     runner: &mut dyn MutantRunner,
     repo: &Path,
@@ -442,28 +472,62 @@ pub fn run_diff_mutants(
         say("finder: cargo-mutants is not installed; skipping mutation scan and falling back to static smell + AI audit");
         return None;
     }
-    let json = res.outcomes_json?;
-    MutationReport::parse_outcomes(&json).ok()
+    let Some(json) = res.outcomes_json else {
+        say(&format!(
+            "finder: cargo-mutants diff scan produced no outcomes.json: {}",
+            res.detail
+        ));
+        return None;
+    };
+    match MutationReport::parse_outcomes(&json) {
+        Ok(report) => Some(report),
+        Err(err) => {
+            say(&format!(
+                "finder: cargo-mutants diff scan could not parse outcomes.json: {err}"
+            ));
+            None
+        }
+    }
 }
 
 pub fn run_rotating_crate_mutants(
     runner: &mut dyn MutantRunner,
-    repo: &Path,
-    manifest: Option<&Path>,
+    app_repo: &Path,
+    dev_repo: &Path,
     state: &mut RefactorTestsState,
     crates: &[String],
     now: i64,
     say: &mut dyn FnMut(&str),
 ) -> Option<(String, MutationReport)> {
     let chosen = state.pick_next_crate(crates)?;
+    let target = target_for_crate(app_repo, dev_repo, &chosen);
     let shard = format!("1/{}", crates.len().clamp(1, MUTANTS_CAP));
-    let res = runner.run_crate(repo, manifest, &chosen, Some(&shard));
+    let res = runner.run_crate(
+        &target.repo,
+        target.manifest.as_deref(),
+        &chosen,
+        Some(&shard),
+    );
     if res.missing {
         say("finder: cargo-mutants is not installed; skipping rotating crate mutation scan");
         return None;
     }
-    let json = res.outcomes_json?;
-    let report = MutationReport::parse_outcomes(&json).ok()?;
+    let Some(json) = res.outcomes_json else {
+        say(&format!(
+            "finder: cargo-mutants for {chosen} produced no outcomes.json: {}",
+            res.detail
+        ));
+        return None;
+    };
+    let report = match MutationReport::parse_outcomes(&json) {
+        Ok(report) => report,
+        Err(err) => {
+            say(&format!(
+                "finder: cargo-mutants for {chosen} could not parse outcomes.json: {err}"
+            ));
+            return None;
+        }
+    };
     state.record_report(&chosen, now, &report);
     Some((chosen, report))
 }
@@ -502,387 +566,4 @@ pub fn format_mutation_summary(report: Option<&MutationReport>, smells: &[TestSm
         }
     }
     out
-}
-
-fn has_attr(attrs: &[syn::Attribute], name: &str) -> bool {
-    attrs.iter().any(|a| {
-        a.path().is_ident(name)
-            || a.path()
-                .segments
-                .last()
-                .is_some_and(|seg| seg.ident == name)
-    })
-}
-
-fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|a| {
-        a.path().is_ident("cfg")
-            && a.meta
-                .require_list()
-                .is_ok_and(|list| list.tokens.to_string().contains("test"))
-    })
-}
-
-struct FnAnalysis {
-    real_asserts: usize,
-    is_ok_only_asserts: usize,
-    tautologies: Vec<String>,
-    source_greps: usize,
-    struct_bindings: BTreeMap<String, BTreeSet<String>>,
-    assert_sig: Vec<String>,
-}
-
-impl FnAnalysis {
-    fn new() -> Self {
-        Self {
-            real_asserts: 0,
-            is_ok_only_asserts: 0,
-            tautologies: vec![],
-            source_greps: 0,
-            struct_bindings: BTreeMap::new(),
-            assert_sig: vec![],
-        }
-    }
-}
-
-fn compact(text: &str) -> String {
-    text.chars().filter(|c| !c.is_whitespace()).collect()
-}
-
-fn split_top_level_args(text: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    let mut in_str = false;
-    let bytes = text.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'"' && (i == 0 || bytes[i - 1] != b'\\') {
-            in_str = !in_str;
-        } else if !in_str {
-            match b {
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-                b',' if depth == 0 => {
-                    parts.push(text[start..i].trim().to_string());
-                    start = i + 1;
-                }
-                _ => {}
-            }
-        }
-        i += 1;
-    }
-    if start < text.len() {
-        parts.push(text[start..].trim().to_string());
-    }
-    parts
-}
-
-impl<'ast> Visit<'ast> for FnAnalysis {
-    fn visit_stmt(&mut self, stmt: &'ast Stmt) {
-        if let Stmt::Local(local) = stmt {
-            if let (Pat::Ident(pat_ident), Some(init)) = (&local.pat, &local.init) {
-                if let Expr::Struct(expr_struct) = &*init.expr {
-                    let var = pat_ident.ident.to_string();
-                    let mut fields = BTreeSet::new();
-                    for f in &expr_struct.fields {
-                        if let syn::Member::Named(id) = &f.member {
-                            fields.insert(id.to_string());
-                        }
-                    }
-                    self.struct_bindings.insert(var, fields);
-                }
-            }
-        }
-        visit::visit_stmt(self, stmt);
-    }
-
-    fn visit_macro(&mut self, mac: &'ast Macro) {
-        let name = mac
-            .path
-            .segments
-            .last()
-            .map(|s| s.ident.to_string())
-            .unwrap_or_default();
-        let body = compact(&mac.tokens.to_string());
-        if name == "include_str" || name == "include_bytes" {
-            self.source_greps += 1;
-        } else if name == "panic" || name == "unreachable" {
-            self.real_asserts += 1;
-        } else if name == "assert" {
-            self.assert_sig.push(format!("assert:{body}"));
-            let args = split_top_level_args(&body);
-            let first = args.first().map_or("", String::as_str);
-            if first == "true" {
-                self.tautologies.push("assert!(true)".to_string());
-            } else if first.ends_with(".is_ok()") || first.ends_with(".is_some()") {
-                self.is_ok_only_asserts += 1;
-            } else {
-                self.real_asserts += 1;
-            }
-        } else if name == "assert_eq" || name == "assert_ne" || name == "assert_matches" {
-            self.assert_sig.push(format!("{name}:{body}"));
-            let args = split_top_level_args(&body);
-            if name == "assert_eq" && args.len() >= 2 && args[0] == args[1] {
-                self.tautologies
-                    .push(format!("assert_eq!({}, {})", args[0], args[1]));
-            } else if name == "assert_eq" && args.len() >= 2 && self.is_struct_self_field(&args[0])
-            {
-                self.tautologies
-                    .push(format!("struct-literal self-field check ({})", args[0]));
-            } else {
-                self.real_asserts += 1;
-            }
-        }
-        visit::visit_macro(self, mac);
-    }
-
-    fn visit_expr_macro(&mut self, expr: &'ast ExprMacro) {
-        self.visit_macro(&expr.mac);
-    }
-
-    fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
-        let method = call.method.to_string();
-        if method.starts_with("expect_")
-            || method.starts_with("assert_")
-            || method.starts_with("check_")
-            || method.starts_with("verify_")
-        {
-            self.real_asserts += 1;
-        }
-        visit::visit_expr_method_call(self, call);
-    }
-
-    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-        if let Expr::Path(path) = &*call.func {
-            if let Some(last) = path.path.segments.last() {
-                let ident = last.ident.to_string();
-                if ident.starts_with("assert_")
-                    || ident.starts_with("check_")
-                    || ident.starts_with("verify_")
-                    || ident.starts_with("expect_")
-                {
-                    self.real_asserts += 1;
-                }
-            }
-        }
-        visit::visit_expr_call(self, call);
-    }
-}
-
-impl FnAnalysis {
-    fn is_struct_self_field(&self, expr: &str) -> bool {
-        let Some((var, field)) = expr.split_once('.') else {
-            return false;
-        };
-        !field.contains('(')
-            && !field.contains('.')
-            && self
-                .struct_bindings
-                .get(var)
-                .is_some_and(|fields| fields.contains(field))
-    }
-}
-
-struct FileScanner<'a> {
-    crate_name: &'a str,
-    file: &'a str,
-    in_test_context: bool,
-    smells: Vec<TestSmell>,
-    seen_sigs: BTreeMap<String, String>,
-}
-
-impl<'ast> Visit<'ast> for FileScanner<'_> {
-    fn visit_item_mod(&mut self, item: &'ast ItemMod) {
-        let prev = self.in_test_context;
-        if is_cfg_test(&item.attrs) {
-            self.in_test_context = true;
-        }
-        visit::visit_item_mod(self, item);
-        self.in_test_context = prev;
-    }
-
-    fn visit_item_fn(&mut self, item: &'ast ItemFn) {
-        if !has_attr(&item.attrs, "test") {
-            visit::visit_item_fn(self, item);
-            return;
-        }
-        if has_attr(&item.attrs, "should_panic") {
-            return;
-        }
-        let test_name = item.sig.ident.to_string();
-        let mut analysis = FnAnalysis::new();
-        analysis.visit_block(&item.block);
-
-        for t in &analysis.tautologies {
-            self.smells.push(TestSmell {
-                crate_name: self.crate_name.to_string(),
-                file: self.file.to_string(),
-                test_name: test_name.clone(),
-                kind: SmellKind::Tautology,
-                detail: t.clone(),
-            });
-        }
-        if analysis.source_greps > 0 {
-            self.smells.push(TestSmell {
-                crate_name: self.crate_name.to_string(),
-                file: self.file.to_string(),
-                test_name: test_name.clone(),
-                kind: SmellKind::SourceTextGrep,
-                detail: "uses include_str!/include_bytes! inside #[test]".to_string(),
-            });
-        }
-        if analysis.real_asserts == 0 && analysis.tautologies.is_empty() {
-            if analysis.is_ok_only_asserts > 0 {
-                self.smells.push(TestSmell {
-                    crate_name: self.crate_name.to_string(),
-                    file: self.file.to_string(),
-                    test_name: test_name.clone(),
-                    kind: SmellKind::HollowIsOkOnly,
-                    detail: "only asserts is_ok()/is_some() with no behaviour check".to_string(),
-                });
-            } else {
-                self.smells.push(TestSmell {
-                    crate_name: self.crate_name.to_string(),
-                    file: self.file.to_string(),
-                    test_name: test_name.clone(),
-                    kind: SmellKind::HollowNoAssert,
-                    detail: "has no assertions or mock expectations".to_string(),
-                });
-            }
-        }
-        if analysis.assert_sig.len() >= 2 {
-            let sig = analysis.assert_sig.join(";");
-            if let Some(first_test) = self.seen_sigs.get(&sig) {
-                self.smells.push(TestSmell {
-                    crate_name: self.crate_name.to_string(),
-                    file: self.file.to_string(),
-                    test_name: test_name.clone(),
-                    kind: SmellKind::RedundantBlock,
-                    detail: format!("repeats identical assertion block from `{first_test}`"),
-                });
-            } else {
-                self.seen_sigs.insert(sig, test_name);
-            }
-        }
-    }
-}
-
-pub fn should_skip_file(rel: &str) -> bool {
-    if rel.contains("codeguard") {
-        return true;
-    }
-    let file_name = Path::new(rel)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
-    matches!(
-        file_name,
-        "all.rs" | "string_errors.rs" | "world_roles.rs" | "partsheet.rs"
-    )
-}
-
-pub fn scan_source(crate_name: &str, file: &str, src: &str) -> Vec<TestSmell> {
-    if should_skip_file(file) {
-        return vec![];
-    }
-    let Ok(parsed) = syn::parse_file(src) else {
-        return vec![];
-    };
-    let mut scanner = FileScanner {
-        crate_name,
-        file,
-        in_test_context: file.contains("/tests/"),
-        smells: vec![],
-        seen_sigs: BTreeMap::new(),
-    };
-    scanner.visit_file(&parsed);
-    scanner.smells
-}
-
-pub fn crate_name_for_path(rel: &str) -> Option<String> {
-    if rel.starts_with("dev/board-window/crates/reader/") {
-        return Some("prw-dev-reader".to_string());
-    }
-    if rel.starts_with("dev/board-window/crates/ui/") {
-        return Some("prw-dev-ui".to_string());
-    }
-    if rel.starts_with("dev/board-window/") {
-        return Some("prw-dev".to_string());
-    }
-    if rel.starts_with("dev/ticketboard/") {
-        return Some("ticketboard".to_string());
-    }
-    if rel.starts_with("dev/cargo-slot/") {
-        return Some("cargo-slot".to_string());
-    }
-    let rest = rel.strip_prefix("crates/")?;
-    let parts: Vec<&str> = rest.split('/').collect();
-    if parts.first() == Some(&"features") {
-        parts.get(1).map(|s| (*s).to_string())
-    } else {
-        parts.first().map(|s| (*s).to_string())
-    }
-}
-
-pub fn scan_repos(app_repo: &Path, dev_repo: &Path) -> UselessTestScan {
-    let mut smells = Vec::new();
-    let mut roots = vec![(app_repo, "crates")];
-    roots.push((dev_repo, "dev"));
-    for (base, sub) in roots {
-        let mut files = Vec::new();
-        walk_rs(&base.join(sub), base, &mut files);
-        for rel in files {
-            if should_skip_file(&rel) {
-                continue;
-            }
-            let Some(crate_name) = crate_name_for_path(&rel) else {
-                continue;
-            };
-            if let Ok(content) = fs::read_to_string(base.join(&rel)) {
-                if content.contains("#[test]") {
-                    smells.extend(scan_source(&crate_name, &rel, &content));
-                }
-            }
-        }
-    }
-    let mut by_crate: BTreeMap<String, u64> = BTreeMap::new();
-    for smell in &smells {
-        *by_crate.entry(smell.crate_name.clone()).or_default() += 1;
-    }
-    let mut measures: Vec<Measure> = by_crate
-        .into_iter()
-        .map(|(what, number)| Measure {
-            kind: Kind::UselessTests,
-            what,
-            number,
-        })
-        .collect();
-    measures.sort_by(|a, b| {
-        Reverse(a.number)
-            .cmp(&Reverse(b.number))
-            .then_with(|| a.what.cmp(&b.what))
-    });
-    measures.truncate(TOP);
-    UselessTestScan { smells, measures }
-}
-
-fn walk_rs(dir: &Path, root: &Path, out: &mut Vec<String>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            let name = entry.file_name();
-            if name != "target" && name != ".git" && name != "node_modules" {
-                walk_rs(&path, root, out);
-            }
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            if let Ok(rel) = path.strip_prefix(root) {
-                out.push(rel.to_string_lossy().replace('\\', "/"));
-            }
-        }
-    }
 }

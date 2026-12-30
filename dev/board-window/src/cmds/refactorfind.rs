@@ -125,11 +125,18 @@ pub fn find_item(m: &Measure, at: &str) -> Option<(String, String, String)> {
     let note = match m.kind {
         Kind::SilentDrop => {
             " Handle or propagate each dropped Result or Option cleanly rather than adding crutches."
+                .to_string()
         }
         Kind::UselessTests => {
-            " Verify with `cargo mutants -p <crate> --test-tool nextest --profile mutants` before and after: 0 previously killed mutants lost for deletions/consolidations, and strictly higher mutation score for hardening."
+            let manifest = uselesstests::manifest_rel_for_crate(&m.what)
+                .map(|rel| format!(" --manifest-path {rel}"))
+                .unwrap_or_default();
+            format!(
+                " Verify with `cargo mutants{manifest} -p {} --test-tool nextest --profile mutants` before and after: 0 previously killed mutants lost for deletions/consolidations, and strictly higher mutation score for hardening.",
+                m.what
+            )
         }
-        _ => "",
+        _ => String::new(),
     };
     let text = format!(
         "**{title}** *(S · refactor)* Found by the finder pass ({at}), measure: {kind} {}, {}. It changes no behaviour: the tests pass unchanged.{note}\n\
@@ -148,10 +155,7 @@ pub fn lane_of(m: &Measure) -> &'static str {
     let is_dev = match m.kind {
         Kind::File | Kind::Function | Kind::Complex | Kind::Repaired => m.what.starts_with("dev/"),
         Kind::SilentDrop | Kind::Unused | Kind::UselessTests => {
-            matches!(
-                m.what.as_str(),
-                "prw-dev" | "prw-dev-reader" | "prw-dev-ui" | "ticketboard" | "cargo-slot"
-            )
+            uselesstests::manifest_rel_for_crate(&m.what).is_some()
         }
         Kind::Lint => false,
     };
@@ -650,12 +654,13 @@ impl FinderWorld for Real {
             let mut runner = uselesstests::RealMutantRunner;
             let now = jiff::Timestamp::now().as_second();
             let repo = self.w.q.branch.repo.clone();
+            let dev_repo = self.dev_repo();
             let tools = self.w.q.tools.clone();
             let mut notices = Vec::new();
             let _ran = uselesstests::run_rotating_crate_mutants(
                 &mut runner,
                 &repo,
-                None,
+                &dev_repo,
                 &mut tests_state,
                 &rotating,
                 now,

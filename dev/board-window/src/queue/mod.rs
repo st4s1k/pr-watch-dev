@@ -220,6 +220,25 @@ impl Queue {
             .collect()
     }
 
+    pub(crate) fn existing_title(&self, lane: &str, title: &str) -> Option<(&'static str, String)> {
+        let key = no_dots(title);
+        for (state, label) in [
+            ("queued", "queued"),
+            ("parked", "parked"),
+            ("later", "waiting"),
+            ("waiting", "waiting"),
+        ] {
+            if let Some(found) = self
+                .items_in(state, lane)
+                .into_iter()
+                .find(|f| no_dots(&f.title) == key)
+            {
+                return Some((label, found.name));
+            }
+        }
+        None
+    }
+
     pub(crate) fn fresh_id(&self, name: &str) -> String {
         let mut id = name.to_string();
         let mut n = 2;
