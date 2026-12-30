@@ -220,3 +220,37 @@ fn setup_for_unsets_omitted_runner_env_vars_and_keeps_explicit_ones() {
     assert!(!explicit.unset.iter().any(|k| k == "WORKER"));
     assert!(explicit.unset.iter().any(|k| k == "FIRST"));
 }
+
+#[test]
+fn restart_detached_with_clears_inherited_lane_worker_and_first() {
+    let root = short_sock_root(&std::env::temp_dir(), "hs-det-env");
+    let out_file = root.join("env.out");
+    let helper = root.join("dump.sh");
+    fs::write(
+        &helper,
+        format!(
+            "#!/bin/sh\nprintf 'LANE=%s WORKER=%s FIRST=%s\\n' \"${{LANE:-empty}}\" \"${{WORKER:-empty}}\" \"${{FIRST:-empty}}\" > '{}'\n",
+            out_file.display()
+        ),
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&helper).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+    fs::set_permissions(&helper, perms).unwrap();
+
+    std::env::set_var("LANE", "bugs");
+    std::env::set_var("WORKER", "2");
+    std::env::set_var("FIRST", "abc1234");
+    restart_detached_with(&helper, &root, "pr-watch-bugs", "true");
+    std::env::remove_var("LANE");
+    std::env::remove_var("WORKER");
+    std::env::remove_var("FIRST");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !out_file.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let said = fs::read_to_string(&out_file).unwrap();
+    assert_eq!(said.trim(), "LANE=empty WORKER=empty FIRST=empty");
+    let _ = fs::remove_dir_all(&root);
+}

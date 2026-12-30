@@ -319,14 +319,16 @@ pub fn restart_detached(tools: &Path, name: &str, command: &str) {
 
 pub fn restart_detached_with(exe: &Path, tools: &Path, name: &str, command: &str) {
     use std::os::unix::process::CommandExt;
-    let _ = Command::new(exe)
-        .args(["run", "restart-session", name, command])
+    let mut cmd = Command::new(exe);
+    cmd.args(["run", "restart-session", name, command])
         .env("PR_WATCH_TOOLS", tools)
         .env_remove(crate::standing::ENV_FILE)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .inspect_err(note_refusal);
+        .process_group(0);
+    for key in CLEAR_INHERITED {
+        cmd.env_remove(key);
+    }
+    let _ = cmd.spawn().inspect_err(note_refusal);
 }

@@ -67,7 +67,7 @@ impl TryLock {
             .is_some_and(|p| p.cast_unsigned() != std::process::id() && files::alive(p))
     }
 
-    fn holder(lock: &Path) -> Option<i32> {
+    pub fn holder(lock: &Path) -> Option<i32> {
         fs::read_to_string(lock.join("pid"))
             .ok()?
             .trim()

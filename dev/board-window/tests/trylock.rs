@@ -217,3 +217,41 @@ fn a_guard_frees_the_lock_when_its_holder_panics() {
     TryLock::free(&lock);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn worktree_lock_blocks_a_second_loop_on_the_same_worktree_and_allows_other_worktrees() {
+    use prw_dev::loops::cmd::LoopCmd;
+
+    let dir = folder("worktree-lock");
+    let bugs2 = LoopCmd::worktree_lock(&dir, "bugs-2").unwrap();
+    let bugs1 = LoopCmd::worktree_lock(&dir, "bugs").unwrap();
+
+    let blocked = LoopCmd::worktree_lock(&dir, "bugs-2");
+    assert_eq!(
+        blocked.err(),
+        Some(Some(std::process::id().cast_signed())),
+        "second loop on bugs-2 must be rejected with holder pid"
+    );
+
+    drop(bugs2);
+    drop(bugs1);
+
+    let reacquired = LoopCmd::worktree_lock(&dir, "bugs-2");
+    assert!(
+        reacquired.is_ok(),
+        "released worktree lock can be taken again"
+    );
+    drop(reacquired);
+
+    let lock_path = dir.join(".worktree-bugs-2.lock");
+    let child = holder(&lock_path);
+    let child_pid = child.id().cast_signed();
+    assert_eq!(
+        LoopCmd::worktree_lock(&dir, "bugs-2").err(),
+        Some(Some(child_pid)),
+        "live child process holding bugs-2 lock must block another loop"
+    );
+    end(child);
+    assert!(LoopCmd::worktree_lock(&dir, "bugs-2").is_ok());
+    let _ = fs::remove_dir_all(&dir);
+}
