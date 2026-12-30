@@ -156,6 +156,48 @@ impl BoardTools {
         names
     }
 
+    pub fn board_program(exe: Option<&Path>) -> PathBuf {
+        let name = super::app::BOARD_EXECUTABLE;
+        if let Some(exe) = exe {
+            let sibling = exe.with_file_name(name);
+            if sibling.is_file() {
+                return sibling;
+            }
+            if let Ok(real) = fs::canonicalize(exe) {
+                let resolved = real.with_file_name(name);
+                if resolved.is_file() {
+                    return resolved;
+                }
+            }
+        }
+        PathBuf::from(name)
+    }
+
+    pub fn link_bins(s: &Setup, home: &Path) {
+        let release = s.t.join("board-window/target/release");
+        let bin_dir = home.join(".local/bin");
+        for name in [super::app::EXECUTABLE, super::app::BOARD_EXECUTABLE] {
+            let target = release.join(name);
+            if !Setup::executable(&target) {
+                continue;
+            }
+            let link = bin_dir.join(name);
+            let (l, t) = (link.display(), target.display());
+            if link.is_symlink() && fs::read_link(&link).is_ok_and(|to| to == target) {
+                s.say(format!("program: {l} -> {t}: there"));
+            } else if link.symlink_metadata().is_ok() && !link.is_symlink() {
+                s.say(format!("program: {l} is not a link: left as it is"));
+            } else {
+                let _ = fs::create_dir_all(&bin_dir);
+                let _ = fs::remove_file(&link);
+                match symlink(&target, &link) {
+                    Ok(()) => s.say(format!("program: {l} -> {t}")),
+                    Err(why) => s.say(format!("program: {l} not linked: {why}")),
+                }
+            }
+        }
+    }
+
     pub fn board(s: &mut Setup) {
         println!("Dev board");
         if let Some(n) = Node::find() {
@@ -201,6 +243,7 @@ impl BoardTools {
         Exclude::add(&s.repo, "/.claude/skills/");
         let manifest = s.t.join("board-window/Cargo.toml");
         s.build_release("board", "window", "prw-dev", &manifest);
+        Self::link_bins(s, &Setup::home());
         Self::build_host(s);
         CompilerLimit::ensure(s);
     }

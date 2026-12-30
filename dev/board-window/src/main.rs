@@ -10,11 +10,8 @@ fn refuse_other(word: Option<&String>) {
 }
 
 fn run_board(args: &[String]) -> i32 {
-    let program = std::env::current_exe()
-        .ok()
-        .map(|exe| exe.with_file_name("prw-dev-board"))
-        .filter(|path| path.is_file())
-        .unwrap_or_else(|| std::path::PathBuf::from("prw-dev-board"));
+    let exe = std::env::current_exe().ok();
+    let program = prw_dev::cmds::devsetup::board::BoardTools::board_program(exe.as_deref());
     match std::process::Command::new(&program).args(args).status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(why) => {

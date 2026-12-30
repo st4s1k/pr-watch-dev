@@ -1,6 +1,7 @@
 use prw_dev::cmds::devsetup::board::BoardTools;
 use prw_dev::cmds::devsetup::Setup;
 use std::fs;
+use std::path::Path;
 
 fn clone_with_agents(tag: &str, names: &[&str]) -> Setup {
     let repo = std::env::temp_dir().join(format!("prw-agent-links-{tag}-{}", std::process::id()));
@@ -69,6 +70,119 @@ fn the_agent_links_go_into_the_clones_git_exclude_once() {
         text.lines().filter(|l| *l == "/.claude/agents/").count(),
         1,
         "{text}"
+    );
+    let _ = fs::remove_dir_all(&s.repo);
+}
+
+#[test]
+fn board_program_resolves_symlinked_prw_dev_to_canonical_sibling() {
+    use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("prw-board-symlink-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let release = dir.join("release");
+    let bin = dir.join("bin");
+    fs::create_dir_all(&release).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    let real_cli = release.join("prw-dev");
+    let real_board = release.join("prw-dev-board");
+    fs::write(&real_cli, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::write(&real_board, "#!/bin/sh\nexit 0\n").unwrap();
+    let linked_cli = bin.join("prw-dev");
+    symlink(&real_cli, &linked_cli).unwrap();
+
+    assert_eq!(
+        BoardTools::board_program(Some(&linked_cli)),
+        fs::canonicalize(&real_board).unwrap()
+    );
+
+    let sibling_board = bin.join("prw-dev-board");
+    fs::write(&sibling_board, "#!/bin/sh\nexit 0\n").unwrap();
+    assert_eq!(BoardTools::board_program(Some(&linked_cli)), sibling_board);
+
+    let _ = fs::remove_file(&sibling_board);
+    let _ = fs::remove_file(&real_board);
+    assert_eq!(
+        BoardTools::board_program(Some(&linked_cli)),
+        PathBuf::from("prw-dev-board")
+    );
+    assert_eq!(
+        BoardTools::board_program(None),
+        PathBuf::from("prw-dev-board")
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn symlinked_prw_dev_board_subcommand_launches_canonical_sibling_binary() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::process::Command;
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("prw-board-launch-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let release = dir.join("release");
+    let bin = dir.join("bin");
+    fs::create_dir_all(&release).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+
+    let copied_cli = release.join("prw-dev");
+    fs::copy(env!("CARGO_BIN_EXE_prw-dev"), &copied_cli).unwrap();
+    fs::set_permissions(&copied_cli, fs::Permissions::from_mode(0o755)).unwrap();
+    let fake_board = release.join("prw-dev-board");
+    fs::write(&fake_board, "#!/bin/sh\necho launched-board \"$@\"\n").unwrap();
+    fs::set_permissions(&fake_board, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let linked_cli = bin.join("prw-dev");
+    symlink(&copied_cli, &linked_cli).unwrap();
+
+    let out = Command::new(&linked_cli)
+        .args(["board", "--check-flag"])
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "launched-board --check-flag"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn link_bins_links_prw_dev_and_prw_dev_board_into_local_bin() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let s = clone_with_agents("bins", &[]);
+    let release = s.t.join("board-window/target/release");
+    fs::create_dir_all(&release).unwrap();
+    for name in ["prw-dev", "prw-dev-board"] {
+        let path = release.join(name);
+        fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let home = s.repo.join("home");
+    BoardTools::link_bins(&s, &home);
+    assert_eq!(
+        fs::read_link(home.join(".local/bin/prw-dev")).unwrap(),
+        release.join("prw-dev")
+    );
+    assert_eq!(
+        fs::read_link(home.join(".local/bin/prw-dev-board")).unwrap(),
+        release.join("prw-dev-board")
+    );
+
+    BoardTools::link_bins(&s, &home);
+    assert_eq!(
+        fs::read_link(home.join(".local/bin/prw-dev-board")).unwrap(),
+        release.join("prw-dev-board")
     );
     let _ = fs::remove_dir_all(&s.repo);
 }
