@@ -5,7 +5,9 @@ section: how-we-build
 state: in force
 ---
 
-# A PR's number sits at the right end of a My PRs card's title line, and in the grey line under the title on others' PRs
+# A PR's repo and number sit on line two under the title on both My PRs and PR reviews (2026-12-31).
+
+Was: A PR's number sat on the title line for My PRs and under the title on others' PRs.
 
 A one-line row is the caret, the title, "#97 ↗" (62 px, tabular figures, the same in every band so the numbers
 line up). Then come the repo's name (84 px, cut only past it), the state and the time. A two-line row and an opened
@@ -21,3 +23,5 @@ Then (2026-10-26) My PRs cards (PR and ticket) drop the state and time columns b
 line, two at most, then "…". The state is under it at the same left edge. Then comes the meta line. "#162 ↗" sits at
 the right end of the title line, over the time. The card is about 40 px taller. The 62 px number column goes, and
 numbers now line up at the right edge. Why: on 2026-10-26, when asked how much room a card title needs, the maintainer picked row 3 with the title on its own line (`mockups/card-type-roles/title-room.png`).
+
+Then (2026-12-31): My PRs rows place repo and PR number on line two under the title, matching PR reviews. Every bold PR title starts on one vertical axis without zig-zagging across repo names. Detail still shows the PR number at the top right. Why: on 2026-12-31, the maintainer approved aligning My PRs titles with PR reviews in the ui-craft-polish mockups.

@@ -68,7 +68,7 @@ It also fails when a line's section, its **(Retired …)** mark and its file's `
 - **[The interval counts from the end of the last check; checks never overlap.](decisions/the-interval-counts-from-the-end-of-the-last-check.md)** — 2026-09-28
 - **[Manual stops the PR checks, never updates.](decisions/manual-stops-the-pr-checks-never-updates.md)** — 2026-10-03
 - **[Shut down stops everything; Manual stops only the PR checks.](decisions/shut-down-stops-everything-manual-stops-only-the.md)** — 2026-10-03
-- **[Every destructive button looks like Power while it runs: red words on the soft red fill, a red border.](decisions/every-destructive-button-looks-like-power-while-it.md)** — 2026-10-03
+- **[Every destructive button uses red fill and border, while top-bar Power stays neutral until hovered (2026-12-31).](decisions/every-destructive-button-looks-like-power-while-it.md)** — 2026-10-03
 - **[Quit stops everything; opening the app starts it again.](decisions/quit-stops-everything-opening-the-app-starts-it.md)** — 2026-10-02
 - **[Grey cards always say why, in a line over both columns](decisions/grey-cards-always-say-why-in-a-line-over-both.md)** — 2026-10-06
 - **[One reader of GitHub: the watcher's check; the page draws what the check read.](decisions/one-reader-of-github-the-watchers-check-the-page.md)** — 2026-10-06
@@ -343,7 +343,7 @@ It also fails when a line's section, its **(Retired …)** mark and its file's `
 - **[A session PR Watch starts on an Enterprise repo has `GH_HOST` set to that repo's host; one on github.com has none.](decisions/a-session-pr-watch-starts-on-an-enterprise-repo.md)** — 2026-10-15
 - **[PR Watch's Opus sessions that run alone end their first prompt with Anthropic's paragraph; the watch tells any idle session its open items (2026-11-12).](decisions/pr-watchs-opus-sessions-that-run-alone-end-their.md)** — 2026-11-12
 - **[Solve on a conflict starts a conflict session that rebases, solves and stages; PR Watch pushes](decisions/solve-on-a-conflict-starts-a-conflict-session-that.md)** — 2026-10-13
-- **[A PR's number sits at the right end of a My PRs card's title line, and in the grey line under the title on others' PRs](decisions/a-prs-number-sits-at-the-right-end-of-a-my-prs.md)** — 2026-10-13
+- **[A PR's repo and number sit on line two under the title on both My PRs and PR reviews (2026-12-31).](decisions/a-prs-number-sits-at-the-right-end-of-a-my-prs.md)** — 2026-10-13
 - **[A session PR Watch starts in tmux gets its own Docker config, `<state_dir>/docker`, never Docker Desktop's helper](decisions/a-session-pr-watch-starts-in-tmux-gets-its-own.md)** — 2026-10-13
 - **[After its PR merges, PR Watch's session on the ticket finishes the delivery: the PR's description made true and the QA note in the story's one status comment; PR Watch moves the ticket in Jira.](decisions/after-its-pr-merges-pr-watchs-session-on-the.md)** — 2026-10-13
 - **[A hand lends the commands it names; a release lends its new words (2026-10-19).](decisions/a-hand-lends-the-commands-it-names-a-release-lends.md)** — 2026-10-19
