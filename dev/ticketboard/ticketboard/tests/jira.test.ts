@@ -145,8 +145,8 @@ test('a linked ticket\'s PRs in any repo hang under it with where each stands; o
   const ui = await mount($, 110)                                            // news: the card is open
   const findPr = (slug: string) => ui.find({ key: 'jira-pr-' + slug })
   expect(await findPr('acme-ledger-41')).toBeDefined()
-  expect(await ui.find({ key: 'jira-pr-acme-ledger-44' })).toBeDefined()     // its branch names the key
-  expect(await ui.find({ key: 'jira-pr-acme-invoices-150' })).toBeUndefined()  // found by the search, its body only
+  expect(await findPr('acme-ledger-44')).toBeDefined()                       // its branch names the key
+  expect(await findPr('acme-invoices-150')).toBeUndefined()                  // found by the search, its body only
   await has(ui, /^deployed/)
   world.scenario = 'GitHub does not answer for a key'                       // GitHub does not answer: the tickets still show
   await clock.advance(8 * 60 * 1000)
