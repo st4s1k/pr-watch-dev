@@ -143,7 +143,8 @@ test('a linked ticket\'s PRs in any repo hang under it with where each stands; o
   await settle(clock, () => /new on Jira$/.test(calls.status.at(-1) || ''))
   await command($)
   const ui = await mount($, 110)                                            // news: the card is open
-  expect(await ui.find({ key: 'jira-pr-acme-ledger-41' })).toBeDefined()
+  const findPr = (slug: string) => ui.find({ key: 'jira-pr-' + slug })
+  expect(await findPr('acme-ledger-41')).toBeDefined()
   expect(await ui.find({ key: 'jira-pr-acme-ledger-44' })).toBeDefined()     // its branch names the key
   expect(await ui.find({ key: 'jira-pr-acme-invoices-150' })).toBeUndefined()  // found by the search, its body only
   await has(ui, /^deployed/)
