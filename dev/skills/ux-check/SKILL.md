@@ -51,10 +51,16 @@ Write the table and the verdict by the `writing-std` skill, then run `prw writin
    component sheets, or render them). Each of these is a finding:
    - Parts: in a 3-second glance, can you name the parts? A head that is not taller, bolder or shaded against its
      rows is a finding. So is a label and its value in one weight and colour.
+   - Grayscale squint: verify 1st, 2nd and 3rd priority still separate by weight, size and brightness alone before
+     judging colour. Equal-weight metadata competing with titles is a finding.
+   - Borders vs spacing: prefer surface contrast and spacing gaps over extra 1 px dividers or bordered frames.
+     Wrapping every group in a bordered box ("border soup") is a finding.
    - Contrast: text under 4.5:1, or a control's edge (an off toggle, a field, a button) under 3:1, in any theme.
    - One job per colour: a button, a link and a status in one colour cannot be told apart.
    - Spacing: rows use the theme's padding; the gap between groups is at least twice the gap inside one. A
      clipped row or line is a finding.
+   - Short viewport: check dialogs, popovers and split panes at a 13" laptop height (~720 px) so nothing clips
+     outside viewport bounds or hides primary actions.
    - Alignment: columns line up row to row, and the left edge does not zigzag.
    - Relevance: a button on every row that the top tasks do not use goes to hover, a menu or Detail.
    - Same part, same look: one component with another height, corner or fill on another screen.
